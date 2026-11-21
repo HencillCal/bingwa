@@ -1,0 +1,159 @@
+package com.bingwa.executor.executor
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.bingwa.executor.MainActivity
+import com.bingwa.executor.R
+import com.bingwa.executor.api.DeviceApi
+import com.bingwa.executor.api.DeviceApiAuthException
+import com.bingwa.executor.api.DeviceApiException
+import com.bingwa.executor.ussd.UssdController
+import com.bingwa.executor.ussd.UssdResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class ExecutorService : Service() {
+
+    private val scope = CoroutineScope(Dispatchers.IO)
+    private var loopJob: Job? = null
+    private lateinit var api: DeviceApi
+    private lateinit var ussd: UssdController
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        api = DeviceApi(this)
+        ussd = UssdController(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification(getString(R.string.notification_text)))
+        if (loopJob?.isActive != true) loopJob = scope.launch { runLoop() }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        loopJob?.cancel()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+
+    private suspend fun runLoop() {
+        while (true) {
+            if (!api.isConfigured) {
+                updateNotification("Set the server URL and pairing token in the app.")
+                delay(POLL_IDLE_MS)
+                continue
+            }
+            if (!ussd.isAccessibilityEnabled()) {
+                updateNotification("Accessibility service is off — enable it in Android Settings.")
+                delay(POLL_IDLE_MS)
+                continue
+            }
+            try {
+                acquireWakeLock()
+                val response = api.nextJob()
+                val job = response.job
+                if (job == null) {
+                    releaseWakeLock()
+                    delay(POLL_IDLE_MS)
+                    continue
+                }
+                updateNotification(getString(R.string.executing_text, job.orderReference))
+                val result = ussd.execute(job)
+                val (status, receipt, message) = when (result) {
+                    is UssdResult.Success -> Triple("DELIVERED", extractReceipt(result.message), result.message)
+                    is UssdResult.Failure -> Triple("FAILED", null, result.message)
+                    is UssdResult.Unknown -> Triple("UNKNOWN", null, result.message)
+                }
+                api.report(job.attemptKey, status, message, receipt)
+                updateNotification("Order ${job.orderReference}: $status")
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: DeviceApiAuthException) {
+                updateNotification("Pairing token rejected — generate a new one and save it in the app.")
+                releaseWakeLock()
+                delay(POLL_AUTH_MS)
+            } catch (error: DeviceApiException) {
+                updateNotification(error.message ?: "Server error.")
+                releaseWakeLock()
+                delay(POLL_ERROR_MS)
+            } catch (error: Exception) {
+                updateNotification("Error: ${error.message ?: "unknown"}")
+                releaseWakeLock()
+                delay(POLL_ERROR_MS)
+            }
+        }
+    }
+
+    private fun extractReceipt(message: String): String? =
+        Regex("\\b[A-Z0-9]{8,12}\\b").find(message)?.value
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bingwa:executor").apply {
+            acquire(10 * 60 * 1000L)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val channelId = "executor"
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
+        )
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Builder(this, channelId)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_phone_call)
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, buildNotification(text))
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 1001
+        private const val POLL_IDLE_MS = 15_000L
+        private const val POLL_ERROR_MS = 30_000L
+        private const val POLL_AUTH_MS = 60_000L
+
+        fun start(context: Context) {
+            val intent = Intent(context, ExecutorService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, ExecutorService::class.java))
+        }
+    }
+}

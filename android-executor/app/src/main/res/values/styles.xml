@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.BingwaExecutor" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#070C09</item>
+        <item name="android:statusBarColor">#070C09</item>
+        <item name="android:navigationBarColor">#070C09</item>
+        <item name="android:colorAccent">#19C37D</item>
+        <item name="android:textColorPrimary">#E9F1EB</item>
+        <item name="android:textColorSecondary">#93A79A</item>
+        <item name="android:textColorHint">#93A79A</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

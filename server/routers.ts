@@ -1,0 +1,170 @@
+import { COOKIE_NAME } from "@shared/const";
+import { z } from "zod";
+import { getSessionCookieOptions } from "./_core/cookies";
+import { systemRouter } from "./_core/systemRouter";
+import { adminProcedure, protectedProcedure, publicProcedure, router, sellerProcedure } from "./_core/trpc";
+import * as db from "./db";
+import { getDarajaConfig, registerDarajaC2bUrls } from "./daraja";
+import { normalizeSellerApplication, sellerApplicationInput, sellerPackageInput } from "./sellerValidation";
+
+const storefrontSlugInput = z.object({
+  slug: z.string().trim().min(3).max(96).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+});
+
+const checkoutInput = z.object({
+  storefrontSlug: z.string().trim().min(3).max(96).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  offerId: z.number().int().positive(),
+  quantity: z.number().int().min(1).max(10),
+  payingPhone: z.string().trim().min(9).max(16),
+  receivingPhone: z.string().trim().min(9).max(16),
+  idempotencyKey: z.string().trim().min(16).max(96),
+}).strict();
+
+export const appRouter = router({
+  system: systemRouter,
+  auth: router({
+    me: publicProcedure.query(opts => opts.ctx.user),
+    logout: publicProcedure.mutation(({ ctx }) => {
+      const cookieOptions = getSessionCookieOptions(ctx.req);
+      ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
+      return { success: true } as const;
+    }),
+  }),
+  orders: router({
+    mine: protectedProcedure.query(async ({ ctx }) => {
+      const orders = await db.listOrdersForUser(ctx.user.id);
+      const items = await db.listItemsForOrders(orders.map(order => order.id));
+      return orders.map(order => ({ ...order, items: items.filter(item => item.orderId === order.id) }));
+    }),
+  }),
+  publicV1: router({
+    storefront: router({
+      catalogue: publicProcedure.input(storefrontSlugInput).query(({ input }) => db.listPublicCatalogueBySlug(input.slug)),
+      cards: publicProcedure.input(storefrontSlugInput).query(({ input }) => db.listPublicStorefrontCards(input.slug)),
+    }),
+    orders: router({
+      status: publicProcedure.input(z.object({ reference: z.string().trim().min(8).max(48) })).query(({ input }) => db.getPublicOrderStatus(input.reference)),
+    }),
+    checkout: router({
+      createOrder: publicProcedure.input(checkoutInput).mutation(({ ctx, input }) => db.createCustomerOrder({ ...input, userId: ctx.user?.id })),
+      initiateStkPush: publicProcedure.input(z.object({ reference: z.string().trim().min(8).max(48) })).mutation(({ input }) => db.initiateDarajaPayment(input.reference)),
+    }),
+  }),
+  seller: router({
+    security: router({
+      status: protectedProcedure.query(({ ctx }) => db.accountSecurityStatus(ctx.user.id)),
+      setPassword: protectedProcedure.input(z.object({
+        currentPassword: z.string().max(200).optional(),
+        newPassword: z.string().min(8).max(200),
+      })).mutation(({ ctx, input }) => db.setAccountPassword(ctx.user.id, input.currentPassword ?? "", input.newPassword)),
+    }),
+    myApplication: protectedProcedure.query(({ ctx }) => db.getSellerApplicationForUser(ctx.user.id)),
+    submitApplication: protectedProcedure.input(sellerApplicationInput).mutation(async ({ ctx, input }) => {
+      try {
+        const normalized = normalizeSellerApplication(input);
+        return await db.createSellerApplication({ userId: ctx.user.id, ...normalized });
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.message : "Seller application could not be submitted.");
+      }
+    }),
+    dashboard: sellerProcedure.query(({ ctx }) => ctx.sellerMembership),
+    catalogue: router({
+      list: sellerProcedure.query(({ ctx }) => db.listSellerCatalogue(ctx.user.id)),
+      create: sellerProcedure.input(sellerPackageInput).mutation(({ ctx, input }) => db.createSellerPackage(ctx.user.id, input)),
+      update: sellerProcedure.input(sellerPackageInput.extend({ productId: z.number().int().positive() })).mutation(({ ctx, input }) => db.updateSellerPackage(ctx.user.id, input)),
+    }),
+    storefront: router({
+      update: sellerProcedure.input(z.object({
+      name: z.string().trim().min(2).max(160),
+      supportPhone: z.string().trim().min(9).max(16),
+        contactEmail: z.string().trim().email().max(320).optional().or(z.literal("")),
+        tillNumber: z.string().trim().min(5).max(32).optional().or(z.literal("")),
+        c2bShortcode: z.string().trim().min(5).max(16).optional().or(z.literal("")),
+        status: z.enum(["draft", "open", "paused"]),
+      })).mutation(({ ctx, input }) => db.updateSellerStorefront(ctx.user.id, input)),
+      devices: router({
+        list: sellerProcedure.query(({ ctx }) => db.listDeviceLinks(ctx.user.id)),
+        create: sellerProcedure.input(z.object({ label: z.string().trim().min(2).max(64) })).mutation(({ ctx, input }) => db.createDeviceLink(ctx.user.id, input.label)),
+        revoke: sellerProcedure.input(z.object({
+          deviceLinkId: z.number().int().positive(),
+          password: z.string().max(200).optional(),
+          label: z.string().max(64).optional(),
+        })).mutation(({ ctx, input }) => db.revokeDeviceLink(ctx.user.id, input.deviceLinkId, { password: input.password, label: input.label })),
+        revokeRequirement: sellerProcedure.query(({ ctx }) => db.deviceRevokeRequirement(ctx.user.id)),
+      }),
+      cards: router({
+        list: sellerProcedure.query(({ ctx }) => db.listSellerStorefrontCards(ctx.user.id)),
+        save: sellerProcedure.input(z.object({ category: z.enum(["Data", "Minutes", "SMS"]), title: z.string().trim().min(2).max(160), description: z.string().trim().max(500).nullable().optional(), active: z.boolean() })).mutation(({ ctx, input }) => db.upsertSellerStorefrontCard(ctx.user.id, input)),
+      }),
+    }),
+    operations: router({
+      summary: sellerProcedure.query(({ ctx }) => db.getSellerOperationsSummary(ctx.user.id)),
+    }),
+    orders: router({
+      list: sellerProcedure.query(({ ctx }) => db.listSellerOrders(ctx.user.id)),
+    }),
+    billing: router({
+      overview: sellerProcedure.query(({ ctx }) => db.getSellerBillingSummary(ctx.user.id)),
+      setMode: sellerProcedure.input(z.object({ mode: z.enum(["REVENUE_SHARE", "TOKENS"]) })).mutation(({ ctx, input }) => db.setSellerBillingMode(ctx.user.id, input.mode)),
+      statement: sellerProcedure.input(z.object({ publicId: z.string().trim().min(4).max(48) })).query(({ ctx, input }) => db.getSellerSettlement(ctx.user.id, input.publicId)),
+    }),
+  }),
+  admin: router({
+    daraja: router({
+      registerC2b: adminProcedure.mutation(async () => {
+        const config = getDarajaConfig();
+        if (!config) throw new Error("Daraja sandbox credentials are not configured.");
+        const base = process.env.APP_BASE_URL ?? `http://localhost:${process.env.PORT || 3000}`;
+        return registerDarajaC2bUrls({
+          config,
+          confirmationUrl: `${base}/api/daraja/c2b/confirmation`,
+          validationUrl: `${base}/api/daraja/c2b/validation`,
+        });
+      }),
+    }),
+    sellerApplications: adminProcedure.query(() => db.listSellerApplications()),
+    decideSellerApplication: adminProcedure.input(z.object({
+      applicationId: z.number().int().positive(),
+      decision: z.enum(["approved", "rejected", "suspended"]),
+    })).mutation(({ ctx, input }) => db.reviewSellerApplication({ ...input, reviewedByUserId: ctx.user.id })),
+    sellers: adminProcedure.query(() => db.listSellerAccounts()),
+    updateSellerAccount: adminProcedure.input(z.object({
+      userId: z.number().int().positive(),
+      name: z.string().trim().min(1).max(120).optional(),
+      shopName: z.string().trim().min(1).max(160).optional(),
+      supportPhone: z.string().trim().max(20).nullable().optional(),
+      notificationPhone: z.string().trim().max(20).nullable().optional(),
+      contactEmail: z.string().trim().email().max(320).nullable().optional(),
+      shopStatus: z.enum(["draft", "open", "paused"]).optional(),
+      membershipStatus: z.enum(["active", "suspended"]).optional(),
+      role: z.enum(["seller", "admin"]).optional(),
+    }).strict()).mutation(({ ctx, input }) => db.updateSellerAccount(ctx.user.id, input)),
+    reconcileStalePayments: adminProcedure.mutation(() => db.markStaleDarajaPayments()),
+    fulfillment: router({
+      dispatch: adminProcedure.input(z.object({
+        reference: z.string().trim().min(8).max(48),
+        attemptKey: z.string().trim().min(16).max(128),
+      })).mutation(({ input }) => db.dispatchFulfillment(input.reference, input.attemptKey)),
+      lookup: adminProcedure.input(z.object({
+        reference: z.string().trim().min(8).max(48),
+        providerReference: z.string().trim().min(4).max(128),
+      })).query(({ input }) => db.lookupFulfillment(input.reference, input.providerReference)),
+    }),
+    billing: router({
+      overview: adminProcedure.query(() => db.getAdminBillingOverview()),
+      closeWeek: adminProcedure.input(z.object({ storefrontId: z.number().int().positive() })).mutation(({ input }) => db.adminCloseBillingWeek(input.storefrontId)),
+      markPaid: adminProcedure.input(z.object({ settlementPublicId: z.string().trim().min(4).max(48) })).mutation(({ ctx, input }) => db.adminMarkSettlementPaid(input.settlementPublicId, ctx.user.id)),
+      topUp: adminProcedure.input(z.object({
+        storefrontId: z.number().int().positive(),
+        amountKes: z.number().int().min(1).max(1_000_000),
+        reference: z.string().trim().min(4).max(96),
+      })).mutation(({ ctx, input }) => db.adminRecordTokenTopUp({ ...input, actorUserId: ctx.user.id })),
+      reverseCharge: adminProcedure.input(z.object({
+        orderPublicId: z.string().trim().min(4).max(48),
+        reason: z.string().trim().min(4).max(200),
+      })).mutation(({ ctx, input }) => db.adminReverseOrderCharge({ ...input, actorUserId: ctx.user.id })),
+    }),
+  }),
+});
+
+export type AppRouter = typeof appRouter;

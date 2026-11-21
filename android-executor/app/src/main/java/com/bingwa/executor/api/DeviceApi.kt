@@ -1,0 +1,289 @@
+package com.bingwa.executor.api
+
+import android.content.Context
+import com.bingwa.executor.BuildConfig
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class DeviceApi(context: Context) {
+
+    private val prefs = context.getSharedPreferences("bingwa_executor", Context.MODE_PRIVATE)
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val platformUrl = BuildConfig.PLATFORM_URL.trim().trimEnd('/')
+
+    /** The platform address compiled into the build, unless a developer overrode it on this phone. */
+    var baseUrl: String
+        get() = (prefs.getString(KEY_BASE_URL, "") ?: "").ifBlank { platformUrl }
+        set(value) = prefs.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
+
+    var token: String
+        get() = prefs.getString(KEY_TOKEN, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TOKEN, value.trim()).apply()
+
+    val isConfigured: Boolean get() = baseUrl.isNotBlank() && token.isNotBlank()
+
+    fun clearCredentials() {
+        prefs.edit().remove(KEY_TOKEN).apply()
+    }
+
+    fun nextJob(): NextJobResponse {
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/next-job")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) throw DeviceApiException("Server returned HTTP ${response.code}.")
+            val body = response.body?.string().orEmpty()
+            return NextJobResponse.fromJson(JSONObject(body))
+        }
+    }
+
+    fun report(attemptKey: String, status: String, message: String?, receipt: String?) {
+        val payload = JSONObject()
+            .put("attemptKey", attemptKey)
+            .put("status", status)
+            .put("message", message ?: JSONObject.NULL)
+            .put("receipt", receipt ?: JSONObject.NULL)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/report")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Report failed with HTTP ${response.code}.")
+        }
+    }
+
+    fun status(): DeviceStatus {
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/status")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) throw DeviceApiException("Server returned HTTP ${response.code}.")
+            return DeviceStatus.fromJson(JSONObject(response.body?.string().orEmpty()))
+        }
+    }
+
+    fun reportLine(phoneNumber: String, simLabel: String?) {
+        val payload = JSONObject()
+            .put("phoneNumber", phoneNumber)
+            .put("simLabel", simLabel ?: JSONObject.NULL)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/line")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Line update failed with HTTP ${response.code}.")
+        }
+    }
+
+    fun listPlans(): List<SellerPlan> {
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/plans")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) {
+                throw DeviceApiException(errorMessage(body) ?: "Plans could not be loaded (HTTP ${response.code}).")
+            }
+            val plans = mutableListOf<SellerPlan>()
+            val array = JSONObject(body).optJSONArray("plans")
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    plans.add(
+                        SellerPlan(
+                            id = item.optInt("id"),
+                            name = item.optString("name"),
+                            category = item.optString("category"),
+                            value = item.optString("value"),
+                            validity = item.optString("validity"),
+                            priceKes = item.optInt("priceKes"),
+                            available = item.optBoolean("available", true),
+                            ussdCode = item.optString("ussdCode").takeIf { it.isNotBlank() && it != "null" },
+                            executeSim = item.optString("executeSim").takeIf { it.isNotBlank() && it != "null" },
+                        )
+                    )
+                }
+            }
+            return plans
+        }
+    }
+
+    fun createPlan(name: String, category: String, value: String, validity: String, priceKes: Int, ussdCode: String, executeSim: String) {
+        val payload = JSONObject()
+            .put("name", name)
+            .put("category", category)
+            .put("value", value)
+            .put("validity", validity)
+            .put("description", JSONObject.NULL)
+            .put("priceKes", priceKes)
+            .put("available", true)
+            .put("executeSim", executeSim)
+        if (ussdCode.isBlank()) {
+            payload.put("ussdCode", JSONObject.NULL)
+        } else {
+            payload.put("ussdCode", ussdCode)
+        }
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/plans")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) {
+                throw DeviceApiException(errorMessage(body) ?: "Plan could not be saved (HTTP ${response.code}).")
+            }
+        }
+    }
+
+    private fun errorMessage(body: String): String? = try {
+        JSONObject(body).optString("error").takeIf { it.isNotBlank() }
+    } catch (error: Exception) {
+        null
+    }
+
+    fun latestBuild(): ExecutorBuild {
+        val request = Request.Builder()
+            .url("$baseUrl/api/executor/version")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Update check failed with HTTP ${response.code}.")
+            return ExecutorBuild.fromJson(JSONObject(response.body?.string().orEmpty()))
+        }
+    }
+
+    /** Streams the published APK to [target]; returns the number of bytes written. */
+    fun downloadApk(url: String, target: java.io.File, onBytes: (Int) -> Unit): Long {
+        val request = Request.Builder().url(url).get().build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Update download failed with HTTP ${response.code}.")
+            val body = response.body ?: throw DeviceApiException("The update download was empty.")
+            val total = body.contentLength().toInt().coerceAtLeast(0)
+            target.parentFile?.mkdirs()
+            var written = 0L
+            body.byteStream().use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+                        if (total > 0) onBytes(((written * 100) / total).toInt())
+                    }
+                }
+            }
+            return written
+        }
+    }
+
+    companion object {
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_TOKEN = "device_token"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+private const val AUTH_REJECTED_MESSAGE =
+    "The server no longer recognises this phone's pairing token — it was revoked on the website, or the server is using a different database. Generate a new token in Executor phones and save it on this phone."
+
+open class DeviceApiException(message: String) : Exception(message)
+
+class DeviceApiAuthException(message: String) : DeviceApiException(message)
+
+data class SellerPlan(
+    val id: Int,
+    val name: String,
+    val category: String,
+    val value: String,
+    val validity: String,
+    val priceKes: Int,
+    val available: Boolean,
+    val ussdCode: String?,
+    val executeSim: String?,
+)
+
+data class ExecutorBuild(
+    val versionName: String,
+    val versionCode: Int,
+    val apkUrl: String?,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): ExecutorBuild = ExecutorBuild(
+            versionName = json.optString("versionName"),
+            versionCode = json.optInt("versionCode"),
+            apkUrl = json.optString("apkUrl").takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+}
+
+data class RecentAttempt(
+    val orderReference: String,
+    val status: String,
+    val updatedAt: String?,
+)
+
+data class DeviceStatus(
+    val storefrontName: String,
+    val deviceLabel: String,
+    val phoneNumber: String?,
+    val pending: Int,
+    val processing: Int,
+    val delivered: Int,
+    val failed: Int,
+    val recent: List<RecentAttempt>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): DeviceStatus {
+            val counts = json.optJSONObject("counts")
+            val recent = mutableListOf<RecentAttempt>()
+            val array = json.optJSONArray("recent")
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    recent.add(
+                        RecentAttempt(
+                            orderReference = item.optString("orderReference"),
+                            status = item.optString("status"),
+                            updatedAt = item.optString("updatedAt").takeIf { it.isNotBlank() && it != "null" },
+                        )
+                    )
+                }
+            }
+            return DeviceStatus(
+                storefrontName = json.optJSONObject("storefront")?.optString("name").orEmpty(),
+                deviceLabel = json.optJSONObject("device")?.optString("label").orEmpty(),
+                phoneNumber = json.optJSONObject("device")?.optString("phoneNumber")?.takeIf { it.isNotBlank() && it != "null" },
+                pending = counts?.optInt("pending") ?: 0,
+                processing = counts?.optInt("processing") ?: 0,
+                delivered = counts?.optInt("delivered") ?: 0,
+                failed = counts?.optInt("failed") ?: 0,
+                recent = recent,
+            )
+        }
+    }
+}

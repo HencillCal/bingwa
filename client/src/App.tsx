@@ -1,0 +1,91 @@
+import { lazy, Suspense } from "react";
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import NotFound from "@/pages/NotFound";
+import { Route, Switch } from "wouter";
+import ErrorBoundary from "./components/ErrorBoundary";
+import { ThemeProvider } from "./contexts/ThemeContext";
+import Home from "./pages/Home";
+
+// Only the public landing page ships in the first bundle; every workspace screen
+// is fetched when it is opened, which keeps the phone's WebView download small.
+const AccountOrders = lazy(() => import("./pages/AccountOrders"));
+const SellerOnboarding = lazy(() => import("./pages/SellerOnboarding"));
+const AdminSellers = lazy(() => import("./pages/AdminSellers"));
+const AdminBilling = lazy(() => import("./pages/AdminBilling"));
+const SellerDashboard = lazy(() => import("./pages/SellerDashboard"));
+const SellerTill = lazy(() => import("./pages/SellerTill"));
+const SellerPlans = lazy(() => import("./pages/SellerPlans"));
+const SellerDevices = lazy(() => import("./pages/SellerDevices"));
+const SellerShop = lazy(() => import("./pages/SellerShop"));
+const SellerProfile = lazy(() => import("./pages/SellerProfile"));
+const SellerOrders = lazy(() => import("./pages/SellerOrders"));
+const SellerQr = lazy(() => import("./pages/SellerQr"));
+const SellerBilling = lazy(() => import("./pages/SellerBilling"));
+const Login = lazy(() => import("./pages/Login"));
+const Signup = lazy(() => import("./pages/Signup"));
+const OrderStatus = lazy(() => import("./pages/OrderStatus"));
+const PublicStorefront = lazy(() => import("./pages/PublicStorefront"));
+
+function PageLoading() {
+  return <div className="grid min-h-[60vh] place-items-center bg-[#f7f9f7]">
+    <div className="flex flex-col items-center gap-3 text-sm font-semibold text-[#5d6d66]">
+      <span className="size-8 animate-spin rounded-full border-[3px] border-[#cfe3d7] border-t-[#0aa468]" />
+      Loading…
+    </div>
+  </div>;
+}
+
+function Router() {
+  // make sure to consider if you need authentication for certain routes
+  return (
+    <Suspense fallback={<PageLoading />}>
+      <Switch>
+        <Route path={"/"} component={Home} />
+        <Route path={"/account/orders"} component={AccountOrders} />
+        <Route path={"/seller"} component={SellerOnboarding} />
+        <Route path={"/seller/dashboard"} component={SellerDashboard} />
+        <Route path={"/seller/till"} component={SellerTill} />
+        <Route path={"/seller/plans"} component={SellerPlans} />
+        <Route path={"/seller/devices"} component={SellerDevices} />
+        <Route path={"/seller/shop"} component={SellerShop} />
+        <Route path={"/seller/profile"} component={SellerProfile} />
+        <Route path={"/seller/orders"} component={SellerOrders} />
+        <Route path={"/seller/qr"} component={SellerQr} />
+        <Route path={"/seller/billing"} component={SellerBilling} />
+        <Route path={"/login"} component={Login} />
+        <Route path={"/signup"} component={Signup} />
+        <Route path={"/order/status"} component={OrderStatus} />
+        <Route path={"/store/:slug"} component={PublicStorefront} />
+        <Route path={"/admin/sellers"} component={AdminSellers} />
+        <Route path={"/admin/billing"} component={AdminBilling} />
+        <Route path={"/404"} component={NotFound} />
+        {/* Final fallback route */}
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
+  );
+}
+
+// NOTE: About Theme
+// - First choose a default theme according to your design style (dark or light bg), than change color palette in index.css
+//   to keep consistent foreground/background color across all your components
+// - If you want to make theme switchable, pass `switchable` ThemeProvider and use `useTheme` hook
+
+function App() {
+  return (
+    <ErrorBoundary>
+      <ThemeProvider
+        defaultTheme="light"
+        // switchable
+      >
+        <TooltipProvider>
+          <Toaster />
+          <Router />
+        </TooltipProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}
+
+export default App;

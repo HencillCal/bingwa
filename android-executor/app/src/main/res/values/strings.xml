@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bingwa</string>
+    <string name="tab_shop">Shop</string>
+    <string name="tab_executor">Executor</string>
+    <string name="executor_intro">This phone executes your shop\'s USSD codes when customers pay. Keep it powered, online, and the accessibility service enabled.</string>
+    <string name="shop_hint">Enter this shop\'s server address above, then tap Open. If you already saved the server in the Executor tab, the shop loads it automatically.</string>
+    <string name="enable_service_button">Enable the USSD service (required)</string>
+    <string name="accessibility_dialog_title">Enable the USSD service</string>
+    <string name="accessibility_dialog_message">Bingwa needs the accessibility service to read USSD dialogs and confirm bundle purchases. Android cannot grant this automatically — on the next screen, find Bingwa Executor in the list and switch it ON, then return to this app.</string>
+    <string name="ussd_service_description">Reads USSD dialogs to confirm automatic bundle purchases. No personal data is collected.</string>
+    <string name="channel_name">Fulfilment executor</string>
+    <string name="notification_text">Waiting for paid orders to fulfil…</string>
+    <string name="executing_text">Executing USSD for order %1$s</string>
+</resources>

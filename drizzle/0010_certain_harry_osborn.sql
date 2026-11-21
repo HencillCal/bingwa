@@ -1,0 +1,1 @@
+ALTER TABLE `storefronts` ADD `tillNumber` varchar(32);

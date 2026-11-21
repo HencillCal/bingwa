@@ -1,0 +1,1634 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/mysql2";
+import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, storefrontCards, storefronts, users } from "../drizzle/schema";
+import { ENV } from "./_core/env";
+import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
+import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
+import { renderUssdCode } from "@shared/ussd";
+import { classifyFulfillmentError, FulfillmentOutcome, FulfillmentProvider, MockFulfillmentProvider, UnsupportedFulfillmentCapabilityError } from "./fulfillment";
+import { createPhase9Runner, DevelopmentNotificationSink, WorkerScheduler } from "./workers";
+import type { BackgroundJob, JobError, JobKind, JobStore } from "./workers";
+import { LedgerPostingInput } from "./accounting";
+import { createLedgerPostingWithDb, isDuplicateKeyError } from "./ledger";
+import { BillingService } from "./billing";
+import { createBillingStore } from "./billingStore";
+import { hashPassword, verifyPassword } from "./auth/password";
+
+let _db: ReturnType<typeof drizzle> | null = null;
+
+export async function getDb() {
+  if (!_db && process.env.DATABASE_URL) {
+    try {
+      _db = drizzle(process.env.DATABASE_URL);
+    } catch (error) {
+      console.warn("[Database] Failed to connect:", error);
+      _db = null;
+    }
+  }
+  return _db;
+}
+
+type Database = NonNullable<Awaited<ReturnType<typeof getDb>>>;
+
+export async function createLedgerPosting(input: LedgerPostingInput) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return createLedgerPostingWithDb(db, input);
+}
+
+export { createLedgerPostingWithDb };
+
+async function billingService() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return new BillingService(createBillingStore(db));
+}
+
+export async function accrueOrderCharge(publicId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
+  const order = rows[0];
+  if (!order || order.storefrontId === null) throw new Error("ORDER_CHARGE_STOREFRONT_UNKNOWN");
+  return new BillingService(createBillingStore(db)).accrueOrderCharge({ orderPublicId: order.publicId, storefrontId: order.storefrontId, sellingPriceKes: order.totalKes });
+}
+
+export async function getSellerBillingSummary(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const service = await billingService();
+  const [summary, rules] = await Promise.all([service.summary(access.storefront.id), service.getRules()]);
+  return {
+    storefront: { id: access.storefront.id, name: access.storefront.name, slug: access.storefront.slug },
+    rules,
+    ...summary,
+  };
+}
+
+export async function setSellerBillingMode(userId: number, mode: "REVENUE_SHARE" | "TOKENS") {
+  const access = await requireSellerStorefront(userId);
+  const service = await billingService();
+  return service.setMode(access.storefront.id, mode, { actorUserId: userId });
+}
+
+export async function getSellerSettlement(userId: number, publicId: string) {
+  const access = await requireSellerStorefront(userId);
+  const service = await billingService();
+  return service.getSettlement(access.storefront.id, publicId);
+}
+
+export async function getAdminBillingOverview() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const store = createBillingStore(db);
+  const service = new BillingService(store);
+  const [accounts, statementRows, storefrontRows, reconciliation, rules] = await Promise.all([
+    store.listAllAccounts(),
+    store.listAllSettlements(),
+    db.select({ id: storefronts.id, name: storefronts.name, slug: storefronts.slug }).from(storefronts),
+    service.reconcile(),
+    service.getRules(),
+  ]);
+  const storefrontOf = (id: number) => storefrontRows.find(row => row.id === id) ?? null;
+  return {
+    rules,
+    accounts: accounts.map(account => ({ ...account, storefront: storefrontOf(account.storefrontId) })),
+    settlements: statementRows
+      .map(({ settlement, lines }) => ({ ...settlement, lineCount: lines.length, storefront: storefrontOf(settlement.storefrontId) }))
+      .sort((left, right) => right.issuedAt.getTime() - left.issuedAt.getTime()),
+    reconciliation,
+  };
+}
+
+async function requireStorefrontRow(storefrontId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ id: storefronts.id, name: storefronts.name, slug: storefronts.slug }).from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1);
+  if (!rows[0]) throw new Error("Storefront not found.");
+  return rows[0];
+}
+
+export async function adminCloseBillingWeek(storefrontId: number) {
+  await requireStorefrontRow(storefrontId);
+  const service = await billingService();
+  return service.closeWeek({ storefrontId });
+}
+
+export async function adminMarkSettlementPaid(settlementPublicId: string, actorUserId: number) {
+  const service = await billingService();
+  return service.markSettlementPaid({ settlementPublicId, paidByUserId: actorUserId });
+}
+
+export async function adminRecordTokenTopUp(input: { storefrontId: number; amountKes: number; reference: string; actorUserId: number }) {
+  await requireStorefrontRow(input.storefrontId);
+  const service = await billingService();
+  return service.recordTokenTopUp(input);
+}
+
+export async function adminReverseOrderCharge(input: { orderPublicId: string; reason: string; actorUserId: number }) {
+  const service = await billingService();
+  return service.reverseOrderCharge(input);
+}
+
+export async function upsertUser(user: InsertUser): Promise<void> {
+  if (!user.openId) throw new Error("User openId is required for upsert");
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+
+  const values: InsertUser = { openId: user.openId };
+  const updateSet: Record<string, unknown> = {};
+  const textFields = ["name", "email", "loginMethod"] as const;
+  for (const field of textFields) {
+    if (user[field] !== undefined) {
+      values[field] = user[field] ?? null;
+      updateSet[field] = user[field] ?? null;
+    }
+  }
+  if (user.lastSignedIn !== undefined) {
+    values.lastSignedIn = user.lastSignedIn;
+    updateSet.lastSignedIn = user.lastSignedIn;
+  }
+  if (user.role !== undefined) {
+    values.role = user.role;
+    updateSet.role = user.role;
+  } else if (user.openId === ENV.ownerOpenId) {
+    values.role = "admin";
+    updateSet.role = "admin";
+  }
+  values.lastSignedIn ??= new Date();
+  if (Object.keys(updateSet).length === 0) updateSet.lastSignedIn = new Date();
+
+  await db.insert(users).values(values).onDuplicateKeyUpdate({ set: updateSet });
+}
+
+export async function getUserByOpenId(openId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
+  return result[0];
+}
+
+export async function listOrdersForUser(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(orders).where(eq(orders.userId, userId)).orderBy(desc(orders.createdAt));
+}
+
+export async function listItemsForOrders(orderIds: number[]) {
+  if (orderIds.length === 0) return [];
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
+}
+
+export async function listPublicCatalogueBySlug(slug: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const seller = await db.select().from(storefronts).where(and(eq(storefronts.slug, slug), eq(storefronts.status, "open"))).limit(1);
+  if (!seller[0]) return [];
+  return db.select({ offer: sellerOffers, product: catalogueProducts })
+    .from(sellerOffers)
+    .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(
+      eq(sellerOffers.storefrontId, seller[0].id),
+      eq(sellerOffers.available, true),
+      eq(catalogueProducts.ownerStorefrontId, seller[0].id),
+      eq(catalogueProducts.active, true),
+    ))
+    .orderBy(catalogueProducts.category, catalogueProducts.name)
+    .then(rows => rows.map(row => ({ ...row, storefront: seller[0] })));
+}
+
+export async function listPublicStorefrontCards(slug: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const seller = await db.select().from(storefronts).where(and(eq(storefronts.slug, slug), eq(storefronts.status, "open"))).limit(1);
+  if (!seller[0]) return [];
+  return db.select().from(storefrontCards).where(and(eq(storefrontCards.storefrontId, seller[0].id), eq(storefrontCards.active, true))).orderBy(storefrontCards.category);
+}
+
+function maskPhone(phone: string) {
+  return `${phone.slice(0, 7)}***${phone.slice(-3)}`;
+}
+
+export async function createCustomerOrder(input: {
+  storefrontSlug: string;
+  offerId: number;
+  quantity: number;
+  payingPhone: string;
+  receivingPhone: string;
+  idempotencyKey: string;
+  userId?: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return createCustomerOrderWithDb(db, input);
+}
+
+export async function createCustomerOrderWithDb(db: Database, input: {
+  storefrontSlug: string;
+  offerId: number;
+  quantity: number;
+  payingPhone: string;
+  receivingPhone: string;
+  idempotencyKey: string;
+  userId?: number;
+}) {
+  const payingPhone = normalizeKenyanPhone(input.payingPhone);
+  const receivingPhone = normalizeKenyanPhone(input.receivingPhone);
+  if (!payingPhone || !receivingPhone) throw new Error("Enter valid Kenyan paying and receiving mobile numbers.");
+
+  const createOrReuse = async () => db.transaction(async tx => {
+    const sellerRows = await tx.select().from(storefronts).where(eq(storefronts.slug, input.storefrontSlug)).limit(1);
+    const seller = sellerRows[0];
+    if (!seller) throw new Error("This storefront does not exist.");
+
+    const existing = await tx.select().from(orders).where(eq(orders.idempotencyKey, input.idempotencyKey)).limit(1);
+    if (existing[0]) {
+      const existingItems = await tx.select().from(orderItems).where(eq(orderItems.orderId, existing[0].id)).limit(1);
+      const sameRequest = existing[0].storefrontId === seller.id
+        && existing[0].payingPhone === payingPhone
+        && existing[0].receivingPhone === receivingPhone
+        && existingItems[0]?.offerId === input.offerId
+        && existingItems[0]?.quantity === input.quantity;
+      if (!sameRequest) throw new Error("Idempotency key already used for a different checkout.");
+      return { publicId: existing[0].publicId, reused: true };
+    }
+    if (seller.status !== "open") throw new Error("This storefront is not open.");
+
+    const offerRows = await tx.select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(
+        eq(sellerOffers.id, input.offerId),
+        eq(sellerOffers.storefrontId, seller.id),
+        eq(sellerOffers.available, true),
+        eq(catalogueProducts.ownerStorefrontId, seller.id),
+        eq(catalogueProducts.active, true),
+      )).limit(1);
+    const selected = offerRows[0];
+    if (!selected) throw new Error("That package is unavailable from this storefront.");
+
+    const totalKes = selected.offer.priceKes * input.quantity;
+    const publicId = `MB-${randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase()}`;
+    const orderInsert = await tx.insert(orders).values({
+      publicId,
+      idempotencyKey: input.idempotencyKey,
+      userId: input.userId ?? null,
+      storefrontId: seller.id,
+      payingPhone,
+      receivingPhone,
+      totalKes,
+      status: "AWAITING_PAYMENT",
+      fulfillmentStatus: "NOT_STARTED",
+    });
+    const orderId = Number(orderInsert[0].insertId);
+    await tx.insert(orderItems).values({
+      orderId,
+      offerId: selected.offer.id,
+      productNameSnapshot: selected.product.name,
+      categorySnapshot: selected.product.category,
+      valueSnapshot: selected.product.value,
+      validitySnapshot: selected.product.validity,
+      unitPriceKes: selected.offer.priceKes,
+      quantity: input.quantity,
+    });
+    await tx.insert(paymentTransactions).values({
+      orderId,
+      provider: "daraja",
+      state: "INITIATED",
+      amountKes: totalKes,
+    });
+    return { publicId, reused: false };
+  });
+
+  let result: { publicId: string; reused: boolean };
+  try {
+    result = await createOrReuse();
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    const sellerRows = await db.select().from(storefronts).where(eq(storefronts.slug, input.storefrontSlug)).limit(1);
+    const existing = await db.select().from(orders).where(eq(orders.idempotencyKey, input.idempotencyKey)).limit(1);
+    const existingItems = existing[0] ? await db.select().from(orderItems).where(eq(orderItems.orderId, existing[0].id)).limit(1) : [];
+    if (!sellerRows[0] || !existing[0] || existing[0].storefrontId !== sellerRows[0].id || existing[0].payingPhone !== payingPhone || existing[0].receivingPhone !== receivingPhone || existingItems[0]?.offerId !== input.offerId || existingItems[0]?.quantity !== input.quantity) throw error;
+    result = { publicId: existing[0].publicId, reused: true };
+  }
+
+  return {
+    ...(await getPublicOrderStatusWithDb(db, result.publicId)),
+    reused: result.reused,
+  };
+}
+
+export async function getPublicOrderStatus(publicId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getPublicOrderStatusWithDb(db, publicId);
+}
+
+export async function getPublicOrderStatusWithDb(db: Database, publicId: string) {
+  const orderRows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
+  const order = orderRows[0];
+  if (!order) return null;
+  const [items, payments] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, order.id)).orderBy(desc(paymentTransactions.createdAt)).limit(1),
+  ]);
+  return {
+    reference: order.publicId,
+    totalKes: order.totalKes,
+    status: order.status,
+    fulfillmentStatus: order.fulfillmentStatus,
+    payingPhone: maskPhone(order.payingPhone),
+    receivingPhone: maskPhone(order.receivingPhone),
+    items: items.map(item => ({
+      productName: item.productNameSnapshot,
+      category: item.categorySnapshot,
+      value: item.valueSnapshot,
+      validity: item.validitySnapshot,
+      unitPriceKes: item.unitPriceKes,
+      quantity: item.quantity,
+    })),
+    payment: payments[0] ? {
+      state: payments[0].state,
+      amountKes: payments[0].amountKes,
+      resultDescription: payments[0].resultDescription,
+    } : null,
+    createdAt: order.createdAt,
+  };
+}
+
+export async function initiateDarajaPayment(publicId: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const orderRows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order reference not found.");
+  const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, order.id)).orderBy(desc(paymentTransactions.createdAt)).limit(1);
+  const payment = paymentRows[0];
+  if (!payment) throw new Error("Payment transaction not found.");
+  if (payment.state === "SUCCESS") return { reference: order.publicId, status: "SUCCESS" as const, checkoutRequestId: payment.checkoutRequestId, message: "Payment is already verified." };
+  if (payment.state === "PENDING" && payment.checkoutRequestId) return { reference: order.publicId, status: "PENDING" as const, checkoutRequestId: payment.checkoutRequestId, message: "An M-Pesa prompt is already pending." };
+
+  const config = getDarajaConfig();
+  if (!config || config.environment !== "sandbox") {
+    return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "Daraja sandbox credentials are not configured; no payment request was sent." };
+  }
+
+  const response = await initiateDarajaStkPush({ config, amountKes: order.totalKes, payingPhone: order.payingPhone, reference: order.publicId });
+  const accepted = response.responseCode === "0" && Boolean(response.checkoutRequestId);
+  await db.update(paymentTransactions).set({
+    state: accepted ? "PENDING" : response.checkoutRequestId ? "FAILED" : "RECONCILIATION_REQUIRED",
+    merchantRequestId: response.merchantRequestId,
+    checkoutRequestId: response.checkoutRequestId,
+    resultCode: response.responseCode,
+    resultDescription: response.responseDescription ?? response.customerMessage,
+  }).where(eq(paymentTransactions.id, payment.id));
+  return { reference: order.publicId, status: accepted ? "PENDING" as const : "FAILED" as const, checkoutRequestId: response.checkoutRequestId, message: response.customerMessage ?? response.responseDescription ?? "Daraja sandbox request processed." };
+}
+
+export async function applyDarajaCallback(callback: DarajaCallback) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return applyDarajaCallbackWithDb(db, callback);
+}
+
+export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCallback) {
+  const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.checkoutRequestId, callback.checkoutRequestId)).limit(1);
+  const payment = paymentRows[0];
+  if (!payment) return { status: "UNKNOWN_REFERENCE" as const, acknowledged: true };
+  if (payment.state === "SUCCESS" || payment.state === "FAILED" || payment.state === "CANCELLED" || payment.state === "RECONCILIATION_REQUIRED") {
+    if (payment.state === "SUCCESS") {
+      try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing after duplicate callback failed:", error instanceof Error ? error.message : error); }
+    }
+    return { status: "DUPLICATE" as const, acknowledged: true, orderId: payment.orderId };
+  }
+  const orderRows = await db.select().from(orders).where(eq(orders.id, payment.orderId)).limit(1);
+  const order = orderRows[0];
+  let callbackPhone: string | null = null;
+  if (callback.phone) {
+    try { callbackPhone = normalizeKenyanPhone(callback.phone); } catch { callbackPhone = null; }
+  }
+  const verifiedSuccess = callback.resultCode === 0
+    && Boolean(callback.receipt)
+    && Boolean(order)
+    && callback.amountKes === order.totalKes
+    && callbackPhone === order.payingPhone;
+  const nextState = verifiedSuccess ? "SUCCESS" : callback.resultCode === 0 ? "RECONCILIATION_REQUIRED" : "FAILED";
+  await db.transaction(async tx => {
+    await tx.update(paymentTransactions).set({ state: nextState, merchantRequestId: callback.merchantRequestId ?? payment.merchantRequestId, resultCode: String(callback.resultCode), resultDescription: callback.resultDescription, providerReference: callback.receipt, callbackReceivedAt: new Date() }).where(eq(paymentTransactions.id, payment.id));
+    await tx.update(orders).set({ status: verifiedSuccess ? "PAID" : callback.resultCode === 0 ? "MANUAL_REVIEW" : "AWAITING_PAYMENT" }).where(eq(orders.id, payment.orderId));
+  });
+  if (verifiedSuccess) {
+    try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing failed:", error instanceof Error ? error.message : error); }
+  }
+  return { status: nextState, acknowledged: true, orderId: payment.orderId };
+}
+
+export async function markStaleDarajaPayments(timeoutMinutes = 10) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return markStaleDarajaPaymentsWithDb(db, timeoutMinutes);
+}
+
+export async function markStaleDarajaPaymentsWithDb(db: Database, timeoutMinutes = 10, now = new Date()) {
+  const cutoff = new Date(now.getTime() - timeoutMinutes * 60_000);
+  const stale = await db.select().from(paymentTransactions).where(and(eq(paymentTransactions.state, "PENDING"), lt(paymentTransactions.updatedAt, cutoff)));
+  if (stale.length === 0) return { updated: 0 };
+  await db.transaction(async tx => {
+    for (const payment of stale) {
+      await tx.update(paymentTransactions).set({ state: "UNKNOWN", resultDescription: "Daraja sandbox callback timed out; manual reconciliation required." }).where(eq(paymentTransactions.id, payment.id));
+      await tx.update(orders).set({ status: "MANUAL_REVIEW" }).where(eq(orders.id, payment.orderId));
+    }
+  });
+  return { updated: stale.length };
+}
+
+function toBackgroundJob(row: typeof backgroundJobs.$inferSelect): BackgroundJob {
+  let payload: unknown = {};
+  try { payload = JSON.parse(row.payload); } catch { payload = { raw: row.payload }; }
+  return {
+    id: row.id,
+    kind: row.kind,
+    status: row.status,
+    dedupeKey: row.dedupeKey,
+    payload,
+    attempts: row.attempts,
+    maxAttempts: row.maxAttempts,
+    availableAt: row.availableAt,
+    lockedAt: row.lockedAt,
+    lockToken: row.lockToken,
+    lastErrorCode: row.lastErrorCode,
+    lastErrorMessage: row.lastErrorMessage,
+  };
+}
+
+export async function createDatabaseJobStore(): Promise<JobStore> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return {
+    enqueue: async input => {
+      const existing = await db.select().from(backgroundJobs).where(and(eq(backgroundJobs.kind, input.kind), eq(backgroundJobs.dedupeKey, input.dedupeKey))).limit(1);
+      if (existing[0]) return { job: toBackgroundJob(existing[0]), reused: true };
+      try {
+        const inserted = await db.insert(backgroundJobs).values({
+          kind: input.kind,
+          dedupeKey: input.dedupeKey,
+          payload: JSON.stringify(input.payload),
+          maxAttempts: input.maxAttempts ?? 3,
+        });
+        const rows = await db.select().from(backgroundJobs).where(eq(backgroundJobs.id, Number(inserted[0].insertId))).limit(1);
+        if (!rows[0]) throw new Error("Background job was not persisted.");
+        return { job: toBackgroundJob(rows[0]), reused: false };
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        const raced = await db.select().from(backgroundJobs).where(and(eq(backgroundJobs.kind, input.kind), eq(backgroundJobs.dedupeKey, input.dedupeKey))).limit(1);
+        if (!raced[0]) throw error;
+        return { job: toBackgroundJob(raced[0]), reused: true };
+      }
+    },
+    claim: async (now, leaseMs) => db.transaction(async tx => {
+      const candidates = await tx.select().from(backgroundJobs)
+        .where(and(eq(backgroundJobs.status, "QUEUED"), lte(backgroundJobs.availableAt, now)))
+        .orderBy(asc(backgroundJobs.availableAt), asc(backgroundJobs.id)).limit(1);
+      const candidate = candidates[0];
+      if (!candidate) return null;
+      const lockToken = randomUUID();
+      const lockedAt = new Date(now);
+      const result = await tx.update(backgroundJobs).set({ status: "RUNNING", attempts: candidate.attempts + 1, lockedAt, lockToken })
+        .where(and(eq(backgroundJobs.id, candidate.id), eq(backgroundJobs.status, "QUEUED")));
+      const affectedRows = Number((result as any)[0]?.affectedRows ?? (result as any).affectedRows ?? 0);
+      if (affectedRows !== 1) return null;
+      const locked = await tx.select().from(backgroundJobs).where(eq(backgroundJobs.id, candidate.id)).limit(1);
+      return locked[0] ? toBackgroundJob(locked[0]) : null;
+    }),
+    succeed: async (id, lockToken) => {
+      const result = await db.update(backgroundJobs).set({ status: "SUCCEEDED", lockedAt: null, lockToken: null }).where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, "RUNNING"), eq(backgroundJobs.lockToken, lockToken)));
+      const affectedRows = Number((result as any)[0]?.affectedRows ?? (result as any).affectedRows ?? 0);
+      if (affectedRows !== 1) throw new Error("JOB_LOCK_LOST");
+    },
+    fail: async (id, lockToken, error: JobError, nextAttemptAt) => {
+      const rows = await db.select().from(backgroundJobs).where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, "RUNNING"), eq(backgroundJobs.lockToken, lockToken))).limit(1);
+      const job = rows[0];
+      if (!job) throw new Error("JOB_LOCK_LOST");
+      const terminal = error.manualReview || !error.retryable || job.attempts >= job.maxAttempts;
+      await db.update(backgroundJobs).set({
+        status: terminal ? (error.manualReview ? "MANUAL_REVIEW" : "FAILED") : "QUEUED",
+        availableAt: terminal ? job.availableAt : nextAttemptAt ?? new Date(),
+        lockedAt: null,
+        lockToken: null,
+        lastErrorCode: error.code,
+        lastErrorMessage: error.message,
+      }).where(and(eq(backgroundJobs.id, id), eq(backgroundJobs.status, "RUNNING"), eq(backgroundJobs.lockToken, lockToken)));
+    },
+    releaseExpired: async (now, leaseMs) => {
+      const cutoff = new Date(now.getTime() - leaseMs);
+      const result = await db.update(backgroundJobs).set({ status: "QUEUED", lockedAt: null, lockToken: null, availableAt: now }).where(and(eq(backgroundJobs.status, "RUNNING"), lt(backgroundJobs.lockedAt, cutoff)));
+      return Number((result as any)[0]?.affectedRows ?? (result as any).affectedRows ?? 0);
+    },
+  };
+}
+
+export async function enqueuePaymentReconciliationJob(dedupeKey: string, payload: unknown = {}) {
+  const store = await createDatabaseJobStore();
+  return store.enqueue({ kind: "PAYMENT_RECONCILIATION", dedupeKey, payload });
+}
+
+export async function enqueueFulfillmentReconciliationJob(dedupeKey: string, payload: unknown = {}) {
+  const store = await createDatabaseJobStore();
+  return store.enqueue({ kind: "FULFILLMENT", dedupeKey, payload });
+}
+
+export async function enqueueNotificationJob(dedupeKey: string, payload: unknown) {
+  const store = await createDatabaseJobStore();
+  return store.enqueue({ kind: "NOTIFICATION", dedupeKey, payload });
+}
+
+export async function runPaymentReconciliationJob(payload: unknown) {
+  const timeoutMinutes = typeof payload === "object" && payload !== null && "timeoutMinutes" in payload ? Number((payload as { timeoutMinutes?: unknown }).timeoutMinutes) : 10;
+  await markStaleDarajaPayments(Number.isFinite(timeoutMinutes) && timeoutMinutes > 0 ? timeoutMinutes : 10);
+}
+
+export async function runFulfillmentReconciliationJob(payload: unknown) {
+  if (typeof payload !== "object" || payload === null || !("reference" in payload) || !("providerReference" in payload)) throw new Error("AMBIGUOUS_FULFILLMENT_PAYLOAD");
+  const result = await lookupFulfillment(String((payload as { reference: unknown }).reference), String((payload as { providerReference: unknown }).providerReference));
+  if (!result || result.status === "UNKNOWN" || result.status === "MANUAL_REVIEW") throw new Error("ambiguous provider status");
+}
+
+export async function runOrderReviewJob(payload: unknown) {
+  if (typeof payload !== "object" || payload === null || !("reference" in payload)) throw new Error("ORDER_REVIEW_REFERENCE_REQUIRED");
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const reference = String((payload as { reference: unknown }).reference);
+  const result = await db.update(orders).set({ status: "MANUAL_REVIEW" }).where(eq(orders.publicId, reference));
+  const affectedRows = Number((result as any)[0]?.affectedRows ?? (result as any).affectedRows ?? 0);
+  if (affectedRows !== 1) throw new Error("ORDER_REVIEW_REFERENCE_NOT_FOUND");
+}
+
+export async function createPhase9DatabaseScheduler(intervalMs = 5_000) {
+  const store = await createDatabaseJobStore();
+  const notificationSink = new DevelopmentNotificationSink();
+  const runner = createPhase9Runner(store, {
+    reconcilePayments: runPaymentReconciliationJob,
+    reconcileFulfillment: runFulfillmentReconciliationJob,
+    reviewOrder: runOrderReviewJob,
+    notify: job => notificationSink.handle(job),
+  });
+  return new WorkerScheduler(runner, intervalMs);
+}
+
+function fulfillmentState(outcome: FulfillmentOutcome) {
+  if (outcome.status === "DELIVERED") return { orderStatus: "FULFILLED" as const, fulfillmentStatus: "SUCCESS" as const };
+  if (outcome.status === "FAILED") return { orderStatus: "FAILED" as const, fulfillmentStatus: "FAILED" as const };
+  if (outcome.status === "UNKNOWN") return { orderStatus: "MANUAL_REVIEW" as const, fulfillmentStatus: "UNKNOWN" as const };
+  return { orderStatus: "FULFILLMENT_PROCESSING" as const, fulfillmentStatus: "SUBMITTED" as const };
+}
+
+export async function dispatchFulfillment(publicId: string, attemptKey: string, provider: FulfillmentProvider = new MockFulfillmentProvider()) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return dispatchFulfillmentWithDb(db, publicId, attemptKey, provider);
+}
+
+export async function dispatchFulfillmentWithDb(db: Database, publicId: string, attemptKey: string, provider: FulfillmentProvider) {
+  const orderRows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order reference not found.");
+  const existingRows = await db.select().from(fulfillmentAttempts).where(and(eq(fulfillmentAttempts.orderId, order.id), eq(fulfillmentAttempts.attemptKey, attemptKey))).limit(1);
+  const existing = existingRows[0];
+  if (existing) return { reference: order.publicId, attempt: existing, reused: true };
+  if (order.status !== "PAID") throw new Error("Fulfilment requires a verified paid order.");
+  const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, order.id)).orderBy(desc(paymentTransactions.createdAt)).limit(1);
+  if (paymentRows[0]?.state !== "SUCCESS") throw new Error("Fulfilment requires a successful payment transaction.");
+  const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)).limit(1);
+  const item = itemRows[0];
+  if (!item) throw new Error("Order item snapshot not found.");
+  const storefrontRows = await db.select().from(storefronts).where(eq(storefronts.id, order.storefrontId ?? -1)).limit(1);
+  const storefront = storefrontRows[0];
+  if (!storefront) throw new Error("Order storefront not found.");
+
+  const capability = provider.capabilities.find(candidate => candidate.category.toLowerCase() === item.categorySnapshot.toLowerCase());
+  if (!capability) throw new UnsupportedFulfillmentCapabilityError(item.categorySnapshot);
+
+  let outcome: FulfillmentOutcome;
+  try {
+    outcome = await provider.submit({ attemptKey, orderReference: order.publicId, category: item.categorySnapshot, productValue: item.valueSnapshot, receivingPhone: order.receivingPhone });
+  } catch (error) {
+    const classified = classifyFulfillmentError(error);
+    outcome = { status: classified.status, providerReference: null, supplierReference: null, errorCode: classified.errorCode, errorMessage: classified.errorMessage };
+  }
+  const states = fulfillmentState(outcome);
+  let attempt: typeof fulfillmentAttempts.$inferSelect | undefined;
+  await db.transaction(async tx => {
+    const inserted = await tx.insert(fulfillmentAttempts).values({
+      orderId: order.id,
+      storefrontId: storefront.id,
+      attemptKey,
+      provider: provider.name,
+      status: outcome.status,
+      providerReference: outcome.providerReference,
+      supplierReference: outcome.supplierReference,
+      errorCode: outcome.errorCode,
+      errorMessage: outcome.errorMessage,
+    });
+    const attemptId = Number(inserted[0].insertId);
+    const rows = await tx.select().from(fulfillmentAttempts).where(eq(fulfillmentAttempts.id, attemptId)).limit(1);
+    attempt = rows[0];
+    await tx.update(orders).set({ status: states.orderStatus, fulfillmentStatus: states.fulfillmentStatus }).where(eq(orders.id, order.id));
+  });
+  if (outcome.status === "DELIVERED") await accrueDeliveredOrder(order.publicId);
+  return { reference: order.publicId, attempt, reused: false };
+}
+
+async function accrueDeliveredOrder(publicId: string) {
+  try {
+    return await accrueOrderCharge(publicId);
+  } catch (error) {
+    // A fulfilled order must stay fulfilled; accounting failures surface in the admin reconciliation report.
+    console.error("[Billing] order charge could not be posted", publicId, error);
+    return null;
+  }
+}
+
+export async function lookupFulfillment(publicId: string, providerReference: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const orderRows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
+  const order = orderRows[0];
+  if (!order) return null;
+  const rows = await db.select().from(fulfillmentAttempts).where(and(eq(fulfillmentAttempts.orderId, order.id), eq(fulfillmentAttempts.providerReference, providerReference))).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function getSellerApplicationForUser(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select().from(sellerApplications).where(eq(sellerApplications.userId, userId)).orderBy(desc(sellerApplications.id)).limit(1);
+  return result[0];
+}
+
+export async function createSellerApplication(input: {
+  userId: number;
+  storeName: string;
+  requestedSlug: string;
+  supportPhone: string;
+  notes: string | null;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const existing = await db.select().from(sellerApplications).where(eq(sellerApplications.userId, input.userId)).limit(1);
+  if (existing[0]) throw new Error("You already have a seller application on file.");
+  const existingApplicationSlug = await db.select().from(sellerApplications).where(eq(sellerApplications.requestedSlug, input.requestedSlug)).limit(1);
+  if (existingApplicationSlug[0]) throw new Error("That storefront slug is already under review or has been used.");
+  const existingSlug = await db.select().from(storefronts).where(eq(storefronts.slug, input.requestedSlug)).limit(1);
+  if (existingSlug[0]) throw new Error("That storefront slug is already in use.");
+  await db.insert(sellerApplications).values(input);
+  return getSellerApplicationForUser(input.userId);
+}
+
+export async function listSellerApplications() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({ application: sellerApplications, applicant: users })
+    .from(sellerApplications)
+    .leftJoin(users, eq(sellerApplications.userId, users.id))
+    .orderBy(desc(sellerApplications.createdAt));
+}
+
+export async function getActiveSellerMembership(userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db.select({ membership: sellerMemberships, storefront: storefronts })
+    .from(sellerMemberships)
+    .innerJoin(storefronts, eq(sellerMemberships.storefrontId, storefronts.id))
+    .where(and(eq(sellerMemberships.userId, userId), eq(sellerMemberships.status, "active")))
+    .limit(1);
+  return result[0];
+}
+
+async function requireSellerStorefront(userId: number) {
+  const access = await getActiveSellerMembership(userId);
+  if (!access) throw new Error("Your seller access is not active.");
+  return access;
+}
+
+export async function ensureDevSellerAccount(openId: string, name: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+
+  return db.transaction(async tx => {
+    const existingUsers = await tx.select().from(users).where(eq(users.openId, openId)).limit(1);
+    let userId = existingUsers[0]?.id;
+    if (!userId) {
+      const inserted = await tx.insert(users).values({
+        openId,
+        name,
+        email: null,
+        loginMethod: "dev-local",
+        role: "seller",
+        lastSignedIn: new Date(),
+      });
+      userId = Number(inserted[0].insertId);
+    } else {
+      await tx.update(users).set({ role: "seller", lastSignedIn: new Date() }).where(eq(users.id, userId));
+    }
+
+    const existingStorefronts = await tx.select().from(storefronts).where(eq(storefronts.ownerUserId, userId)).limit(1);
+    let storefrontId = existingStorefronts[0]?.id;
+    if (!storefrontId) {
+      const inserted = await tx.insert(storefronts).values({
+        ownerUserId: userId,
+        slug: "dev-store",
+        name: "Local Dev Store",
+        supportPhone: "+254700000000",
+        status: "draft",
+      });
+      storefrontId = Number(inserted[0].insertId);
+    }
+
+    await tx.insert(sellerMemberships).values({
+      userId,
+      storefrontId,
+      membershipRole: "owner",
+      status: "active",
+    }).onDuplicateKeyUpdate({ set: { storefrontId, status: "active", membershipRole: "owner" } });
+
+    return { userId, storefrontId };
+  });
+}
+
+export class AccountConflictError extends Error {
+  constructor(public field: "email" | "username", message: string) {
+    super(message);
+    this.name = "AccountConflictError";
+  }
+}
+
+/**
+ * Creates a password seller: user row, draft storefront (slug = username) and an
+ * active owner membership, so the new account can open the dashboard immediately.
+ */
+export async function createPasswordSellerAccount(input: {
+  openId: string;
+  username: string;
+  displayName: string;
+  email: string;
+  passwordHash: string;
+  supportPhone: string;
+  tillNumber: string;
+  notificationPhone: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  try {
+    return await db.transaction(async tx => {
+      const emailTaken = await tx.select({ id: users.id }).from(users).where(eq(users.email, input.email)).limit(1);
+      if (emailTaken[0]) throw new AccountConflictError("email", "An account already uses this email. Sign in instead.");
+      const usernameTaken = await tx.select({ id: users.id }).from(users).where(eq(users.username, input.username)).limit(1);
+      const slugTaken = await tx.select({ id: storefronts.id }).from(storefronts).where(eq(storefronts.slug, input.username)).limit(1);
+      if (usernameTaken[0] || slugTaken[0]) throw new AccountConflictError("username", "That username is taken. Try another.");
+
+      const insertedUser = await tx.insert(users).values({
+        openId: input.openId,
+        username: input.username,
+        name: input.displayName,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        loginMethod: "password",
+        role: isConfiguredOwnerEmail(input.email) ? "admin" : "seller",
+        lastSignedIn: new Date(),
+      });
+      const userId = Number(insertedUser[0].insertId);
+
+      const insertedStorefront = await tx.insert(storefronts).values({
+        ownerUserId: userId,
+        slug: input.username,
+        name: input.displayName,
+        supportPhone: input.supportPhone,
+        contactEmail: input.email,
+        notificationPhone: input.notificationPhone,
+        tillNumber: input.tillNumber,
+        status: "draft",
+      });
+      const storefrontId = Number(insertedStorefront[0].insertId);
+
+      await tx.insert(sellerMemberships).values({
+        userId,
+        storefrontId,
+        membershipRole: "owner",
+        status: "active",
+      });
+
+      return { userId, storefrontId, slug: input.username };
+    });
+  } catch (error) {
+    if (error instanceof AccountConflictError) throw error;
+    const code = (error as { code?: string })?.code;
+    if (code === "ER_DUP_ENTRY") {
+      const message = String((error as { message?: string })?.message ?? "");
+      throw new AccountConflictError(message.includes("username") ? "username" : "email", "That account detail is already in use.");
+    }
+    throw error;
+  }
+}
+
+export async function getAccountByEmail(email: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  return rows[0];
+}
+
+/** Emails listed in OWNER_EMAILS sign up or sign in as platform owners (role "admin"). */
+export function isConfiguredOwnerEmail(email: string | null | undefined) {
+  if (!email) return false;
+  const owners = (process.env.OWNER_EMAILS ?? "")
+    .split(",")
+    .map(value => value.trim().toLowerCase())
+    .filter(Boolean);
+  return owners.includes(email.trim().toLowerCase());
+}
+
+/** Applies the OWNER_EMAILS bootstrap to an email/password account that signed in before the role was configured. */
+export async function promoteConfiguredOwner(account: { id: number; email: string | null; role: string }) {
+  if (account.role === "admin" || !isConfiguredOwnerEmail(account.email)) return account.role;
+  const db = await getDb();
+  if (!db) return account.role;
+  await db.update(users).set({ role: "admin" }).where(eq(users.id, account.id));
+  return "admin";
+}
+
+export type AdminSellerPatch = {
+  userId: number;
+  name?: string;
+  shopName?: string;
+  supportPhone?: string | null;
+  notificationPhone?: string | null;
+  contactEmail?: string | null;
+  shopStatus?: "draft" | "open" | "paused";
+  membershipStatus?: "active" | "suspended";
+  role?: "seller" | "admin";
+};
+
+export async function listSellerAccounts() {
+  const db = await getDb();
+  if (!db) return [];
+  const [rows, planRows, orderRows] = await Promise.all([
+    db.select({
+      userId: users.id,
+      name: users.name,
+      email: users.email,
+      username: users.username,
+      role: users.role,
+      passwordSet: sql<number>`(${users.passwordHash} is not null)`,
+      createdAt: users.createdAt,
+      lastSignedIn: users.lastSignedIn,
+      membershipStatus: sellerMemberships.status,
+      storefrontId: storefronts.id,
+      slug: storefronts.slug,
+      shopName: storefronts.name,
+      supportPhone: storefronts.supportPhone,
+      contactEmail: storefronts.contactEmail,
+      notificationPhone: storefronts.notificationPhone,
+      tillNumber: storefronts.tillNumber,
+      shopStatus: storefronts.status,
+    })
+      .from(users)
+      .leftJoin(sellerMemberships, eq(sellerMemberships.userId, users.id))
+      .leftJoin(storefronts, eq(storefronts.id, sellerMemberships.storefrontId))
+      .orderBy(desc(users.createdAt)),
+    db.select({ storefrontId: sellerOffers.storefrontId, total: count() }).from(sellerOffers).groupBy(sellerOffers.storefrontId),
+    db.select({ storefrontId: orders.storefrontId, total: count() }).from(orders).groupBy(orders.storefrontId),
+  ]);
+  const plans = new Map(planRows.map(row => [row.storefrontId, Number(row.total)]));
+  const orderTotals = new Map(orderRows.filter(row => row.storefrontId !== null).map(row => [row.storefrontId as number, Number(row.total)]));
+  return rows.map(row => ({
+    ...row,
+    passwordSet: Boolean(row.passwordSet),
+    planCount: row.storefrontId === null ? 0 : plans.get(row.storefrontId) ?? 0,
+    orderCount: row.storefrontId === null ? 0 : orderTotals.get(row.storefrontId) ?? 0,
+  }));
+}
+
+/** Admin edit of one seller. The caller's admin role is checked by adminProcedure before this runs. */
+export async function updateSellerAccount(actorUserId: number, input: AdminSellerPatch) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  if (input.role && input.userId === actorUserId) throw new Error("You cannot change your own role.");
+  const target = await db.select().from(users).where(eq(users.id, input.userId)).limit(1);
+  if (!target[0]) throw new Error("That account no longer exists.");
+  const membership = await db.select().from(sellerMemberships).where(eq(sellerMemberships.userId, input.userId)).limit(1);
+  const storefrontId = membership[0]?.storefrontId ?? null;
+
+  const userPatch: Partial<InsertUser> = {};
+  if (input.name !== undefined) userPatch.name = input.name;
+  if (input.role && input.role !== target[0].role) userPatch.role = input.role;
+
+  const shopPatch: Partial<typeof storefronts.$inferInsert> = {};
+  if (input.shopName !== undefined) shopPatch.name = input.shopName;
+  if (input.supportPhone !== undefined) {
+    shopPatch.supportPhone = input.supportPhone ? normalizeKenyanPhone(input.supportPhone) : null;
+  }
+  if (input.notificationPhone !== undefined) {
+    shopPatch.notificationPhone = input.notificationPhone ? normalizeKenyanPhone(input.notificationPhone) : null;
+  }
+  if (input.contactEmail !== undefined) shopPatch.contactEmail = input.contactEmail || null;
+  if (input.shopStatus !== undefined) shopPatch.status = input.shopStatus;
+
+  const wantsShopChange = Object.keys(shopPatch).length > 0;
+  if (wantsShopChange && !storefrontId) throw new Error("That account does not have a shop yet.");
+
+  await db.transaction(async tx => {
+    if (Object.keys(userPatch).length > 0) await tx.update(users).set(userPatch).where(eq(users.id, input.userId));
+    if (input.membershipStatus && membership[0]) {
+      await tx.update(sellerMemberships).set({ status: input.membershipStatus }).where(eq(sellerMemberships.id, membership[0].id));
+    }
+    if (wantsShopChange && storefrontId) {
+      await tx.update(storefronts).set(shopPatch).where(eq(storefronts.id, storefrontId));
+    }
+  });
+  return { ok: true as const };
+}
+
+export async function listSellerOrders(userId: number, limit = 50) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(orders)
+    .where(eq(orders.storefrontId, access.storefront.id))
+    .orderBy(desc(orders.createdAt))
+    .limit(limit);
+  if (rows.length === 0) return [];
+  const items = await listItemsForOrders(rows.map(order => order.id));
+  return rows.map(order => ({ ...order, items: items.filter(item => item.orderId === order.id) }));
+}
+
+export async function listCatalogueForStorefront(storefrontId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select({ offer: sellerOffers, product: catalogueProducts })
+    .from(sellerOffers)
+    .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(
+      eq(sellerOffers.storefrontId, storefrontId),
+      eq(catalogueProducts.ownerStorefrontId, storefrontId),
+    ))
+    .orderBy(desc(sellerOffers.updatedAt));
+}
+
+export async function listSellerCatalogue(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  return listCatalogueForStorefront(access.storefront.id);
+}
+
+export type PlanUssdFields = {
+  ussdCode?: string | null;
+  referencePriceKes?: number | null;
+  paymentMode?: "TILL_SIM" | "ALL";
+  executeSim?: "SIM1" | "SIM2";
+  notificationSim?: "SIM1" | "SIM2";
+  autoRetry?: boolean;
+  autoRetryMax?: number;
+  pointsEnabled?: boolean;
+};
+
+function planUssdValues(input: PlanUssdFields) {
+  return {
+    ussdCode: input.ussdCode?.trim() || null,
+    referencePriceKes: input.referencePriceKes ?? null,
+    paymentMode: input.paymentMode ?? "TILL_SIM" as const,
+    executeSim: input.executeSim ?? "SIM1" as const,
+    notificationSim: input.notificationSim ?? "SIM1" as const,
+    autoRetry: input.autoRetry ?? true,
+    autoRetryMax: Math.max(0, Math.min(5, input.autoRetryMax ?? 1)),
+    pointsEnabled: input.pointsEnabled ?? false,
+  };
+}
+
+export async function createPackageForStorefront(storefrontId: number, input: {
+  category: string;
+  name: string;
+  value: string;
+  validity: string;
+  description: string | null;
+  priceKes: number;
+  available: boolean;
+} & PlanUssdFields) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.transaction(async tx => {
+    const productInsert = await tx.insert(catalogueProducts).values({
+      ownerStorefrontId: storefrontId,
+      category: input.category,
+      name: input.name,
+      value: input.value,
+      validity: input.validity,
+      description: input.description,
+      active: true,
+    });
+    const productId = Number(productInsert[0].insertId);
+    await tx.insert(sellerOffers).values({
+      storefrontId,
+      productId,
+      priceKes: input.priceKes,
+      available: input.available,
+      ...planUssdValues(input),
+    });
+    return { productId, storefrontId };
+  });
+}
+
+export async function createSellerPackage(userId: number, input: {
+  category: string;
+  name: string;
+  value: string;
+  validity: string;
+  description: string | null;
+  priceKes: number;
+  available: boolean;
+} & PlanUssdFields) {
+  const access = await requireSellerStorefront(userId);
+  return createPackageForStorefront(access.storefront.id, input);
+}
+
+export async function updateSellerPackage(userId: number, input: {
+  productId: number;
+  category: string;
+  name: string;
+  value: string;
+  validity: string;
+  description: string | null;
+  priceKes: number;
+  available: boolean;
+} & PlanUssdFields) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const ownedProduct = await db.select({ product: catalogueProducts, offer: sellerOffers })
+    .from(catalogueProducts)
+    .innerJoin(sellerOffers, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(
+      eq(catalogueProducts.id, input.productId),
+      eq(catalogueProducts.ownerStorefrontId, access.storefront.id),
+      eq(sellerOffers.storefrontId, access.storefront.id),
+    )).limit(1);
+  if (!ownedProduct[0]) throw new Error("Package is not owned by your active storefront.");
+  await db.transaction(async tx => {
+    await tx.update(catalogueProducts).set({
+      category: input.category,
+      name: input.name,
+      value: input.value,
+      validity: input.validity,
+      description: input.description,
+    }).where(eq(catalogueProducts.id, input.productId));
+    await tx.update(sellerOffers).set({ priceKes: input.priceKes, available: input.available, ...planUssdValues(input) }).where(eq(sellerOffers.id, ownedProduct[0].offer.id));
+  });
+  return { success: true } as const;
+}
+
+export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; status: "draft" | "open" | "paused" }) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const patch: Partial<typeof storefronts.$inferInsert> = {
+    name: input.name,
+    supportPhone: normalizeKenyanPhone(input.supportPhone),
+    tillNumber: input.tillNumber?.trim() || null,
+    c2bShortcode: input.c2bShortcode?.trim() || null,
+    status: input.status,
+  };
+  // Omitted email (till-only saves) must not clear an existing contact address.
+  if (input.contactEmail !== undefined) patch.contactEmail = input.contactEmail.trim() || null;
+  await db.update(storefronts).set(patch).where(eq(storefronts.id, access.storefront.id));
+  return db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1).then(rows => rows[0]);
+}
+
+export async function listSellerStorefrontCards(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(storefrontCards).where(eq(storefrontCards.storefrontId, access.storefront.id)).orderBy(storefrontCards.category);
+}
+
+export async function upsertSellerStorefrontCard(userId: number, input: { category: string; title: string; description?: string | null; active: boolean }) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(storefrontCards).values({ storefrontId: access.storefront.id, category: input.category, title: input.title, description: input.description || null, active: input.active }).onDuplicateKeyUpdate({ set: { title: input.title, description: input.description || null, active: input.active } });
+  return db.select().from(storefrontCards).where(and(eq(storefrontCards.storefrontId, access.storefront.id), eq(storefrontCards.category, input.category))).limit(1).then(rows => rows[0]);
+}
+
+export async function getSellerOperationsSummary(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const [orderCount, paymentCount, recentOrders, recentPayments] = await Promise.all([
+    db.select({ count: count() }).from(orders).where(eq(orders.storefrontId, access.storefront.id)),
+    db.select({ count: count() }).from(paymentTransactions).innerJoin(orders, eq(paymentTransactions.orderId, orders.id)).where(eq(orders.storefrontId, access.storefront.id)),
+    db.select().from(orders).where(eq(orders.storefrontId, access.storefront.id)).orderBy(desc(orders.createdAt)).limit(8),
+    db.select({ payment: paymentTransactions, order: orders }).from(paymentTransactions).innerJoin(orders, eq(paymentTransactions.orderId, orders.id)).where(eq(orders.storefrontId, access.storefront.id)).orderBy(desc(paymentTransactions.createdAt)).limit(8),
+  ]);
+  return {
+    storefront: access.storefront,
+    orderCount: Number(orderCount[0]?.count ?? 0),
+    paymentCount: Number(paymentCount[0]?.count ?? 0),
+    recentOrders,
+    recentPayments,
+    fulfilmentNote: "Fulfilment provider operations are deferred to the fulfilment phase.",
+  };
+}
+
+export async function reviewSellerApplication(input: {
+  applicationId: number;
+  reviewedByUserId: number;
+  decision: "approved" | "rejected" | "suspended";
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+
+  return db.transaction(async tx => {
+    const applicationRows = await tx.select().from(sellerApplications).where(eq(sellerApplications.id, input.applicationId)).limit(1);
+    const application = applicationRows[0];
+    if (!application) throw new Error("Seller application not found.");
+
+    if (!canReviewSellerApplication(application.status, input.decision)) {
+      throw new Error(`Cannot change a ${application.status} application to ${input.decision}.`);
+    }
+
+    const applicantRows = await tx.select().from(users).where(eq(users.id, application.userId)).limit(1);
+    const applicant = applicantRows[0];
+    if (!applicant) throw new Error("Seller applicant account not found.");
+    if (input.decision === "approved" && applicant.role === "admin") {
+      throw new Error("Administrator accounts cannot be converted into seller accounts.");
+    }
+
+    await tx.update(sellerApplications).set({
+      status: input.decision,
+      reviewedByUserId: input.reviewedByUserId,
+      reviewedAt: new Date(),
+    }).where(eq(sellerApplications.id, input.applicationId));
+
+    if (input.decision === "approved") {
+      const existingStorefront = await tx.select().from(storefronts).where(eq(storefronts.ownerUserId, application.userId)).limit(1);
+      let storefrontId = existingStorefront[0]?.id;
+      if (!storefrontId) {
+        const slugOwner = await tx.select().from(storefronts).where(eq(storefronts.slug, application.requestedSlug)).limit(1);
+        if (slugOwner[0] && slugOwner[0].ownerUserId !== application.userId) {
+          throw new Error("The requested storefront slug is already owned by another seller.");
+        }
+        const insertResult = await tx.insert(storefronts).values({
+          ownerUserId: application.userId,
+          slug: application.requestedSlug,
+          name: application.storeName,
+          supportPhone: application.supportPhone,
+          status: "draft",
+        });
+        storefrontId = Number(insertResult[0].insertId);
+      } else {
+        const storefront = existingStorefront[0];
+        if (storefront.slug !== application.requestedSlug) {
+          throw new Error("The approved application does not match the seller's existing storefront slug.");
+        }
+        await tx.update(storefronts).set({
+          name: application.storeName,
+          supportPhone: application.supportPhone,
+        }).where(eq(storefronts.id, storefront.id));
+      }
+      await tx.insert(sellerMemberships).values({
+        userId: application.userId,
+        storefrontId,
+        membershipRole: "owner",
+        status: "active",
+      }).onDuplicateKeyUpdate({ set: { status: "active", membershipRole: "owner" } });
+      await tx.update(users).set({ role: "seller" }).where(eq(users.id, application.userId));
+    }
+
+    if (input.decision === "suspended") {
+      await tx.update(sellerMemberships).set({ status: "suspended" }).where(eq(sellerMemberships.userId, application.userId));
+    }
+
+    return application;
+  });
+}
+
+export const DEVICE_USSD_PROVIDER = "device-ussd";
+const C2B_MATCH_WINDOW_MINUTES = 30;
+
+function affectedRowCount(result: unknown): number {
+  return Number((result as any)?.[0]?.affectedRows ?? (result as any)?.affectedRows ?? 0);
+}
+
+function hashDeviceToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export async function applyDarajaC2bCallback(callback: DarajaC2bCallback) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return applyDarajaC2bCallbackWithDb(db, callback);
+}
+
+export async function applyDarajaC2bCallbackWithDb(db: Database, callback: DarajaC2bCallback) {
+  const existing = await db.select().from(c2bCallbacks).where(eq(c2bCallbacks.transId, callback.transId)).limit(1);
+  if (existing[0]) return { status: "DUPLICATE" as const, acknowledged: true };
+  let msisdn: string;
+  try { msisdn = normalizeKenyanPhone(callback.msisdn); } catch { msisdn = callback.msisdn; }
+  const sellerRows = await db.select().from(storefronts).where(eq(storefronts.c2bShortcode, callback.businessShortCode)).limit(1);
+  let matchState: "MATCHED" | "UNMATCHED" | "AMBIGUOUS" | "IGNORED" = "UNMATCHED";
+  let matchedOrderId: number | null = null;
+  if (!sellerRows[0]) {
+    matchState = "IGNORED";
+  } else {
+    const cutoff = new Date(Date.now() - C2B_MATCH_WINDOW_MINUTES * 60_000);
+    const candidates = await db.select().from(orders).where(and(
+      eq(orders.storefrontId, sellerRows[0].id),
+      eq(orders.status, "AWAITING_PAYMENT"),
+      eq(orders.totalKes, callback.transAmount),
+      eq(orders.payingPhone, msisdn),
+      gte(orders.createdAt, cutoff),
+    )).orderBy(desc(orders.createdAt)).limit(5);
+    if (candidates.length === 1) {
+      matchState = "MATCHED";
+      matchedOrderId = candidates[0].id;
+    } else if (candidates.length > 1) {
+      matchState = "AMBIGUOUS";
+    }
+  }
+  try {
+    await db.insert(c2bCallbacks).values({
+      transId: callback.transId,
+      transTime: callback.transTime,
+      transAmount: callback.transAmount,
+      businessShortCode: callback.businessShortCode,
+      billRefNumber: callback.billRefNumber,
+      invoiceNumber: callback.invoiceNumber,
+      msisdn,
+      rawPayload: callback.raw,
+      matchState,
+      matchedOrderId,
+    });
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    return { status: "DUPLICATE" as const, acknowledged: true };
+  }
+  if (matchState === "MATCHED" && matchedOrderId) {
+    const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, matchedOrderId)).orderBy(desc(paymentTransactions.createdAt)).limit(1);
+    await db.transaction(async tx => {
+      if (paymentRows[0]) {
+        await tx.update(paymentTransactions).set({
+          state: "SUCCESS",
+          providerReference: callback.transId,
+          resultDescription: "Matched verified C2B till payment.",
+          callbackReceivedAt: new Date(),
+        }).where(eq(paymentTransactions.id, paymentRows[0].id));
+      }
+      await tx.update(orders).set({ status: "PAID" }).where(eq(orders.id, matchedOrderId));
+    });
+    try { await queueDeviceFulfilmentForOrderWithDb(db, matchedOrderId); } catch (error) { console.error("[Fulfilment] Device queueing after C2B match failed:", error instanceof Error ? error.message : error); }
+  }
+  return { status: matchState, acknowledged: true, orderId: matchedOrderId };
+}
+
+export async function queueDeviceFulfilmentForOrder(orderId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return queueDeviceFulfilmentForOrderWithDb(db, orderId);
+}
+
+export async function queueDeviceFulfilmentForOrderWithDb(db: Database, orderId: number) {
+  const orderRows = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order not found.");
+  if (order.status !== "PAID") throw new Error("Device fulfilment requires a verified paid order.");
+  if (order.storefrontId == null) throw new Error("Order has no owning storefront.");
+  const openAttempt = await db.select().from(fulfillmentAttempts)
+    .where(and(eq(fulfillmentAttempts.orderId, orderId), eq(fulfillmentAttempts.provider, DEVICE_USSD_PROVIDER)))
+    .orderBy(desc(fulfillmentAttempts.id)).limit(1);
+  if (openAttempt[0] && (openAttempt[0].status === "PENDING" || openAttempt[0].status === "PROCESSING")) {
+    return { queued: false, reused: true, attemptKey: openAttempt[0].attemptKey };
+  }
+  const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
+  const item = itemRows[0];
+  if (!item?.offerId) throw new Error("Order item snapshot has no offer.");
+  const offerRows = await db.select().from(sellerOffers).where(eq(sellerOffers.id, item.offerId)).limit(1);
+  const offer = offerRows[0];
+  if (!offer?.ussdCode) {
+    await db.transaction(async tx => {
+      await tx.insert(fulfillmentAttempts).values({
+        orderId,
+        storefrontId: order.storefrontId!,
+        attemptKey: `device-${orderId}-1`,
+        provider: DEVICE_USSD_PROVIDER,
+        status: "FAILED",
+        errorCode: "NO_USSD_CODE",
+        errorMessage: "This plan has no USSD fulfilment code configured.",
+      });
+      await tx.update(orders).set({ status: "MANUAL_REVIEW", fulfillmentStatus: "FAILED" }).where(eq(orders.id, orderId));
+    });
+    return { queued: false, reused: false, reason: "NO_USSD_CODE" as const };
+  }
+  const attemptCount = openAttempt[0] ? Number(openAttempt[0].attemptKey.split("-").pop()) || 1 : 0;
+  const attemptKey = `device-${orderId}-${attemptCount + 1}`;
+  await db.transaction(async tx => {
+    await tx.insert(fulfillmentAttempts).values({
+      orderId,
+      storefrontId: order.storefrontId!,
+      attemptKey,
+      provider: DEVICE_USSD_PROVIDER,
+      status: "PENDING",
+    });
+    await tx.update(orders).set({ status: "FULFILLMENT_QUEUED", fulfillmentStatus: "QUEUED" }).where(eq(orders.id, orderId));
+  });
+  return { queued: true, reused: false, attemptKey };
+}
+
+export type DeviceJob = {
+  attemptKey: string;
+  orderReference: string;
+  planName: string;
+  category: string;
+  value: string;
+  validity: string;
+  receivingPhone: string;
+  ussdCode: string;
+  executeSim: "SIM1" | "SIM2";
+  notificationSim: "SIM1" | "SIM2";
+  paymentMode: "TILL_SIM" | "ALL";
+  retryNumber: number;
+};
+
+export async function authenticateDeviceToken(token: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const hash = hashDeviceToken(token);
+  const rows = await db.select({ link: deviceLinks, storefront: storefronts })
+    .from(deviceLinks)
+    .innerJoin(storefronts, eq(deviceLinks.storefrontId, storefronts.id))
+    .where(and(eq(deviceLinks.tokenHash, hash), eq(deviceLinks.status, "active")))
+    .limit(1);
+  if (!rows[0]) return null;
+  await db.update(deviceLinks).set({ lastSeenAt: new Date() }).where(eq(deviceLinks.id, rows[0].link.id));
+  return rows[0];
+}
+
+export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJob | null> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const linkRows = await db.select().from(deviceLinks).where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active"))).limit(1);
+  const link = linkRows[0];
+  if (!link) throw new Error("Device link is not active.");
+  return db.transaction(async tx => {
+    const candidates = await tx.select({ attempt: fulfillmentAttempts, order: orders })
+      .from(fulfillmentAttempts)
+      .innerJoin(orders, eq(fulfillmentAttempts.orderId, orders.id))
+      .where(and(
+        eq(fulfillmentAttempts.provider, DEVICE_USSD_PROVIDER),
+        eq(fulfillmentAttempts.status, "PENDING"),
+        isNull(fulfillmentAttempts.claimedAt),
+        eq(orders.storefrontId, link.storefrontId),
+      ))
+      .orderBy(asc(fulfillmentAttempts.id))
+      .limit(1);
+    const candidate = candidates[0];
+    if (!candidate) return null;
+    const claimed = await tx.update(fulfillmentAttempts).set({
+      status: "PROCESSING",
+      deviceLinkId: link.id,
+      claimedAt: new Date(),
+    }).where(and(
+      eq(fulfillmentAttempts.id, candidate.attempt.id),
+      eq(fulfillmentAttempts.status, "PENDING"),
+      isNull(fulfillmentAttempts.claimedAt),
+    ));
+    if (affectedRowCount(claimed) !== 1) return null;
+    await tx.update(orders).set({ status: "FULFILLMENT_PROCESSING", fulfillmentStatus: "PROCESSING" }).where(eq(orders.id, candidate.order.id));
+    const itemRows = await tx.select({ item: orderItems, offer: sellerOffers, product: catalogueProducts })
+      .from(orderItems)
+      .innerJoin(sellerOffers, eq(orderItems.offerId, sellerOffers.id))
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(eq(orderItems.orderId, candidate.order.id))
+      .limit(1);
+    const row = itemRows[0];
+    if (!row) throw new Error("Order item snapshot not found.");
+    const retryNumber = Math.max(0, (Number(candidate.attempt.attemptKey.split("-").pop()) || 1) - 1);
+    return {
+      attemptKey: candidate.attempt.attemptKey,
+      orderReference: candidate.order.publicId,
+      planName: row.item.productNameSnapshot,
+      category: row.item.categorySnapshot,
+      value: row.item.valueSnapshot,
+      validity: row.item.validitySnapshot,
+      receivingPhone: candidate.order.receivingPhone,
+      ussdCode: renderUssdCode(row.offer.ussdCode!, candidate.order.receivingPhone),
+      executeSim: row.offer.executeSim,
+      notificationSim: row.offer.notificationSim,
+      paymentMode: row.offer.paymentMode,
+      retryNumber,
+    };
+  });
+}
+
+export type DeviceJobReport = {
+  status: "DELIVERED" | "FAILED" | "UNKNOWN";
+  message: string | null;
+  receipt: string | null;
+};
+
+export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, report: DeviceJobReport) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const linkRows = await db.select().from(deviceLinks).where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active"))).limit(1);
+  if (!linkRows[0]) throw new Error("Device link is not active.");
+  const attemptRows = await db.select().from(fulfillmentAttempts).where(eq(fulfillmentAttempts.attemptKey, attemptKey)).limit(1);
+  const attempt = attemptRows[0];
+  if (!attempt || attempt.deviceLinkId !== deviceLinkId) throw new Error("Attempt was not claimed by this device.");
+  if (attempt.status === "DELIVERED" || attempt.status === "FAILED" || attempt.status === "MANUAL_REVIEW") {
+    return { reused: true as const, status: attempt.status };
+  }
+  const orderRows = await db.select().from(orders).where(eq(orders.id, attempt.orderId)).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order not found.");
+  const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, order.id)).limit(1);
+  const offerRows = itemRows[0]?.offerId ? await db.select().from(sellerOffers).where(eq(sellerOffers.id, itemRows[0].offerId)).limit(1) : [];
+  const offer = offerRows[0];
+  const attemptCountRows = await db.select({ count: count() }).from(fulfillmentAttempts).where(eq(fulfillmentAttempts.orderId, order.id));
+  const attemptsSoFar = Number(attemptCountRows[0]?.count ?? 1);
+
+  if (report.status === "DELIVERED") {
+    await db.transaction(async tx => {
+      await tx.update(fulfillmentAttempts).set({ status: "DELIVERED", providerReference: report.receipt ?? attempt.providerReference, errorMessage: report.message }).where(eq(fulfillmentAttempts.id, attempt.id));
+      await tx.update(orders).set({ status: "FULFILLED", fulfillmentStatus: "SUCCESS" }).where(eq(orders.id, order.id));
+    });
+    await accrueDeliveredOrder(order.publicId);
+    return { reused: false as const, status: "DELIVERED" as const };
+  }
+
+  if (report.status === "UNKNOWN") {
+    await db.transaction(async tx => {
+      await tx.update(fulfillmentAttempts).set({ status: "UNKNOWN", errorMessage: report.message ?? "USSD outcome could not be confirmed." }).where(eq(fulfillmentAttempts.id, attempt.id));
+      await tx.update(orders).set({ status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN" }).where(eq(orders.id, order.id));
+    });
+    return { reused: false as const, status: "UNKNOWN" as const };
+  }
+
+  const maxRetries = offer?.autoRetry ? Math.max(0, offer.autoRetryMax) : 0;
+  const willRetry = attemptsSoFar <= maxRetries;
+  await db.transaction(async tx => {
+    await tx.update(fulfillmentAttempts).set({ status: "FAILED", errorMessage: report.message ?? "USSD execution failed." }).where(eq(fulfillmentAttempts.id, attempt.id));
+    if (willRetry) {
+      await tx.insert(fulfillmentAttempts).values({
+        orderId: order.id,
+        storefrontId: attempt.storefrontId,
+        attemptKey: `device-${order.id}-${attemptsSoFar + 1}`,
+        provider: DEVICE_USSD_PROVIDER,
+        status: "PENDING",
+        retryCount: attemptsSoFar,
+      });
+      await tx.update(orders).set({ status: "FULFILLMENT_QUEUED", fulfillmentStatus: "QUEUED" }).where(eq(orders.id, order.id));
+    } else {
+      await tx.update(orders).set({ status: "FAILED", fulfillmentStatus: "FAILED" }).where(eq(orders.id, order.id));
+    }
+  });
+  return { reused: false as const, status: "FAILED" as const, retried: willRetry };
+}
+
+export async function getDeviceStatus(deviceLinkId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const linkRows = await db.select().from(deviceLinks).where(eq(deviceLinks.id, deviceLinkId)).limit(1);
+  const link = linkRows[0];
+  if (!link) throw new Error("Device link was not found.");
+  const storefrontRows = await db.select().from(storefronts).where(eq(storefronts.id, link.storefrontId)).limit(1);
+  const storefront = storefrontRows[0];
+  if (!storefront) throw new Error("Storefront was not found.");
+  const scope = and(
+    eq(fulfillmentAttempts.storefrontId, link.storefrontId),
+    eq(fulfillmentAttempts.provider, DEVICE_USSD_PROVIDER),
+  );
+  const [pending, processing, delivered, failed, recentRows] = await Promise.all([
+    db.select({ count: count() }).from(fulfillmentAttempts).where(and(scope, eq(fulfillmentAttempts.status, "PENDING"))),
+    db.select({ count: count() }).from(fulfillmentAttempts).where(and(scope, eq(fulfillmentAttempts.status, "PROCESSING"))),
+    db.select({ count: count() }).from(fulfillmentAttempts).where(and(scope, eq(fulfillmentAttempts.status, "DELIVERED"))),
+    db.select({ count: count() }).from(fulfillmentAttempts).where(and(scope, eq(fulfillmentAttempts.status, "FAILED"))),
+    db.select({ attempt: fulfillmentAttempts, order: orders })
+      .from(fulfillmentAttempts)
+      .innerJoin(orders, eq(fulfillmentAttempts.orderId, orders.id))
+      .where(scope)
+      .orderBy(desc(fulfillmentAttempts.id))
+      .limit(6),
+  ]);
+  return {
+    storefront: { name: storefront.name, slug: storefront.slug, status: storefront.status },
+    device: { label: link.label, phoneNumber: link.phoneNumber, simLabel: link.simLabel, lastSeenAt: link.lastSeenAt },
+    counts: {
+      pending: Number(pending[0]?.count ?? 0),
+      processing: Number(processing[0]?.count ?? 0),
+      delivered: Number(delivered[0]?.count ?? 0),
+      failed: Number(failed[0]?.count ?? 0),
+    },
+    recent: recentRows.map(row => ({
+      orderReference: row.order.publicId,
+      status: row.attempt.status,
+      updatedAt: row.attempt.updatedAt,
+    })),
+  };
+}
+
+export async function updateDeviceLinkLine(deviceLinkId: number, input: { phoneNumber: string; simLabel?: string | null }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.update(deviceLinks)
+    .set({ phoneNumber: input.phoneNumber.trim(), simLabel: input.simLabel?.trim() || null })
+    .where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active")));
+  if (affectedRowCount(result) !== 1) throw new Error("Device link is not active.");
+  return { success: true } as const;
+}
+
+export async function createDeviceLink(userId: number, label: string) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const trimmed = label.trim().slice(0, 64);
+  if (!trimmed) throw new Error("Give this device a label, e.g. Shop phone 1.");
+  const token = `bwd_${randomBytes(24).toString("base64url")}`;
+  const inserted = await db.insert(deviceLinks).values({
+    storefrontId: access.storefront.id,
+    label: trimmed,
+    tokenHash: hashDeviceToken(token),
+    tokenPrefix: token.slice(0, 10),
+  });
+  return { id: Number(inserted[0].insertId), label: trimmed, token };
+}
+
+export async function listDeviceLinks(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  // Never ship the token hash or the storefront id to the browser.
+  return db.select({
+    id: deviceLinks.id,
+    label: deviceLinks.label,
+    tokenPrefix: deviceLinks.tokenPrefix,
+    status: deviceLinks.status,
+    createdAt: deviceLinks.createdAt,
+    lastSeenAt: deviceLinks.lastSeenAt,
+  }).from(deviceLinks).where(eq(deviceLinks.storefrontId, access.storefront.id)).orderBy(desc(deviceLinks.createdAt));
+}
+
+export async function revokeDeviceLink(
+  userId: number,
+  deviceLinkId: number,
+  confirmation: { password?: string; label?: string },
+) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ label: deviceLinks.label, status: deviceLinks.status })
+    .from(deviceLinks)
+    .where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.storefrontId, access.storefront.id)))
+    .limit(1);
+  const link = rows[0];
+  if (!link || link.status !== "active") throw new Error("Device link not found for your storefront.");
+  const account = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
+  const passwordHash = account[0]?.passwordHash ?? null;
+  if (passwordHash) {
+    if (!confirmation.password || !verifyPassword(confirmation.password, passwordHash)) {
+      throw new Error("Password is incorrect. The phone was not revoked.");
+    }
+  } else if ((confirmation.label ?? "").trim() !== link.label.trim()) {
+    throw new Error(`Type "${link.label}" exactly to confirm. The phone was not revoked.`);
+  }
+  const result = await db.update(deviceLinks).set({ status: "revoked" })
+    .where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.storefrontId, access.storefront.id), eq(deviceLinks.status, "active")));
+  if (affectedRowCount(result) !== 1) throw new Error("Device link not found for your storefront.");
+  return { success: true } as const;
+}
+
+/** Tells the revoke dialog whether this seller can confirm with a password or must type the label. */
+export async function deviceRevokeRequirement(userId: number) {
+  await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
+  return { hasPassword: Boolean(rows[0]?.passwordHash) };
+}
+
+export async function accountSecurityStatus(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ passwordHash: users.passwordHash, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const row = rows[0];
+  return { hasPassword: Boolean(row?.passwordHash), email: row?.email ?? null };
+}
+
+/** Sets or replaces the account password; an existing password must be supplied first. */
+export async function setAccountPassword(userId: number, currentPassword: string, newPassword: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  if (newPassword.length < 8) throw new Error("Use at least 8 characters.");
+  const rows = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
+  const existing = rows[0]?.passwordHash ?? null;
+  if (existing && !verifyPassword(currentPassword, existing)) throw new Error("Current password is incorrect.");
+  await db.update(users).set({ passwordHash: hashPassword(newPassword) }).where(eq(users.id, userId));
+  return { success: true } as const;
+}

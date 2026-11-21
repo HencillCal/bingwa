@@ -1,0 +1,224 @@
+import "dotenv/config";
+import express from "express";
+import { createServer } from "http";
+import { createReadStream, existsSync } from "fs";
+import { resolve } from "path";
+import { createExpressMiddleware } from "@trpc/server/adapters/express";
+import { registerOAuthRoutes } from "./oauth";
+import { registerDevLoginRoutes } from "./devLogin";
+import { registerAccountAuthRoutes } from "./accountAuth";
+import { publicPlatformScript } from "./publicConfig";
+import { appRouter } from "../routers";
+import { createContext } from "./context";
+import { serveStatic, setupVite } from "./vite";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, reportDeviceJob, updateDeviceLinkLine } from "../db";
+import { sellerPackageInput } from "../sellerValidation";
+import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
+
+async function startServer() {
+  const app = express();
+  const server = createServer(app);
+  // Configure body parser with larger size limit for file uploads
+  app.use(express.json({ limit: "50mb" }));
+  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  // The executor's "Check update" reads the build the operator publishes for this server.
+  app.get("/api/executor/version", (req, res) => {
+    const versionCode = Number.parseInt(process.env.EXECUTOR_VERSION_CODE ?? "", 10);
+    const publishedApk = resolve(process.cwd(), "apks", "bingwa-executor.apk");
+    const explicitApkUrl = (process.env.EXECUTOR_APK_URL ?? "").trim();
+    const apkUrl = explicitApkUrl || (existsSync(publishedApk) ? `${req.protocol}://${req.get("host")}/api/executor/apk` : null);
+    return res.set("Cache-Control", "no-store").status(200).json({
+      versionName: (process.env.EXECUTOR_VERSION_NAME ?? "").trim() || "0.2.8",
+      versionCode: Number.isSafeInteger(versionCode) && versionCode > 0 ? versionCode : 10,
+      apkUrl,
+    });
+  });
+  // The latest executor build, so the app can install an update it was told about.
+  app.get("/api/executor/apk", (_req, res) => {
+    const publishedApk = resolve(process.cwd(), "apks", "bingwa-executor.apk");
+    if (!existsSync(publishedApk)) return res.status(404).json({ error: "No executor build is published." });
+    res.set("Cache-Control", "no-store");
+    res.set("Content-Type", "application/vnd.android.package-archive");
+    return createReadStream(publishedApk).on("error", () => res.destroy()).pipe(res);
+  });
+  app.get("/api/platform/config.js", (_req, res) => {
+    res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
+  });
+  app.post("/api/daraja/callback", async (req, res) => {
+    const callback = parseDarajaCallback(req.body);
+    if (!callback) return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid Daraja callback." });
+    try {
+      const result = await applyDarajaCallback(callback);
+      return res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted", status: result.status });
+    } catch (error) {
+      console.error("[Daraja] Callback processing failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ ResultCode: 1, ResultDesc: "Callback processing failed." });
+    }
+  });
+  app.post("/api/daraja/c2b/validation", async (req, res) => {
+    const callback = parseDarajaC2bCallback(req.body);
+    if (!callback) return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid C2B validation payload." });
+    return res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted" });
+  });
+  app.post("/api/daraja/c2b/confirmation", async (req, res) => {
+    const callback = parseDarajaC2bCallback(req.body);
+    if (!callback) return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid C2B confirmation payload." });
+    try {
+      const result = await applyDarajaC2bCallback(callback);
+      return res.status(200).json({ ResultCode: 0, ResultDesc: "Accepted", status: result.status });
+    } catch (error) {
+      console.error("[Daraja] C2B confirmation processing failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ ResultCode: 1, ResultDesc: "C2B confirmation processing failed." });
+    }
+  });
+  const deviceAuthorization = async (authorization: string | undefined) => {
+    const token = authorization?.startsWith("Bearer ") ? authorization.slice("Bearer ".length).trim() : "";
+    if (!token) return null;
+    try { return await authenticateDeviceToken(token); } catch { return null; }
+  };
+  app.get("/api/device/next-job", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    try {
+      const job = await claimNextDeviceJob(auth.link.id);
+      return res.status(200).json({ storefront: { slug: auth.storefront.slug, name: auth.storefront.name }, job });
+    } catch (error) {
+      console.error("[Device] Claim failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Claim failed." });
+    }
+  });
+  app.post("/api/device/report", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { attemptKey?: unknown; status?: unknown; message?: unknown; receipt?: unknown };
+    if (typeof body?.attemptKey !== "string" || !["DELIVERED", "FAILED", "UNKNOWN"].includes(String(body.status))) {
+      return res.status(400).json({ error: "attemptKey and status (DELIVERED, FAILED, UNKNOWN) are required." });
+    }
+    try {
+      const result = await reportDeviceJob(auth.link.id, body.attemptKey, {
+        status: body.status as "DELIVERED" | "FAILED" | "UNKNOWN",
+        message: typeof body.message === "string" ? body.message.slice(0, 500) : null,
+        receipt: typeof body.receipt === "string" ? body.receipt.slice(0, 64) : null,
+      });
+      return res.status(200).json(result);
+    } catch (error) {
+      console.error("[Device] Report failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(400).json({ error: error instanceof Error ? error.message : "Report failed." });
+    }
+  });
+  app.get("/api/device/status", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    try {
+      return res.status(200).json(await getDeviceStatus(auth.link.id));
+    } catch (error) {
+      console.error("[Device] Status failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Status failed." });
+    }
+  });
+  app.post("/api/device/line", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { phoneNumber?: unknown; simLabel?: unknown };
+    const phoneNumber = typeof body?.phoneNumber === "string" ? body.phoneNumber.trim() : "";
+    if (!/^\+?\d{9,15}$/.test(phoneNumber)) {
+      return res.status(400).json({ error: "phoneNumber must be 9-15 digits, optionally prefixed with +." });
+    }
+    try {
+      const result = await updateDeviceLinkLine(auth.link.id, {
+        phoneNumber,
+        simLabel: typeof body.simLabel === "string" ? body.simLabel.slice(0, 64) : null,
+      });
+      return res.status(200).json(result);
+    } catch (error) {
+      console.error("[Device] Line update failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(400).json({ error: error instanceof Error ? error.message : "Line update failed." });
+    }
+  });
+  app.get("/api/device/plans", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    try {
+      const rows = await listCatalogueForStorefront(auth.storefront.id);
+      return res.status(200).json({
+        storefront: { slug: auth.storefront.slug, name: auth.storefront.name },
+        plans: rows.map(({ offer, product }) => ({
+          id: product.id,
+          name: product.name,
+          category: product.category,
+          value: product.value,
+          validity: product.validity,
+          description: product.description,
+          priceKes: offer.priceKes,
+          available: offer.available,
+          ussdCode: offer.ussdCode,
+          executeSim: offer.executeSim,
+          updatedAt: offer.updatedAt,
+        })),
+      });
+    } catch (error) {
+      console.error("[Device] Plans list failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Plans could not be loaded." });
+    }
+  });
+  app.post("/api/device/plans", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const parsed = sellerPackageInput.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Check the plan details." });
+    }
+    try {
+      const created = await createPackageForStorefront(auth.storefront.id, parsed.data);
+      return res.status(201).json({ id: created.productId, storefrontId: created.storefrontId });
+    } catch (error) {
+      console.error("[Device] Plan create failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Plan could not be saved." });
+    }
+  });
+  registerOAuthRoutes(app);
+  registerDevLoginRoutes(app);
+  registerAccountAuthRoutes(app);
+  // tRPC API
+  app.use(
+    "/api/trpc",
+    createExpressMiddleware({
+      router: appRouter,
+      createContext,
+    })
+  );
+  app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (error instanceof SyntaxError && "body" in error) {
+      return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid JSON callback." });
+    }
+    return next(error);
+  });
+  // development mode uses Vite, production mode uses static files
+  if (process.env.NODE_ENV === "development") {
+    await setupVite(app, server);
+  } else {
+    serveStatic(app);
+  }
+
+  const port = Number(process.env.PORT || "3000");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid PORT");
+  server.on("error", error => { console.error("Server failed:", error.message); process.exit(1); });
+  server.listen(port, "0.0.0.0", async () => {
+    console.log(`Server listening on port ${port} — open http://localhost:${port}`);
+    if (process.env.WORKER_SCHEDULER_ENABLED === "true") {
+      try {
+        const scheduler = await createPhase9DatabaseScheduler(Number(process.env.WORKER_SCHEDULER_INTERVAL_MS || "5000"));
+        scheduler.start();
+        const stop = () => { scheduler.stop(); server.close(); };
+        process.once("SIGTERM", stop);
+        process.once("SIGINT", stop);
+        console.log("Phase 9 worker scheduler started");
+      } catch (error) {
+        console.error("Phase 9 worker scheduler failed to start:", error instanceof Error ? error.message : "unknown error");
+      }
+    }
+  });
+}
+
+startServer().catch(error => { console.error(error); process.exit(1); });

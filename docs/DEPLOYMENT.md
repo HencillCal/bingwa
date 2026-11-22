@@ -41,21 +41,35 @@ sudo systemctl restart bingwa
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-## HTTPS
+## DNS and HTTPS
 
-`bingwa.jinwiiltech.co.uk` is not in DNS yet. The zone `jinwiiltech.co.uk` is on Cloudflare
-(`kurt.ns.cloudflare.com`, `jo.ns.cloudflare.com`). Add an `A` record `bingwa` → `37.187.155.95`,
-then:
+`bingwa.jinwiiltech.co.uk` is an `A` record to `37.187.155.95` **proxied** through Cloudflare
+(zone nameservers `kurt.ns.cloudflare.com`, `jo.ns.cloudflare.com`), so public DNS answers with
+Cloudflare's addresses and the VPS IP is not published.
+
+The origin has a Let's Encrypt certificate (`/etc/letsencrypt/live/bingwa.jinwiiltech.co.uk/`),
+issued 2026-11-22 with `certbot --nginx`, renewed automatically by `certbot.timer`. The vhost
+listens on 80 **and** 443 and proxies both, because Cloudflare announces the client scheme in
+`X-Forwarded-Proto`; `/etc/nginx/conf.d/forwarded-proto.conf` maps it to `$forwarded_proto` so the
+app sees HTTPS even when Cloudflare connects to the origin on port 80.
+
+Keep Cloudflare **SSL/TLS → Overview** at **Full (strict)**. Flexible also works but sends
+traffic from Cloudflare to the VPS unencrypted, and any origin-level HTTP→HTTPS redirect loops
+forever under Flexible. Do not add `return 301 https://…` to the origin vhost; Edge Certificates →
+**Always Use HTTPS** already redirects visitors.
 
 ```bash
-sudo certbot --nginx -d bingwa.jinwiiltech.co.uk
+sudo certbot renew --dry-run          # confirm renewal still passes through the proxy
 ```
-
-With the record proxied, keep Cloudflare SSL mode at **Full (strict)** once the certificate exists,
-or **Flexible** only until then. HTTP-01 validation passes through the proxy on port 80.
 
 ## Verification performed
 
 - `GET /` via nginx returns 200 with `<title>Bingwa Multi-Tenant Commerce</title>`; `/login` returns 200; hashed assets return 200.
 - Sign-up on the host against TiDB returned 201 (`userId` 1), login returned 200 with a session cookie, `auth.me` returned the account, and `admin.sellers` returned 403 for a non-owner. The test account, storefront and membership were deleted afterwards; TiDB holds 0 users.
 - `GET /api/executor/version` reports `0.2.8` / `10` with `apkUrl` `https://bingwa.jinwiiltech.co.uk/api/executor/apk`; the APK endpoint returns 3,097,164 bytes.
+
+## Notes from 2026-11-22
+
+- The VPS was rebooted and its SSH host keys were regenerated; `known_hosts` had to be refreshed. Files, the systemd unit and the TiDB connection survived.
+- `studypilot` owns port 443 on the host with a self-signed certificate (`CN=study.jinwiiltech.co.uk`). Certificate selection is by SNI, so the Bingwa vhost is unaffected; do not point Bingwa at port 443 without SNI.
+- Cloudflare's proxy was briefly serving a `308` redirect to the same URL while the origin was mid-change; it cleared once the vhost and certificate were in place. If it returns, check that the origin answers on both 80 and 443 and that no origin-level HTTPS redirect exists.

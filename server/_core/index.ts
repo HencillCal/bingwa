@@ -29,8 +29,8 @@ async function startServer() {
     const explicitApkUrl = (process.env.EXECUTOR_APK_URL ?? "").trim();
     const apkUrl = explicitApkUrl || (existsSync(publishedApk) ? `${req.protocol}://${req.get("host")}/api/executor/apk` : null);
     return res.set("Cache-Control", "no-store").status(200).json({
-      versionName: (process.env.EXECUTOR_VERSION_NAME ?? "").trim() || "0.2.8",
-      versionCode: Number.isSafeInteger(versionCode) && versionCode > 0 ? versionCode : 10,
+      versionName: (process.env.EXECUTOR_VERSION_NAME ?? "").trim() || "0.2.9",
+      versionCode: Number.isSafeInteger(versionCode) && versionCode > 0 ? versionCode : 11,
       apkUrl,
     });
   });

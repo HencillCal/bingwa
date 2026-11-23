@@ -33,6 +33,21 @@ curl -sS http://127.0.0.1:3100/api/executor/version
 
 `dist/` is gitignored, so the build is copied to the host rather than built there (the 1 vCPU box should not run `vite build`). The server bundle externalises packages, so `node_modules` must be present — `pnpm install --prod` is enough because `server/_core/vite.ts` loads `vite` and `vite.config.ts` only at runtime, in development.
 
+## Publishing a new executor build
+
+The platform address is compiled into the app, so every release must name this host. Bump `versionCode`/`versionName` in `android-executor/app/build.gradle.kts` and the `EXECUTOR_VERSION_*` values together.
+
+```bash
+cd android-executor
+./gradlew assembleDebug --no-daemon -PbingwaServerUrl=https://bingwa.jinwiiltech.co.uk
+cp app/build/outputs/apk/debug/app-debug.apk ../apks/bingwa-executor.apk
+# verify before uploading
+"$ANDROID_HOME/build-tools/35.0.1/aapt" dump badging ../apks/bingwa-executor.apk | head -1
+unzip -p ../apks/bingwa-executor.apk classes.dex | grep -a -c 'https://bingwa.jinwiiltech.co.uk'
+```
+
+On the host, replace `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME` / `EXECUTOR_VERSION_CODE` in `.env`, and restart `bingwa`. Phones only see the update when the published `versionCode` is higher than the installed one; a phone that was pointed at another address keeps that override in its preferences, so check **Profile → Platform address** on such devices.
+
 ## Logs and state
 
 ```bash
@@ -66,7 +81,7 @@ sudo certbot renew --dry-run          # confirm renewal still passes through the
 
 - `GET /` via nginx returns 200 with `<title>Bingwa Multi-Tenant Commerce</title>`; `/login` returns 200; hashed assets return 200.
 - Sign-up on the host against TiDB returned 201 (`userId` 1), login returned 200 with a session cookie, `auth.me` returned the account, and `admin.sellers` returned 403 for a non-owner. The test account, storefront and membership were deleted afterwards; TiDB holds 0 users.
-- `GET /api/executor/version` reports `0.2.8` / `10` with `apkUrl` `https://bingwa.jinwiiltech.co.uk/api/executor/apk`; the APK endpoint returns 3,097,164 bytes.
+- `GET /api/executor/version` reports `0.2.9` / `11` with `apkUrl` `https://bingwa.jinwiiltech.co.uk/api/executor/apk`; the APK endpoint returns 3,097,176 bytes.
 
 ## Notes from 2026-11-22
 

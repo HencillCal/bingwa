@@ -191,7 +191,10 @@ export default defineConfig({
         // chunks change, so repeat visits on a phone only fetch the page.
         manualChunks(id: string) {
           if (!id.includes("node_modules")) return;
-          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|wouter)[\\/]/.test(id)) return "react";
+          // Keep this chunk free of back-imports: wouter pulls from the vendor
+          // chunk, so including it here makes react <-> vendor circular and
+          // React is still undefined when the vendor chunk evaluates.
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
           if (id.includes("@radix-ui")) return "radix";
           if (id.includes("@trpc") || id.includes("@tanstack") || id.includes("superjson")) return "data";
           if (id.includes("lucide-react")) return "icons";

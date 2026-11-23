@@ -73,3 +73,13 @@ sudo certbot renew --dry-run          # confirm renewal still passes through the
 - The VPS was rebooted and its SSH host keys were regenerated; `known_hosts` had to be refreshed. Files, the systemd unit and the TiDB connection survived.
 - `studypilot` owns port 443 on the host with a self-signed certificate (`CN=study.jinwiiltech.co.uk`). Certificate selection is by SNI, so the Bingwa vhost is unaffected; do not point Bingwa at port 443 without SNI.
 - Cloudflare's proxy was briefly serving a `308` redirect to the same URL while the origin was mid-change; it cleared once the vhost and certificate were in place. If it returns, check that the origin answers on both 80 and 443 and that no origin-level HTTPS redirect exists.
+
+## White screen after deploy (2026-11-23)
+
+The first production build shipped `wouter` inside the `react` rollup chunk. `wouter` imports from the large `vendor` chunk, so `react` and `vendor` imported each other; at runtime `vendor` evaluated first and threw `TypeError: Cannot read properties of undefined (reading 'createContext')`, leaving `#root` empty (the page looked white, API calls still worked).
+
+- Fix: `manualChunks` in `vite.config.ts` keeps only `react`/`react-dom`/`scheduler` in the `react` chunk so it stays a leaf, and `wouter` falls into `vendor`.
+- Check after any chunking change: the `react-*.js` chunk must contain no `from"./<other-chunk>-*.js"` imports, and `vendor-*.js` may import `react` but nothing may import `vendor` from `react`.
+- Rebuild with `./node_modules/.bin/vite build`; if Windows reports `EPERM` on `dist/public/assets`, delete `dist/public` first (a stale handle from Explorer or an antivirus scan blocks the empty-out step).
+- Deploy only `dist/public` for a client-only change: `tar czf` the folder, upload, `rm -rf dist/public` on the host, untar, `sudo systemctl restart bingwa`.
+- Verified: served HTML references the new hashed chunks, `#root` holds ~30 KB of markup on `/`, `/login` renders the email/password form, console is clean, and `/api/executor/version` + APK still return 200.

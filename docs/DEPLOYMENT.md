@@ -48,6 +48,8 @@ unzip -p ../apks/bingwa-executor.apk classes.dex | grep -a -c 'https://bingwa.ji
 
 On the host, replace `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME` / `EXECUTOR_VERSION_CODE` in `.env`, and restart `bingwa`. Phones only see the update when the published `versionCode` is higher than the installed one; a phone that was pointed at another address keeps that override in its preferences, so check **Profile → Platform address** on such devices.
 
+The shop shell (`android-webapp`, `apks/bingwa-web.apk`) takes the same flag. With a compiled address it hides its address bar and opens the site directly; without one it keeps the bar for pointing the phone at a dev server.
+
 ## Logs and state
 
 ```bash

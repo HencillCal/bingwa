@@ -30,30 +30,52 @@ export default function Home() {
     <div className="min-h-screen bg-[#f6f7f6] text-[#1b2a26]">
       <SiteHeader />
 
-      <main className="mx-auto max-w-5xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
-        <section>
-          <p className="inline-flex items-center gap-2 rounded-full border border-[#d5e6dc] bg-white px-3 py-1.5 text-xs font-semibold text-[#128a3e]">
-            <span className="size-1.5 rounded-full bg-[#16a34a]" />
-            For Kenyan mobile-data sellers
-          </p>
-          <h1 className="mt-5 max-w-2xl text-3xl font-semibold leading-tight tracking-[-0.03em] sm:text-5xl sm:leading-[1.05]">
-            Sell mobile bundles with <span className="text-[#128a3e]">clarity.</span>
-          </h1>
-          <p className="mt-4 max-w-xl text-sm leading-7 text-[#66736f] sm:text-base">
-            Bingwa gives you a storefront customers can understand, plans priced in KES, and a phone that delivers each bundle automatically once M-Pesa confirms the payment.
-          </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Link href="/signup" className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#16a34a] px-5 text-sm font-semibold text-white hover:bg-[#128a3e]">
-              Create a seller account <ArrowRight className="size-4" />
-            </Link>
-            <Link href="/login" className="inline-flex h-11 items-center rounded-lg border border-[#d7e3dc] bg-white px-5 text-sm font-semibold text-[#2b3f39] hover:bg-[#f3f5f4]">
-              Sign in
-            </Link>
+      <main className="mx-auto max-w-6xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
+        <section className="grid gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+          <div>
+            <p className="inline-flex items-center gap-2 rounded-full border border-[#d5e6dc] bg-white px-3 py-1.5 text-xs font-semibold text-[#128a3e]">
+              <span className="size-1.5 rounded-full bg-[#16a34a]" />
+              For Kenyan mobile-data sellers
+            </p>
+            <h1 className="mt-5 max-w-2xl text-3xl font-semibold leading-tight tracking-[-0.03em] sm:text-5xl sm:leading-[1.05]">
+              Sell mobile bundles with <span className="text-[#128a3e]">clarity.</span>
+            </h1>
+            <p className="mt-4 max-w-xl text-sm leading-7 text-[#66736f] sm:text-base">
+              Bingwa gives you a storefront customers can understand, plans priced in KES, and a phone that delivers each bundle automatically once M-Pesa confirms the payment.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link href="/signup" className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#16a34a] px-5 text-sm font-semibold text-white hover:bg-[#128a3e]">
+                Create a seller account <ArrowRight className="size-4" />
+              </Link>
+              <Link href="/login" className="inline-flex h-11 items-center rounded-lg border border-[#d7e3dc] bg-white px-5 text-sm font-semibold text-[#2b3f39] hover:bg-[#f3f5f4]">
+                Sign in
+              </Link>
+            </div>
+            <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#7b8a89]">
+              <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> No customer account needed</span>
+              <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> Prices stay in KES</span>
+              <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> Payment and delivery shown separately</span>
+            </div>
           </div>
-          <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-xs text-[#7b8a89]">
-            <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> No customer account needed</span>
-            <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> Prices stay in KES</span>
-            <span className="inline-flex items-center gap-1.5"><Check className="size-3.5 text-[#16a34a]" /> Payment and delivery shown separately</span>
+
+          <div className="hidden rounded-3xl border border-[#e3ece6] bg-white p-6 shadow-[0_18px_50px_rgba(24,134,67,0.08)] lg:block">
+            <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">From payment to delivery</p>
+            <ol className="mt-5 grid gap-5">
+              {[
+                { icon: CreditCard, title: "M-Pesa confirms", body: "The customer pays into the seller's own till." },
+                { icon: Layers, title: "The plan is matched", body: "Each plan carries its USSD code and SIM slot." },
+                { icon: Smartphone, title: "The phone dials it", body: "The paired executor sends the bundle and reports the receipt." },
+              ].map(({ icon: Icon, title, body }, index) => <li key={title} className="relative flex gap-4">
+                <div className="flex flex-col items-center">
+                  <span className="grid size-10 place-items-center rounded-xl bg-[#eaf6ef] text-[#16a34a]"><Icon className="size-5" /></span>
+                  {index < 2 && <span className="mt-2 w-px flex-1 bg-[#e3ece6]" />}
+                </div>
+                <div className="pb-1">
+                  <p className="text-sm font-bold">{title}</p>
+                  <p className="mt-1 text-sm leading-6 text-[#66736f]">{body}</p>
+                </div>
+              </li>)}
+            </ol>
           </div>
         </section>
 
@@ -111,7 +133,7 @@ export default function Home() {
       </main>
 
       <footer className="border-t border-[#e7ebe8] bg-white px-4 py-6 sm:px-6">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2 text-xs text-[#8a9791] sm:flex-row sm:items-center sm:justify-between">
+        <div className="mx-auto flex max-w-6xl flex-col gap-2 text-xs text-[#8a9791] sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 Bingwa Commerce. Built for independent mobile sellers.</p>
           <p>Prices in KES · M-Pesa till payments</p>
         </div>

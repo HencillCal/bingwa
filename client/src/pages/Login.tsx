@@ -43,6 +43,7 @@ export default function Login() {
   return <AuthLayout
     title="Welcome back"
     subtitle="Sign in to manage your plans, orders and executor phone."
+    points={["Plans, orders and the executor phone in one dashboard", "Prices always in KES", "Payment and delivery shown separately"]}
     footer={<>
       New to Bingwa?{" "}
       <Link href="/signup" className="font-semibold text-[#128a3e] hover:underline">Create a seller account</Link>

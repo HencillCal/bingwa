@@ -111,6 +111,7 @@ export default function Signup() {
   return <AuthLayout
     title="Create your seller account"
     subtitle="One form sets up your shop, your till and the number that gets order alerts."
+    points={["Your shop gets its own link", "Prices always in KES", "Payment and delivery shown separately"]}
     footer={<>
       Already have an account?{" "}
       <Link href="/login" className="font-semibold text-[#128a3e] hover:underline">Sign in</Link>
@@ -120,31 +121,29 @@ export default function Signup() {
       <StepHeader />
       <p className="mt-3 text-xs leading-5 text-[#98a4a0]">Email verification is not enforced yet — your seller dashboard opens as soon as the account is created.</p>
 
-      <form onSubmit={submit} noValidate className="mt-7 grid gap-5">
-        <SectionDivider label="Your shop" />
-        <div className="grid gap-5 sm:grid-cols-2">
-          <FieldShell label="Username" error={errors.username} hint={<>Your shop URL: <span className="font-medium text-[#3f544d]">/store/{form.username || "username"}</span> · {USERNAME_HINT}</>}>
-            <input
-              value={form.username}
-              onChange={event => update({ username: normalizeUsername(event.target.value) })}
-              placeholder="dataking"
-              autoComplete="username"
-              className={inputClass}
-            />
-          </FieldShell>
-          <FieldShell label="Display name" error={errors.displayName} hint="Shown on your shop and order pages.">
-            <input
-              value={form.displayName}
-              onChange={event => update({ displayName: event.target.value })}
-              placeholder="DataKing Store"
-              autoComplete="organization"
-              className={inputClass}
-            />
-          </FieldShell>
-        </div>
+      <form onSubmit={submit} noValidate className="mt-7 grid gap-x-5 gap-y-6 sm:grid-cols-2">
+        <SectionDivider label="Your shop" className="sm:col-span-2" />
+        <FieldShell label="Username" error={errors.username} hint={<>Your shop link: <span className="font-medium text-[#3f544d]">/store/{form.username || "username"}</span><br />{USERNAME_HINT}</>}>
+          <input
+            value={form.username}
+            onChange={event => update({ username: normalizeUsername(event.target.value) })}
+            placeholder="dataking"
+            autoComplete="username"
+            className={inputClass}
+          />
+        </FieldShell>
+        <FieldShell label="Display name" error={errors.displayName} hint="Shown on your shop and order pages.">
+          <input
+            value={form.displayName}
+            onChange={event => update({ displayName: event.target.value })}
+            placeholder="DataKing Store"
+            autoComplete="organization"
+            className={inputClass}
+          />
+        </FieldShell>
 
-        <SectionDivider label="Sign-in details" />
-        <FieldShell label="Email" error={errors.email} hint="Used to sign in. Order questions go to your contact email in Profile.">
+        <SectionDivider label="Sign-in details" className="mt-1 sm:col-span-2" />
+        <FieldShell className="sm:col-span-2" label="Email" error={errors.email} hint="Used to sign in. Order questions go to your contact email in Profile.">
           <input
             type="email"
             value={form.email}
@@ -155,42 +154,40 @@ export default function Signup() {
           />
         </FieldShell>
 
-        <div className="grid gap-5 sm:grid-cols-2">
-          <FieldShell label="Password" error={errors.password} hint="At least 8 characters.">
-            <div className="relative">
-              <input
-                type={showPassword ? "text" : "password"}
-                value={form.password}
-                onChange={event => update({ password: event.target.value })}
-                placeholder="Min 8 characters"
-                autoComplete="new-password"
-                className={`${inputClass} pr-12`}
-              />
-              <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 grid w-12 place-items-center text-[#8b9892] hover:text-[#3f544d]">
-                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-              </button>
-            </div>
-          </FieldShell>
-          <FieldShell label="Confirm password" error={errors.confirm}>
-            <div className="relative">
-              <input
-                type={showConfirm ? "text" : "password"}
-                value={form.confirm}
-                onChange={event => update({ confirm: event.target.value })}
-                placeholder="Repeat password"
-                autoComplete="new-password"
-                className={`${inputClass} pr-12`}
-              />
-              <button type="button" onClick={() => setShowConfirm(value => !value)} aria-label={showConfirm ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 grid w-12 place-items-center text-[#8b9892] hover:text-[#3f544d]">
-                {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-              </button>
-            </div>
-          </FieldShell>
-        </div>
+        <FieldShell label="Password" error={errors.password} hint="At least 8 characters.">
+          <div className="relative">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={form.password}
+              onChange={event => update({ password: event.target.value })}
+              placeholder="Min 8 characters"
+              autoComplete="new-password"
+              className={`${inputClass} pr-12`}
+            />
+            <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 grid w-12 place-items-center text-[#8b9892] hover:text-[#3f544d]">
+              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
+          </div>
+        </FieldShell>
+        <FieldShell label="Confirm password" error={errors.confirm} hint="Type it again to be sure.">
+          <div className="relative">
+            <input
+              type={showConfirm ? "text" : "password"}
+              value={form.confirm}
+              onChange={event => update({ confirm: event.target.value })}
+              placeholder="Repeat password"
+              autoComplete="new-password"
+              className={`${inputClass} pr-12`}
+            />
+            <button type="button" onClick={() => setShowConfirm(value => !value)} aria-label={showConfirm ? "Hide password" : "Show password"} className="absolute inset-y-0 right-0 grid w-12 place-items-center text-[#8b9892] hover:text-[#3f544d]">
+              {showConfirm ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+            </button>
+          </div>
+        </FieldShell>
 
-        <SectionDivider label="Phone numbers" />
+        <SectionDivider label="Phone numbers" className="mt-1 sm:col-span-2" />
 
-        <FieldShell label="Your phone number" error={errors.phone}>
+        <FieldShell label="Your phone number" error={errors.phone} hint="Used for your seller contact.">
           <input
             type="tel"
             value={form.phone}
@@ -201,7 +198,28 @@ export default function Signup() {
           />
         </FieldShell>
 
-        <FieldShell label="M-Pesa payment number" error={errors.paymentNumber} hint="Customer payments go here — the till or paybill shortcode you receive money on.">
+        <FieldShell label="Notification number" error={errors.notificationNumber} hint="Gets order alerts.">
+          <input
+            type="tel"
+            value={form.sameNumber ? form.phone : form.notificationNumber}
+            onChange={event => update({ notificationNumber: event.target.value })}
+            placeholder="07XX XXX XXX"
+            disabled={form.sameNumber}
+            className={inputClass}
+          />
+        </FieldShell>
+
+        <label className="flex w-fit items-center gap-2 text-xs text-[#8a9791] sm:col-start-2">
+          <input
+            type="checkbox"
+            checked={form.sameNumber}
+            onChange={event => update({ sameNumber: event.target.checked, notificationNumber: event.target.checked ? form.phone : form.notificationNumber })}
+            className="size-4 rounded border-[#c9d3ce] accent-[#16a34a]"
+          />
+          Same as your phone number
+        </label>
+
+        <FieldShell className="sm:col-span-2" label="M-Pesa payment number" error={errors.paymentNumber} hint="Customer payments land here — the till or paybill you receive money on.">
           <input
             type="tel"
             value={form.paymentNumber}
@@ -212,31 +230,9 @@ export default function Signup() {
           />
         </FieldShell>
 
-        <div className="grid gap-3">
-          <FieldShell label="Notification number" error={errors.notificationNumber} hint="Gets order alerts.">
-            <input
-              type="tel"
-              value={form.sameNumber ? form.phone : form.notificationNumber}
-              onChange={event => update({ notificationNumber: event.target.value })}
-              placeholder="07XX XXX XXX"
-              disabled={form.sameNumber}
-              className={inputClass}
-            />
-          </FieldShell>
-          <label className="flex w-fit items-center gap-2 text-xs text-[#8a9791]">
-            <input
-              type="checkbox"
-              checked={form.sameNumber}
-              onChange={event => update({ sameNumber: event.target.checked, notificationNumber: event.target.checked ? form.phone : form.notificationNumber })}
-              className="size-4 rounded border-[#c9d3ce] accent-[#16a34a]"
-            />
-            Same as your phone number
-          </label>
-        </div>
+        {formError && <p role="alert" className="rounded-xl border border-[#f0cdc9] bg-[#fdf4f2] px-4 py-3 text-sm text-[#b34037] sm:col-span-2">{formError}</p>}
 
-        {formError && <p role="alert" className="rounded-xl border border-[#f0cdc9] bg-[#fdf4f2] px-4 py-3 text-sm text-[#b34037]">{formError}</p>}
-
-        <button type="submit" disabled={pending} className={`${primaryButtonClass} mt-1`}>
+        <button type="submit" disabled={pending} className={`${primaryButtonClass} mt-1 sm:col-span-2`}>
           {pending ? <span className="inline-flex items-center gap-2"><Loader2 className="size-4 animate-spin" /> Creating account…</span> : "Create account"}
         </button>
       </form>

@@ -3,6 +3,7 @@ package com.bingwa.web
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.os.Bundle
+import android.view.View
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -13,6 +14,7 @@ class MainActivity : Activity() {
 
     private lateinit var urlInput: EditText
     private lateinit var webView: WebView
+    private lateinit var addressBar: View
     private val prefs by lazy { getSharedPreferences("bingwa_web", MODE_PRIVATE) }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -22,14 +24,21 @@ class MainActivity : Activity() {
 
         urlInput = findViewById(R.id.urlInput)
         webView = findViewById(R.id.webView)
+        addressBar = findViewById(R.id.addressBar)
         val goButton: Button = findViewById(R.id.goButton)
 
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.webViewClient = WebViewClient()
 
+        val compiledUrl = BuildConfig.PLATFORM_URL.trim().trimEnd('/')
         val savedUrl = prefs.getString("server_url", "") ?: ""
-        if (savedUrl.isNotBlank()) {
+
+        if (compiledUrl.isNotBlank()) {
+            addressBar.visibility = View.GONE
+            urlInput.setText(compiledUrl)
+            webView.loadUrl(compiledUrl)
+        } else if (savedUrl.isNotBlank()) {
             urlInput.setText(savedUrl)
             webView.loadUrl(savedUrl)
         }

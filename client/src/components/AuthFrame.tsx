@@ -1,20 +1,29 @@
+import { Check } from "lucide-react";
 import { SiteHeader } from "@/components/SiteHeader";
 
 /**
  * Shared shell for account pages: the same full-width header as every other page,
- * one centred column, and one card width so login, sign-up and the seller gate match.
+ * one intro column beside one card so the form never floats in a sea of margin.
  */
-export function AuthLayout({ title, subtitle, children, footer }: { title: string; subtitle?: string; children: React.ReactNode; footer?: React.ReactNode }) {
+export function AuthLayout({ title, subtitle, points, children, footer }: { title: string; subtitle?: string; points?: string[]; children: React.ReactNode; footer?: React.ReactNode }) {
+  const list = points ?? ["Prices always in KES", "Payment and delivery shown separately", "Built for Kenyan mobile-data sellers"];
   return <div className="min-h-screen bg-[#f6f7f6] text-[#1b2a26]">
     <SiteHeader />
-    <main className="mx-auto w-full max-w-xl px-4 pb-16 pt-10 sm:px-6 sm:pt-14">
-      <div className="text-center">
-        <img src="/brand/icon-192.png" alt="" width={56} height={56} className="mx-auto size-14 rounded-2xl shadow-[0_8px_24px_rgba(24,134,67,0.25)]" />
+    <main className="mx-auto grid w-full max-w-5xl gap-8 px-4 pb-16 pt-8 sm:px-6 sm:pt-12 lg:grid-cols-[0.85fr_1fr] lg:items-start lg:gap-14 lg:pt-14">
+      <div className="text-center lg:sticky lg:top-24 lg:text-left">
+        <img src="/brand/icon-192.png" alt="" width={56} height={56} className="mx-auto size-14 rounded-2xl shadow-[0_8px_24px_rgba(24,134,67,0.25)] lg:mx-0" />
         <h1 className="mt-5 text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">{title}</h1>
-        {subtitle && <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#66736f]">{subtitle}</p>}
+        {subtitle && <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#66736f] lg:mx-0">{subtitle}</p>}
+        <ul className="mt-6 hidden gap-2 text-left text-xs text-[#7b8a89] lg:grid">
+          {list.map(point => <li key={point} className="flex items-center gap-2">
+            <Check className="size-3.5 shrink-0 text-[#16a34a]" /> {point}
+          </li>)}
+        </ul>
       </div>
-      <div className="mt-7">{children}</div>
-      {footer && <div className="mt-6 text-center text-sm text-[#8a9791]">{footer}</div>}
+      <div>
+        {children}
+        {footer && <div className="mt-6 text-center text-sm text-[#8a9791]">{footer}</div>}
+      </div>
     </main>
   </div>;
 }
@@ -29,16 +38,16 @@ export const primaryButtonClass = "h-12 w-full rounded-xl bg-[#16a34a] text-sm f
 
 export const secondaryButtonClass = "h-12 w-full rounded-xl border border-[#e2e6e3] bg-white text-sm font-semibold text-[#2b3f39] transition hover:bg-[#f6f8f7]";
 
-export function FieldShell({ label, hint, error, children }: { label: string; hint?: React.ReactNode; error?: string; children: React.ReactNode }) {
-  return <label className="grid gap-2">
+export function FieldShell({ label, hint, error, className = "", children }: { label: string; hint?: React.ReactNode; error?: string; className?: string; children: React.ReactNode }) {
+  return <label className={`grid content-start gap-2 ${className}`}>
     <span className="text-sm font-medium text-[#3f544d]">{label}</span>
     {children}
     {error ? <span className="text-xs font-medium text-[#c2413b]">{error}</span> : hint ? <span className="text-xs leading-5 text-[#98a4a0]">{hint}</span> : null}
   </label>;
 }
 
-export function SectionDivider({ label }: { label: string }) {
-  return <div className="flex items-center gap-3">
+export function SectionDivider({ label, className = "" }: { label: string; className?: string }) {
+  return <div className={`flex items-center gap-3 ${className}`}>
     <span className="text-xs font-bold uppercase tracking-[0.12em] text-[#8b9892]">{label}</span>
     <span className="h-px flex-1 bg-[#edf0ee]" />
   </div>;

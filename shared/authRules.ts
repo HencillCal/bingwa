@@ -7,7 +7,7 @@ export const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{2,29}$/;
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PASSWORD_MIN = 8;
 
-export const USERNAME_HINT = "3–30 characters, lowercase letters, numbers or dashes. Becomes your shop URL.";
+export const USERNAME_HINT = "3–30 lowercase letters, numbers or dashes.";
 export const PASSWORD_HINT = "At least 8 characters.";
 
 export function normalizeUsername(raw: string): string {

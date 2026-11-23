@@ -14,7 +14,7 @@ export function SellerShell({ title, subtitle, actions, children }: { title: str
       </a>}
     />
 
-    <main className="mx-auto max-w-5xl px-4 py-7 sm:px-6 sm:py-9">
+    <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 sm:py-9">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">{title}</h1>

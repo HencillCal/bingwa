@@ -2,6 +2,7 @@ import {
   ArrowRight,
   Check,
   CreditCard,
+  Download,
   LayoutDashboard,
   Layers,
   QrCode,
@@ -77,6 +78,19 @@ export default function Home() {
               </li>)}
             </ol>
           </div>
+        </section>
+
+        <section className="mt-10 flex flex-col gap-4 rounded-2xl border border-[#d5e6dc] bg-[#eef7f1] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#16a34a] text-white"><Download className="size-5" /></span>
+            <div>
+              <p className="text-sm font-bold">Get the Bingwa app</p>
+              <p className="mt-0.5 text-xs leading-5 text-[#5f7168]">Android app for the storefront — it opens this site without typing an address.</p>
+            </div>
+          </div>
+          <a href="/api/apps/bingwa.apk" download className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#128a3e] px-5 text-sm font-semibold text-white hover:bg-[#0d6b5d]">
+            <Download className="size-4" /> Download app
+          </a>
         </section>
 
         <section className="mt-12">

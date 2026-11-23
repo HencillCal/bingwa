@@ -42,6 +42,15 @@ async function startServer() {
     res.set("Content-Type", "application/vnd.android.package-archive");
     return createReadStream(publishedApk).on("error", () => res.destroy()).pipe(res);
   });
+  // The shop app linked from the home page.
+  app.get("/api/apps/bingwa.apk", (_req, res) => {
+    const publishedApk = resolve(process.cwd(), "apks", "bingwa-web.apk");
+    if (!existsSync(publishedApk)) return res.status(404).json({ error: "The app is not published yet." });
+    res.set("Cache-Control", "no-store");
+    res.set("Content-Type", "application/vnd.android.package-archive");
+    res.set("Content-Disposition", 'attachment; filename="bingwa.apk"');
+    return createReadStream(publishedApk).on("error", () => res.destroy()).pipe(res);
+  });
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });

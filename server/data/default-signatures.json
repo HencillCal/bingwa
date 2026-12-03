@@ -1,0 +1,702 @@
+[
+    {
+        "offerId": "b1",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Digifarm Cash Advance\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "Sh20=1GB,1hr",
+                "fullScreenText": "0:Monthly\n1:Sh20=1GB,1hr\n2:Sh20=250MB,24hr\n3:Sh50=750MB+50SMS,24hr\n4:Sh50=400MB,7days\n5:Sh99=1.5GB,24hr\n6:Sh55=1GB till midnight\n7:Sh50=1.5GB,3hr\n8:\n98:MORE\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b2",
+        "ussd": "*180#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Validate Phone\n7:Sell Home Fibre\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "Sh20=250MB, 24hr",
+                "fullScreenText": "0. GO MONTHLY\n1. Sh20=250MB, 24hr\n2. Sh50=750MB+50SMS, 24hr\n3. Sh50=400MB, 7days\n4. Sh99=1.5GB, 24hr\n5. Daily Viusasa Bundle @10bob\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "Select payment mode\n1:Airtime\n2:M-Pesa\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b3",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "12",
+                "expectedLabel": "GIFT",
+                "fullScreenText": "0:Sh20=1GB 1Hr\n1:PATAMORE\n2:Deals\n3:Daily\n4:Weekly\n5:Monthly\n6:MakeBundle\n7:Okoa\n8:NoExpiry\n9:FunZone\n10:SocialBundle\n11:Data+\n12:GIFT\n13:Mins\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "1",
+                "expectedLabel": "Sh20=1GB 1hr",
+                "fullScreenText": "Gift yourself or a friend\n0:Sh100=2GB 24hrs\n1:Sh20=1GB 1hr\n2:Sh449=1GB+Spotify Premium\n3:Daily & Hourly\n4:Weekly & Monthly\n5:Music, Videos, Games\n6:Data Sambaza\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number to gift (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "1:Airtime\n2:M-PESA\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Confirm purchase of Sh20=1GB 1hr for 0702064973\n1:Accept\n2:Decline\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b4",
+        "ussd": "*180#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Validate Phone\n7:Sell Home Fibre\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "3",
+                "expectedLabel": "Sh50=400MB, 7days",
+                "fullScreenText": "0. GO MONTHLY\n1. Sh20=250MB, 24hr\n2. Sh50=750MB+50SMS, 24hr\n3. Sh50=400MB, 7days\n4. Sh99=1.5GB, 24hr\n5. Daily Viusasa Bundle @10bob\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "Select payment mode\n1:Airtime\n2:M-Pesa\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b5",
+        "ussd": "*180#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Validate Phone\n7:Sell Home Fibre\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "2",
+                "expectedLabel": "Sh50=750MB+50SMS, 24hr",
+                "fullScreenText": "0. GO MONTHLY\n1. Sh20=250MB, 24hr\n2. Sh50=750MB+50SMS, 24hr\n3. Sh50=400MB, 7days\n4. Sh99=1.5GB, 24hr\n5. Daily Viusasa Bundle @10bob\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "Select payment mode\n1:Airtime\n2:M-Pesa\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b6",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Digifarm Cash Advance\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "7",
+                "expectedLabel": "Sh50=1.5GB,3hr",
+                "fullScreenText": "0:Monthly\n1:Sh20=1GB,1hr\n2:Sh20=250MB,24hr\n3:Sh50=750MB+50SMS,24hr\n4:Sh50=400MB,7days\n5:Sh99=1.5GB,24hr\n6:Sh55=1GB till midnight\n7:Sh50=1.5GB,3hr\n8:\n98:MORE\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b7",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Digifarm Cash Advance\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "5",
+                "expectedLabel": "Sh55= 1GB till midnight",
+                "fullScreenText": "0. GO MONTHLY\n1. Sh20=250MB, 24hr\n2. Sh50=750MB+50SMS, 24hr\n3. Sh50=400MB, 7days\n4. Sh99=1.5GB, 24hr\n5. Sh55= 1GB till midnight\n6. Daily Viusasa Bundle @10bob\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b8",
+        "ussd": "*180#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "5",
+                "expectedLabel": "Bingwa Sokoni",
+                "fullScreenText": "Welcome\n1:SIM Swap\n2:Subscriber Registration\n3:Get PUK Number\n4:Bonga Redemption\n5:Bingwa Sokoni\n6:Bamba Poa\n7:Lipa Mdogo Mdogo\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Sell Data Bundles",
+                "fullScreenText": "1:Sell Calls & SMS Bundles\n2:Sell Data Bundles\n3:Sell Phone\n4:Recommend My OneApp\n5:Bundle ya Wakulima\n6:Validate Phone\n7:Sell Home Fibre\n98:MORE 0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "4",
+                "expectedLabel": "Sh99=1.5GB, 24hr",
+                "fullScreenText": "0. GO MONTHLY\n1. Sh20=250MB, 24hr\n2. Sh50=750MB+50SMS, 24hr\n3. Sh50=400MB, 7days\n4. Sh99=1.5GB, 24hr\n5. Daily Viusasa Bundle @10bob\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "Select payment mode\n1:Airtime\n2:M-Pesa\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "b9",
+        "ussd": "*544#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "13",
+                "expectedLabel": "GIFT",
+                "fullScreenText": "0:Sh99=1.5GB 24hr\n1:PATAMORE\n2:Deals\n3:Sh20=250MB,24Hr\n4:Daily\n5:Weekly\n6:Monthly\n7:MakeBundle\n8:Okoa\n9:NoExpiry\n10:FunZone\n11:SocialBundle\n12:Data+\n13:GIFT\n14:Mins\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "0",
+                "expectedLabel": "Sh99=1.5GB 24hrs",
+                "fullScreenText": "Gift yourself or a friend\n0:Sh100=2GB 24hrs\n1:Sh20=250MB + 50SMS + WhatsApp\n2:Sh449=1GB+Spotify Premium\n3:Daily & Hourly\n4:Weekly & Monthly\n5:Music, Videos, Games\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter customer number to gift (0XXXXXXXXX)\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "1:Airtime\n2:M-PESA\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Confirm purchase of Sh100=2GB 24hr for 0702064973\n1:Accept\n2:Decline\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "m1",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "11",
+                "expectedLabel": "SMS",
+                "fullScreenText": "0:Sh20=43 Mins,3hrs\n1:PataMore Data\n2:Minutes OFA MOTO\n3:Dabo Kredo\n4:Talkmore Minutes\n5:FLEX\n6:Okoa Calls\n7:Easy-Talk\n8:Global Connect\n9:FUNZONE\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "1",
+                "expectedLabel": "Buy Daily SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "20 SMS daily at 5/-",
+                "fullScreenText": "1:20 SMS daily at 5/-\n2:200 SMS daily at 10/-\n3:Unlimited SMS daily at 20/-\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 5,
+                "selectedOption": "00",
+                "expectedLabel": "",
+                "fullScreenText": "Please confirm purchase of 20 SMS at 5 Ksh for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 6,
+                "selectedOption": "#",
+                "expectedLabel": "",
+                "fullScreenText": "0:Sh20=43 Mins,3hrs\n1:PataMore Data\n2:Minutes OFA MOTO\n3:Dabo Kredo\n4:Talkmore Minutes\n5:FLEX\n6:Okoa Calls\n7:Easy-Talk\n8:Global Connect\n9:FUNZONE\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 7,
+                "selectedOption": "7",
+                "expectedLabel": "Hot Minutes",
+                "fullScreenText": "Select option:\n1:Chagua bei Yako\n2:Family Connect\n3:Tunukiwa Gift\n4:Daima (Line4Life)\n5:Stori Ibambe\n6:Bonga Airtime\n7:Hot Minutes\n0:BACK 00:HOME 98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 8,
+                "selectedOption": "1",
+                "expectedLabel": "Sh20 (45 Mins, 3hrs)",
+                "fullScreenText": "1:Sh20 (45 Mins, 3hrs)\n2:Sh50 (60 Mins, Midnight)\n3:Sh300 (375 Mins, 7 days)\n4:Sh1000 (1250 Mins, 30 days)\n5:Sh2000 (3077 Mins, 30 days)\n0:BACK\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "m2",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "11",
+                "expectedLabel": "SMS",
+                "fullScreenText": "10:Jimixie\n11:SMS\n12:Bal\n#:MORE\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "1",
+                "expectedLabel": "Buy Daily SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "1",
+                "expectedLabel": "20 SMS daily at 5/-",
+                "fullScreenText": "1:20 SMS daily at 5/-\n2:200 SMS daily at 10/-\n3:Unlimited SMS daily at 20/-\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 5,
+                "selectedOption": "00",
+                "expectedLabel": "",
+                "fullScreenText": "Please confirm purchase of 20 SMS at 5 Ksh for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 6,
+                "selectedOption": "#",
+                "expectedLabel": "",
+                "fullScreenText": "0:Sh20=43 Mins,3hrs\n1:PataMore Data\n2:Minutes OFA MOTO\n3:Dabo Kredo\n4:Talkmore Minutes\n5:FLEX\n6:Okoa Calls\n7:Easy-Talk\n8:Global Connect\n9:FUNZONE\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 7,
+                "selectedOption": "7",
+                "expectedLabel": "Hot Minutes",
+                "fullScreenText": "Select option:\n1:Chagua bei Yako\n2:Family Connect\n3:Tunukiwa Gift\n4:Daima (Line4Life)\n5:Stori Ibambe\n6:Bonga Airtime\n7:Hot Minutes\n0:BACK 00:HOME 98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 8,
+                "selectedOption": "2",
+                "expectedLabel": "Sh50 (60 Mins, Midnight)",
+                "fullScreenText": "1:Sh20 (45 Mins, 3hrs)\n2:Sh50 (60 Mins, Midnight)\n3:Sh300 (375 Mins, 7 days)\n4:Sh1000 (1250 Mins, 30 days)\n5:Sh2000 (3077 Mins, 30 days)\n0:BACK\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "m3",
+        "ussd": "*444#",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "7",
+                "expectedLabel": "Easy-Talk",
+                "fullScreenText": "0:Sh20=43 Mins,3hrs\n1:Data OFA\n2:Minutes OFA MOTO\n3:Dabo Kredo\n4:Minutes\n5:FLEX\n6:Okoa Calls\n7:Easy-Talk\n8:Global Connect\n9:FUNZONE(NEW)\n10:Jimixie\n11:SMS Deals\n12:Bal\n#:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "9",
+                "expectedLabel": "Buy for Other",
+                "fullScreenText": "1:Monthly\n2:Easy-Talk+\n3:Sh2000=2200Min,30day\n4:Sh1000=1000Min,30day\n5:Sh500=500Min,7day\n6:Sh250=200Min,7day\n7:Sh100=100Min,Midnyt\n8:Sh50=50Min,Midnyt\n9:Buy for Other\n10:FAQs\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter other number:\n0XXX XXXXXX\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "5",
+                "expectedLabel": "Sh100=100Min,Midnyt",
+                "fullScreenText": "Easy-Talk Bundles:\n1:Buy Monthly\n2:Sh1000=1000Min,30day\n3:Sh500=500Min,7day\n4:Sh250=200Min,7day\n5:Sh100=100Min,Midnyt\n6:Sh50=50Min,Midnyt\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "2",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "Pay with:\n1:MPESA\n2:Airtime\n0:BACK\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "m4",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "#",
+                "expectedLabel": "MORE",
+                "fullScreenText": "10:Jimixie\n11:SMS\n12:Bal\n#:MORE\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "3",
+                "expectedLabel": "Tunukiwa Gift",
+                "fullScreenText": "Select option:\n1:Chagua bei Yako\n2:Family Connect\n3:Tunukiwa Gift\n4:Daima (Line4Life)\n5:Stori Ibambe\n6:Bonga Airtime\n7:Hot Minutes\n0:BACK 00:HOME 98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "1",
+                "expectedLabel": "Gift a friend",
+                "fullScreenText": "1:Gift a friend\n2:Unlock your Gift\n3:Dandia Offers\n4:More Gifts\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Enter mobile number to receive the Gift:\n0:BACK\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "5",
+                "expectedLabel": "Sh200=250 Mins,7days",
+                "fullScreenText": "Sambaza Furaha\n1:Sh10=Unlimited SMS,midnight\n2:Sh20=43 Mins,3hrs\n3:Sh50=Kredo 200,Midnyt\n4:Sh20=20 Mins,Midnight\n5:Sh200=250 Mins,7days\n6:Sh1000=1250Mins,30days\nCancel\nSend"
+            },
+            {
+                "stepIndex": 5,
+                "selectedOption": "2",
+                "expectedLabel": "Airtime",
+                "fullScreenText": "1:M-PESA\n2:Airtime\n3:Bonga (600 pts)\n0:BACK\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "ts1",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "1",
+                "expectedLabel": "Buy Daily SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "1",
+                "expectedLabel": "20 SMS daily at 5/-",
+                "fullScreenText": "1:20 SMS daily at 5/-\n2:200 SMS daily at 10/-\n3:Unlimited SMS daily at 20/-\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Please confirm purchase of 20 SMS at 5 Ksh for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            }
+        ]
+    },
+
+    {
+        "offerId": "ts2",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "1",
+                "expectedLabel": "Buy Daily SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "2",
+                "expectedLabel": "200 SMS daily at 10/-",
+                "fullScreenText": "1:20 SMS daily at 5/-\n2:200 SMS daily at 10/-\n3:Unlimited SMS daily at 20/-\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Please confirm purchase of 200 SMS at 10 Ksh for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "ts3",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "2",
+                "expectedLabel": "Buy Weekly SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "2",
+                "expectedLabel": "1000 SMS at 30 Ksh",
+                "fullScreenText": "Please select your option\n1:100 SMS at 20 Ksh\n2:1000 SMS at 30 Ksh\n3:Unlimited SMS at 50 Ksh\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Please confirm purchase of 1000 SMS at 30 Ksh for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            }
+        ]
+    },
+    {
+        "offerId": "ts4",
+        "ussd": "",
+        "sim": 1,
+        "approved": true,
+        "verificationEnabled": true,
+        "steps": [
+            {
+                "stepIndex": 0,
+                "selectedOption": "8",
+                "expectedLabel": "Gift SMS",
+                "fullScreenText": "0:Text To WIN\n1:Sh10=15 Mins,1hr\n2:Sh20=Unlimited SMS daily\n3:Minutes OFA MOTO\n4:Daily SMS\n5:Weekly SMS\n6:Monthly\n7:Okoa Deals\n8:Gift SMS\n9:Okoa SMS\n10:Sambaza Furaha\n98:MORE\nCancel\nSend"
+            },
+            {
+                "stepIndex": 1,
+                "selectedOption": "3",
+                "expectedLabel": "Buy Monthly SMS Bundle",
+                "fullScreenText": "Gift SMS\n1:Buy Daily SMS Bundle\n2:Buy Weekly SMS Bundle\n3:Buy Monthly SMS Bundle\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 2,
+                "selectedOption": "1",
+                "expectedLabel": "1500 SMS at 100 Ksh",
+                "fullScreenText": "Please select your option\n1:1500 SMS at 100 Ksh\n2:3500 SMS at 200 Ksh\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 3,
+                "selectedOption": "0702064973",
+                "expectedLabel": "",
+                "fullScreenText": "Please enter the other number\n0:BACK 00:HOME\nCancel\nSend"
+            },
+            {
+                "stepIndex": 4,
+                "selectedOption": "1",
+                "expectedLabel": "Accept",
+                "fullScreenText": "Please confirm purchase of 1500 SMS at 100/- for 0702064973\n1:Accept\n2:Cancel\n0:BACK 00:HOME\nCancel\nSend"
+            }
+        ]
+    }
+]

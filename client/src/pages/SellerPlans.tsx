@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Check, Grid3x3, Landmark, MoreVertical, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Smartphone, Tag, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Check, Clock, Database, Download, Grid3x3, Landmark, MoreVertical, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Smartphone, Tag, Upload, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -33,7 +33,23 @@ type CatalogueRow = {
     id: number; priceKes: number; available: boolean; ussdCode: string | null; referencePriceKes: number | null;
     paymentMode: "TILL_SIM" | "ALL"; executeSim: "SIM1" | "SIM2"; notificationSim: "SIM1" | "SIM2";
     autoRetry: boolean; autoRetryMax: number; pointsEnabled: boolean; updatedAt: Date;
+    externalKey: string | null; isTunukiwa: boolean; alternativeOfferId: number | null;
+    confirmationSmsEnabled: boolean; confirmationSmsTemplate: string | null;
+    confirmationSmsSimSlot: "SIM1" | "SIM2" | null;
   };
+  schedules: { startTime: string; endTime: string }[];
+  alternativeName: string | null;
+  alternativeExternalKey: string | null;
+  hasSignature: boolean;
+};
+
+type ImportSummary = {
+  title: string;
+  imported: number;
+  updated?: number;
+  skipped: number;
+  errors: { message: string; externalKey?: string }[];
+  warnings: { message: string; externalKey?: string }[];
 };
 
 export default function SellerPlans() {
@@ -43,6 +59,71 @@ export default function SellerPlans() {
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const createMutation = trpc.seller.catalogue.create.useMutation({ onSuccess: () => { catalogueQuery.refetch(); closeForm(); } });
   const updateMutation = trpc.seller.catalogue.update.useMutation({ onSuccess: () => catalogueQuery.refetch() });
+
+  // Phase 11 — Import/Export Offers + Signatures (Bingwa Auto APK port).
+  const [catalogueMenuOpen, setCatalogueMenuOpen] = useState(false);
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
+  const [confirmDefault, setConfirmDefault] = useState(false);
+  const importOffersInputRef = useRef<HTMLInputElement | null>(null);
+  const importSignaturesInputRef = useRef<HTMLInputElement | null>(null);
+  const importOffersMutation = trpc.seller.catalogue.importOffers.useMutation({
+    onSuccess: result => { setImportSummary({ title: "Offers imported", ...result }); catalogueQuery.refetch(); },
+    onError: error => setImportSummary({ title: "Offers import failed", imported: 0, skipped: 0, errors: [{ message: error.message }], warnings: [] }),
+  });
+  const importSignaturesMutation = trpc.seller.catalogue.importSignatures.useMutation({
+    onSuccess: result => { setImportSummary({ title: "Signatures imported", ...result }); catalogueQuery.refetch(); },
+    onError: error => setImportSummary({ title: "Signatures import failed", imported: 0, skipped: 0, errors: [{ message: error.message }], warnings: [] }),
+  });
+  const exportOffersMutation = trpc.seller.catalogue.exportOffers.useMutation({
+    onSuccess: result => {
+      downloadJson("bingwa-offers.json", result.offers);
+      setImportSummary({ title: "Offers exported", imported: result.offers.length, skipped: 0, errors: [], warnings: result.excludedManualCount > 0 ? [{ message: `${result.excludedManualCount} manual plan(s) were not exported: only plans with an import key round-trip exactly.` }] : [] });
+    },
+    onError: error => setImportSummary({ title: "Offers export failed", imported: 0, skipped: 0, errors: [{ message: error.message }], warnings: [] }),
+  });
+  const exportSignaturesMutation = trpc.seller.catalogue.exportSignatures.useMutation({
+    onSuccess: result => {
+      downloadJson("bingwa-signatures.json", result.signatures);
+      setImportSummary({ title: "Signatures exported", imported: result.signatures.length, skipped: 0, errors: [], warnings: result.excludedCount > 0 ? [{ message: `${result.excludedCount} signature(s) were not exported: their offers have no import key.` }] : [] });
+    },
+    onError: error => setImportSummary({ title: "Signatures export failed", imported: 0, skipped: 0, errors: [{ message: error.message }], warnings: [] }),
+  });
+  const insertDefaultMutation = trpc.seller.catalogue.insertDefaultCatalog.useMutation({
+    onSuccess: result => {
+      setConfirmDefault(false);
+      setImportSummary({
+        title: "Default catalog inserted",
+        imported: result.offers.imported + result.signatures.imported,
+        updated: result.offers.updated,
+        skipped: result.offers.skipped + result.signatures.skipped,
+        errors: [...result.offers.errors, ...result.signatures.errors],
+        warnings: [...result.offers.warnings, ...result.signatures.warnings],
+      });
+      catalogueQuery.refetch();
+    },
+    onError: error => { setConfirmDefault(false); setImportSummary({ title: "Default catalog failed", imported: 0, skipped: 0, errors: [{ message: error.message }], warnings: [] }); },
+  });
+
+  const downloadJson = (filename: string, data: unknown) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const importJsonFile = async (file: File, kind: "offers" | "signatures") => {
+    try {
+      const parsed: unknown = JSON.parse(await file.text());
+      if (!Array.isArray(parsed)) throw new Error("The file must contain a JSON array.");
+      if (kind === "offers") importOffersMutation.mutate({ offers: parsed });
+      else importSignaturesMutation.mutate({ signatures: parsed });
+    } catch (error) {
+      setImportSummary({ title: kind === "offers" ? "Offers import failed" : "Signatures import failed", imported: 0, skipped: 0, errors: [{ message: error instanceof Error ? error.message : "The file could not be read as JSON." }], warnings: [] });
+    }
+  };
 
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [draft, setDraft] = useState<PlanDraft | null>(null);
@@ -141,9 +222,44 @@ export default function SellerPlans() {
     subtitle="Plans bought through your shop are paid to your till, then executed automatically on your paired phone by dialling the plan USSD code."
     actions={<>
       <Button type="button" variant="outline" className="rounded-full border-[#b9d6c4] text-[#0d6b5d]" onClick={sharePlans}><Share2 className="size-4" /> Share plans</Button>
+      <div className="relative">
+        <Button type="button" variant="outline" aria-label="Catalogue actions" className="rounded-full border-[#b9d6c4] text-[#0d6b5d]" onClick={() => setCatalogueMenuOpen(open => !open)}><MoreVertical className="size-4" /></Button>
+        {catalogueMenuOpen && <div className="absolute right-0 z-10 mt-1 w-72 rounded-2xl border border-[#dfe9e2] bg-white p-1 shadow-lg">
+          <button type="button" onClick={() => { setCatalogueMenuOpen(false); setConfirmDefault(true); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Database className="size-4" /> Insert Default Catalog &amp; Signatures</button>
+          <button type="button" onClick={() => { setCatalogueMenuOpen(false); importOffersInputRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Upload className="size-4" /> Import Offers</button>
+          <button type="button" onClick={() => { setCatalogueMenuOpen(false); exportOffersMutation.mutate(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Download className="size-4" /> Export Offers</button>
+          <button type="button" onClick={() => { setCatalogueMenuOpen(false); importSignaturesInputRef.current?.click(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Upload className="size-4" /> Import Signatures</button>
+          <button type="button" onClick={() => { setCatalogueMenuOpen(false); exportSignaturesMutation.mutate(); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Download className="size-4" /> Export Signatures</button>
+        </div>}
+      </div>
+      <input ref={importOffersInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) void importJsonFile(file, "offers"); event.target.value = ""; }} />
+      <input ref={importSignaturesInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) void importJsonFile(file, "signatures"); event.target.value = ""; }} />
       <Button type="button" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={openNew}><Plus className="size-4" /> Add plan</Button>
     </>}
   >
+    {importSummary && <section className="mb-5 rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="text-base font-bold">{importSummary.title}</h2>
+        <button type="button" aria-label="Dismiss" onClick={() => setImportSummary(null)} className="rounded-full p-2 hover:bg-[#eef4f0]"><X className="size-4" /></button>
+      </div>
+      <p className="mt-1 text-sm text-[#53635d]">
+        Imported {importSummary.imported}{importSummary.updated ? ` · Updated ${importSummary.updated}` : ""}{importSummary.skipped > 0 ? ` · Skipped ${importSummary.skipped}` : ""}{importSummary.errors.length > 0 ? ` · ${importSummary.errors.length} error(s)` : ""}{importSummary.warnings.length > 0 ? ` · ${importSummary.warnings.length} warning(s)` : ""}
+      </p>
+      {importSummary.errors.length > 0 && <ul className="mt-3 grid gap-1 text-sm text-[#b14e38]">{importSummary.errors.map((issue, index) => <li key={index}>• {issue.externalKey ? `${issue.externalKey}: ` : ""}{issue.message}</li>)}</ul>}
+      {importSummary.warnings.length > 0 && <ul className="mt-3 grid gap-1 text-sm text-[#8a6d1a]">{importSummary.warnings.map((issue, index) => <li key={index}>• {issue.externalKey ? `${issue.externalKey}: ` : ""}{issue.message}</li>)}</ul>}
+    </section>}
+
+    {confirmDefault && <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={() => setConfirmDefault(false)}>
+      <div onClick={event => event.stopPropagation()} className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
+        <h2 className="text-xl font-bold">Insert Default Catalog &amp; Signatures</h2>
+        <p className="mt-3 text-sm text-[#53635d]">This adds the default Bingwa catalog (30 offers) and its verified USSD signatures (17) to your shop. Existing offers are not deleted: offers already in your catalog are updated in place, and running this again adds nothing new. One default offer (1000SMS - 7Days) has a malformed USSD code and will be reported instead of imported.</p>
+        <div className="mt-5 flex gap-2">
+          <Button type="button" disabled={insertDefaultMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => insertDefaultMutation.mutate()}>Insert default catalog</Button>
+          <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmDefault(false)}>Cancel</Button>
+        </div>
+      </div>
+    </div>}
+
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">
         {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#0aa468] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category}</button>)}
@@ -162,6 +278,13 @@ export default function SellerPlans() {
                 {row.product.value && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.value}</span>}
                 {row.product.validity && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.validity}</span>}
               </p>
+              {(row.offer.isTunukiwa || row.schedules.length > 0 || row.alternativeName || row.hasSignature || row.offer.confirmationSmsEnabled) && <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                {row.offer.isTunukiwa && <span className="rounded-full bg-[#fff3d6] px-2 py-0.5 font-bold text-[#8a6d1a]">Tunukiwa</span>}
+                {row.schedules.map(schedule => <span key={`${schedule.startTime}-${schedule.endTime}`} className="inline-flex items-center gap-1 rounded-full bg-[#e8f4ec] px-2 py-0.5 font-semibold text-[#0d6b5d]"><Clock className="size-3" /> {schedule.startTime}–{schedule.endTime}{schedule.startTime > schedule.endTime ? " · overnight" : ""}</span>)}
+                {row.alternativeName && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Falls back to: {row.alternativeName}</span>}
+                {row.hasSignature && <span className="rounded-full bg-[#e2f4e9] px-2 py-0.5 font-semibold text-[#0b7a52]">Signature verified</span>}
+                {row.offer.confirmationSmsEnabled && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Confirmation SMS{row.offer.confirmationSmsSimSlot ? ` · ${row.offer.confirmationSmsSimSlot.replace("SIM", "SIM ")}` : ""}</span>}
+              </p>}
             </div>
             <div className="relative">
               <button type="button" aria-label="Plan actions" onClick={() => setMenuFor(menuFor === row.product.id ? null : row.product.id)} className="rounded-full p-2 hover:bg-[#eef4f0]"><MoreVertical className="size-4" /></button>

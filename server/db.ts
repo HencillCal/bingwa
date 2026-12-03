@@ -1,11 +1,25 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, storefrontCards, storefronts, users } from "../drizzle/schema";
+import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
+import {
+  exportOfferToExternal,
+  exportSignatureToExternal,
+  parseOfferImport,
+  parseSignatureImport,
+  planAlternativeLinks,
+  resolveActiveOffer,
+  type ImportIssue,
+  type OfferCategory,
+  type ParsedOffer,
+  type SchedulableOffer,
+} from "@shared/offers";
+import defaultOffers from "./data/default-offers.json";
+import defaultSignatures from "./data/default-signatures.json";
 import { classifyFulfillmentError, FulfillmentOutcome, FulfillmentProvider, MockFulfillmentProvider, UnsupportedFulfillmentCapabilityError } from "./fulfillment";
 import { createPhase9Runner, DevelopmentNotificationSink, WorkerScheduler } from "./workers";
 import type { BackgroundJob, JobError, JobKind, JobStore } from "./workers";
@@ -976,9 +990,53 @@ export async function listCatalogueForStorefront(storefrontId: number) {
     .orderBy(desc(sellerOffers.updatedAt));
 }
 
+export type DetailedCatalogueRow = {
+  offer: typeof sellerOffers.$inferSelect;
+  product: typeof catalogueProducts.$inferSelect;
+  /** Time windows for this offer (empty = always active). */
+  schedules: { startTime: string; endTime: string }[];
+  /** Name of the alternative (fallback) offer, when one is linked. */
+  alternativeName: string | null;
+  /** External key of the alternative offer, for export. */
+  alternativeExternalKey: string | null;
+  /** Whether a verified USSD signature exists for this offer. */
+  hasSignature: boolean;
+};
+
+async function listDetailedCatalogueForStorefront(storefrontId: number): Promise<DetailedCatalogueRow[]> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await listCatalogueForStorefront(storefrontId);
+  if (rows.length === 0) return [];
+  const offerIds = rows.map(row => row.offer.id);
+  const [schedules, signatures] = await Promise.all([
+    db.select().from(offerSchedules).where(inArray(offerSchedules.sellerOfferId, offerIds)),
+    db.select({ sellerOfferId: offerSignatures.sellerOfferId }).from(offerSignatures).where(inArray(offerSignatures.sellerOfferId, offerIds)),
+  ]);
+  const schedulesByOffer = new Map<number, { startTime: string; endTime: string }[]>();
+  for (const schedule of schedules) {
+    const list = schedulesByOffer.get(schedule.sellerOfferId) ?? [];
+    list.push({ startTime: schedule.startTime, endTime: schedule.endTime });
+    schedulesByOffer.set(schedule.sellerOfferId, list);
+  }
+  const signedOfferIds = new Set(signatures.map(signature => signature.sellerOfferId));
+  const rowByOfferId = new Map(rows.map(row => [row.offer.id, row]));
+  return rows.map(row => ({
+    ...row,
+    schedules: schedulesByOffer.get(row.offer.id) ?? [],
+    alternativeName: row.offer.alternativeOfferId
+      ? rowByOfferId.get(row.offer.alternativeOfferId)?.product.name ?? null
+      : null,
+    alternativeExternalKey: row.offer.alternativeOfferId
+      ? rowByOfferId.get(row.offer.alternativeOfferId)?.offer.externalKey ?? null
+      : null,
+    hasSignature: signedOfferIds.has(row.offer.id),
+  }));
+}
+
 export async function listSellerCatalogue(userId: number) {
   const access = await requireSellerStorefront(userId);
-  return listCatalogueForStorefront(access.storefront.id);
+  return listDetailedCatalogueForStorefront(access.storefront.id);
 }
 
 export type PlanUssdFields = {
@@ -1084,6 +1142,308 @@ export async function updateSellerPackage(userId: number, input: {
     await tx.update(sellerOffers).set({ priceKes: input.priceKes, available: input.available, ...planUssdValues(input) }).where(eq(sellerOffers.id, ownedProduct[0].offer.id));
   });
   return { success: true } as const;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 11 — Offer + signature import/export (Bingwa Auto APK port).
+//
+// All functions here are tenant-scoped through requireSellerStorefront: the
+// caller only ever supplies their user id, never a storefront id. Prices
+// come from the import file but are validated server-side (integer KES,
+// 1-100000) in shared/offers.ts; the browser never decides a price.
+// ---------------------------------------------------------------------------
+
+export type OfferImportResult = {
+  imported: number;
+  updated: number;
+  skipped: number;
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+};
+
+export type SignatureImportResult = {
+  imported: number;
+  skipped: number;
+  errors: ImportIssue[];
+  warnings: ImportIssue[];
+};
+
+async function upsertImportedOfferWithDb(
+  db: Database,
+  storefrontId: number,
+  offer: ParsedOffer,
+): Promise<{ offerId: number; updated: boolean }> {
+  return db.transaction(async tx => {
+    const existing = await tx
+      .select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(eq(sellerOffers.storefrontId, storefrontId), eq(sellerOffers.externalKey, offer.externalKey)))
+      .limit(1);
+    let offerId: number;
+    let updated = false;
+    if (existing[0]) {
+      offerId = existing[0].offer.id;
+      updated = true;
+      await tx.update(catalogueProducts).set({
+        category: offer.category,
+        name: offer.name,
+        value: offer.value,
+        validity: offer.validity,
+      }).where(eq(catalogueProducts.id, existing[0].product.id));
+      await tx.update(sellerOffers).set({
+        priceKes: offer.priceKes,
+        available: offer.available,
+        ussdCode: offer.ussdCode,
+        referencePriceKes: offer.referencePriceKes,
+        isTunukiwa: offer.isTunukiwa,
+        alternativeOfferId: null,
+        confirmationSmsEnabled: offer.confirmationSmsEnabled,
+        confirmationSmsTemplate: offer.confirmationSmsTemplate,
+        confirmationSmsSimSlot: offer.confirmationSmsSimSlot,
+      }).where(eq(sellerOffers.id, offerId));
+      await tx.delete(offerSchedules).where(eq(offerSchedules.sellerOfferId, offerId));
+    } else {
+      const productInsert = await tx.insert(catalogueProducts).values({
+        ownerStorefrontId: storefrontId,
+        category: offer.category,
+        name: offer.name,
+        value: offer.value,
+        validity: offer.validity,
+        description: null,
+        active: true,
+      });
+      const productId = Number(productInsert[0].insertId);
+      const offerInsert = await tx.insert(sellerOffers).values({
+        storefrontId,
+        productId,
+        priceKes: offer.priceKes,
+        available: offer.available,
+        ussdCode: offer.ussdCode,
+        referencePriceKes: offer.referencePriceKes,
+        isTunukiwa: offer.isTunukiwa,
+        externalKey: offer.externalKey,
+        alternativeOfferId: null,
+        confirmationSmsEnabled: offer.confirmationSmsEnabled,
+        confirmationSmsTemplate: offer.confirmationSmsTemplate,
+        confirmationSmsSimSlot: offer.confirmationSmsSimSlot,
+      });
+      offerId = Number(offerInsert[0].insertId);
+    }
+    if (offer.schedules.length > 0) {
+      await tx.insert(offerSchedules).values(
+        offer.schedules.map(schedule => ({ sellerOfferId: offerId, startTime: schedule.startTime, endTime: schedule.endTime })),
+      );
+    }
+    return { offerId, updated };
+  });
+}
+
+export async function importSellerOffersWithDb(
+  db: Database,
+  storefrontId: number,
+  rawOffers: unknown[],
+): Promise<OfferImportResult> {
+  const parsed = parseOfferImport(rawOffers);
+  const errors = [...parsed.errors];
+  const warnings = [...parsed.warnings];
+  const keyToOfferId = new Map<string, number>();
+  let imported = 0;
+  let updated = 0;
+  // Pass 1: upsert every valid offer by (storefront, externalKey), so a
+  // re-import updates instead of duplicating. Each offer is its own
+  // transaction (product + offer + schedules stay atomic).
+  for (const offer of parsed.offers) {
+    try {
+      const result = await upsertImportedOfferWithDb(db, storefrontId, offer);
+      keyToOfferId.set(offer.externalKey, result.offerId);
+      if (result.updated) updated += 1;
+      else imported += 1;
+    } catch (error) {
+      errors.push({
+        externalKey: offer.externalKey,
+        message: isDuplicateKeyError(error)
+          ? `An existing plan already uses the name "${offer.name}"; rename it in the file or in your plans first.`
+          : `Offer could not be saved: ${error instanceof Error ? error.message : "unknown error"}`,
+      });
+    }
+  }
+  // Pass 2: resolve alternative-offer links now that every offer id is
+  // known (alternatives may point forward in the file).
+  const planned = planAlternativeLinks(parsed.offers, keyToOfferId);
+  warnings.push(...planned.warnings);
+  if (planned.links.length > 0) {
+    await db.transaction(async tx => {
+      for (const link of planned.links) {
+        await tx.update(sellerOffers).set({ alternativeOfferId: link.alternativeOfferId })
+          .where(and(eq(sellerOffers.id, link.offerId), eq(sellerOffers.storefrontId, storefrontId)));
+      }
+    });
+  }
+  return { imported, updated, skipped: parsed.skipped, errors, warnings };
+}
+
+export async function importSellerOffers(userId: number, rawOffers: unknown[]): Promise<OfferImportResult> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return importSellerOffersWithDb(db, access.storefront.id, rawOffers);
+}
+
+export async function exportSellerOffers(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const rows = await listDetailedCatalogueForStorefront(access.storefront.id);
+  const isExportableCategory = (category: string): category is "Data" | "Minutes" | "SMS" =>
+    category === "Data" || category === "Minutes" || category === "SMS";
+  // Only offers that came from an import (externalKey) with a canonical
+  // category and a USSD code round-trip exactly; manual plans without an
+  // import key are counted, not silently dropped from the seller's view.
+  const exportable = rows.filter(row => row.offer.externalKey && row.offer.ussdCode && isExportableCategory(row.product.category));
+  return {
+    offers: exportable.map(row => exportOfferToExternal({
+      externalKey: row.offer.externalKey!,
+      name: row.product.name,
+      category: row.product.category as OfferCategory,
+      priceKes: row.offer.priceKes,
+      referencePriceKes: row.offer.referencePriceKes,
+      ussdCode: row.offer.ussdCode!,
+      isTunukiwa: row.offer.isTunukiwa,
+      alternativeExternalKey: row.alternativeExternalKey,
+      schedules: row.schedules,
+      available: row.offer.available,
+      confirmationSmsEnabled: row.offer.confirmationSmsEnabled,
+      confirmationSmsTemplate: row.offer.confirmationSmsTemplate,
+      confirmationSmsSimSlot: row.offer.confirmationSmsSimSlot,
+    })),
+    excludedManualCount: rows.length - exportable.length,
+  };
+}
+
+export async function importSellerSignaturesWithDb(
+  db: Database,
+  storefrontId: number,
+  rawSignatures: unknown[],
+): Promise<SignatureImportResult> {
+  const parsed = parseSignatureImport(rawSignatures);
+  const errors = [...parsed.errors];
+  const warnings = [...parsed.warnings];
+  let imported = 0;
+  for (const signature of parsed.signatures) {
+    const offerRows = await db.select().from(sellerOffers)
+      .where(and(eq(sellerOffers.storefrontId, storefrontId), eq(sellerOffers.externalKey, signature.offerExternalKey)))
+      .limit(1);
+    const offer = offerRows[0];
+    if (!offer) {
+      errors.push({
+        externalKey: signature.offerExternalKey,
+        message: `No offer with id "${signature.offerExternalKey}" exists in this storefront; the signature was not imported (orphan signatures are not stored).`,
+      });
+      continue;
+    }
+    await db.transaction(async tx => {
+      const existing = await tx.select().from(offerSignatures).where(eq(offerSignatures.sellerOfferId, offer.id)).limit(1);
+      if (existing[0]) {
+        await tx.delete(signatureSteps).where(eq(signatureSteps.signatureId, existing[0].id));
+        await tx.delete(offerSignatures).where(eq(offerSignatures.id, existing[0].id));
+      }
+      const inserted = await tx.insert(offerSignatures).values({
+        sellerOfferId: offer.id,
+        ussd: signature.ussd,
+        sim: signature.sim,
+        approved: signature.approved,
+        verificationEnabled: signature.verificationEnabled,
+      });
+      const signatureId = Number(inserted[0].insertId);
+      await tx.insert(signatureSteps).values(
+        signature.steps.map(step => ({
+          signatureId,
+          stepIndex: step.stepIndex,
+          selectedOption: step.selectedOption,
+          expectedLabel: step.expectedLabel,
+          fullScreenText: step.fullScreenText,
+        })),
+      );
+    });
+    imported += 1;
+  }
+  return { imported, skipped: parsed.skipped, errors, warnings };
+}
+
+export async function importSellerSignatures(userId: number, rawSignatures: unknown[]): Promise<SignatureImportResult> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return importSellerSignaturesWithDb(db, access.storefront.id, rawSignatures);
+}
+
+export async function exportSellerSignatures(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db
+    .select({ signature: offerSignatures, offer: sellerOffers, step: signatureSteps })
+    .from(offerSignatures)
+    .innerJoin(sellerOffers, eq(offerSignatures.sellerOfferId, sellerOffers.id))
+    .leftJoin(signatureSteps, eq(signatureSteps.signatureId, offerSignatures.id))
+    .where(eq(sellerOffers.storefrontId, access.storefront.id))
+    .orderBy(offerSignatures.id, signatureSteps.stepIndex);
+  const grouped = new Map<number, {
+    offerExternalKey: string | null;
+    ussd: string;
+    sim: number;
+    approved: boolean;
+    verificationEnabled: boolean;
+    steps: { stepIndex: number; selectedOption: string; expectedLabel: string; fullScreenText: string }[];
+  }>();
+  for (const row of rows) {
+    let entry = grouped.get(row.signature.id);
+    if (!entry) {
+      entry = {
+        offerExternalKey: row.offer.externalKey,
+        ussd: row.signature.ussd,
+        sim: row.signature.sim,
+        approved: row.signature.approved,
+        verificationEnabled: row.signature.verificationEnabled,
+        steps: [],
+      };
+      grouped.set(row.signature.id, entry);
+    }
+    if (row.step) {
+      entry.steps.push({
+        stepIndex: row.step.stepIndex,
+        selectedOption: row.step.selectedOption,
+        expectedLabel: row.step.expectedLabel,
+        fullScreenText: row.step.fullScreenText,
+      });
+    }
+  }
+  const all = [...grouped.values()];
+  const exportable = all.filter(entry => entry.offerExternalKey);
+  return {
+    signatures: exportable.map(entry => exportSignatureToExternal({
+      offerExternalKey: entry.offerExternalKey!,
+      ussd: entry.ussd,
+      sim: entry.sim,
+      approved: entry.approved,
+      verificationEnabled: entry.verificationEnabled,
+      steps: entry.steps,
+    })),
+    excludedCount: all.length - exportable.length,
+  };
+}
+
+export async function insertDefaultCatalog(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  // Idempotent: offers upsert by externalKey, signatures replace per offer,
+  // so running this twice adds nothing. The default offers file contains one
+  // invalid entry (ts3, doubled asterisk in its USSD code) which is reported
+  // in the result instead of being imported, and its signature is skipped
+  // because the offer does not exist.
+  const offers = await importSellerOffersWithDb(db, access.storefront.id, defaultOffers as unknown[]);
+  const signatures = await importSellerSignaturesWithDb(db, access.storefront.id, defaultSignatures as unknown[]);
+  return { offers, signatures };
 }
 
 export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; status: "draft" | "open" | "paused" }) {
@@ -1410,6 +1770,32 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJo
       .limit(1);
     const row = itemRows[0];
     if (!row) throw new Error("Order item snapshot not found.");
+    // Phase 11: if the ordered offer is outside its schedule window (or
+    // unavailable), fall back to its alternative-offer chain. When no offer
+    // in the chain is active, keep the ordered offer (previous behaviour)
+    // rather than failing fulfilment on schedule configuration.
+    const chain: SchedulableOffer[] = [];
+    const seenOfferIds = new Set<number>();
+    let chainOffer: typeof row.offer | null = row.offer;
+    while (chainOffer && !seenOfferIds.has(chainOffer.id)) {
+      seenOfferIds.add(chainOffer.id);
+      const schedules = await tx.select().from(offerSchedules).where(eq(offerSchedules.sellerOfferId, chainOffer.id));
+      chain.push({
+        id: chainOffer.id,
+        available: chainOffer.available,
+        alternativeOfferId: chainOffer.alternativeOfferId,
+        schedules: schedules.map(schedule => ({ startTime: schedule.startTime, endTime: schedule.endTime })),
+      });
+      if (!chainOffer.alternativeOfferId) break;
+      const nextRows = await tx.select().from(sellerOffers)
+        .where(and(eq(sellerOffers.id, chainOffer.alternativeOfferId), eq(sellerOffers.storefrontId, link.storefrontId)))
+        .limit(1);
+      chainOffer = nextRows[0] ?? null;
+    }
+    const activeOffer = resolveActiveOffer(chain, row.offer.id, new Date());
+    const fulfilmentOffer = activeOffer && activeOffer.id !== row.offer.id
+      ? (await tx.select().from(sellerOffers).where(eq(sellerOffers.id, activeOffer.id)).limit(1))[0] ?? row.offer
+      : row.offer;
     const retryNumber = Math.max(0, (Number(candidate.attempt.attemptKey.split("-").pop()) || 1) - 1);
     return {
       attemptKey: candidate.attempt.attemptKey,
@@ -1419,10 +1805,10 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJo
       value: row.item.valueSnapshot,
       validity: row.item.validitySnapshot,
       receivingPhone: candidate.order.receivingPhone,
-      ussdCode: renderUssdCode(row.offer.ussdCode!, candidate.order.receivingPhone),
-      executeSim: row.offer.executeSim,
-      notificationSim: row.offer.notificationSim,
-      paymentMode: row.offer.paymentMode,
+      ussdCode: renderUssdCode(fulfilmentOffer.ussdCode!, candidate.order.receivingPhone),
+      executeSim: fulfilmentOffer.executeSim,
+      notificationSim: fulfilmentOffer.notificationSim,
+      paymentMode: fulfilmentOffer.paymentMode,
       retryNumber,
     };
   });

@@ -72,6 +72,14 @@ export const appRouter = router({
       list: sellerProcedure.query(({ ctx }) => db.listSellerCatalogue(ctx.user.id)),
       create: sellerProcedure.input(sellerPackageInput).mutation(({ ctx, input }) => db.createSellerPackage(ctx.user.id, input)),
       update: sellerProcedure.input(sellerPackageInput.extend({ productId: z.number().int().positive() })).mutation(({ ctx, input }) => db.updateSellerPackage(ctx.user.id, input)),
+      // Phase 11 — Import/Export Offers + Signatures (Bingwa Auto APK port).
+      // Files are parsed and validated server-side in shared/offers.ts; the
+      // browser only uploads the raw JSON it read from disk.
+      importOffers: sellerProcedure.input(z.object({ offers: z.array(z.unknown()) })).mutation(({ ctx, input }) => db.importSellerOffers(ctx.user.id, input.offers)),
+      exportOffers: sellerProcedure.mutation(({ ctx }) => db.exportSellerOffers(ctx.user.id)),
+      importSignatures: sellerProcedure.input(z.object({ signatures: z.array(z.unknown()) })).mutation(({ ctx, input }) => db.importSellerSignatures(ctx.user.id, input.signatures)),
+      exportSignatures: sellerProcedure.mutation(({ ctx }) => db.exportSellerSignatures(ctx.user.id)),
+      insertDefaultCatalog: sellerProcedure.mutation(({ ctx }) => db.insertDefaultCatalog(ctx.user.id)),
     }),
     storefront: router({
       update: sellerProcedure.input(z.object({

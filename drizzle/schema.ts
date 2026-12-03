@@ -90,11 +90,64 @@ export const sellerOffers = mysqlTable("sellerOffers", {
   autoRetry: boolean("autoRetry").default(true).notNull(),
   autoRetryMax: int("autoRetryMax").default(1).notNull(),
   pointsEnabled: boolean("pointsEnabled").default(false).notNull(),
+  // Phase 11 (Import/Export Offers): the APK's external offer id (e.g. "b1",
+  // "custom_1793486522318"). Null for offers created manually in the web
+  // app; unique per storefront so imports are idempotent.
+  externalKey: varchar("externalKey", { length: 64 }),
+  // Whether this is a Safaricom "Tunukiwa" offer family member.
+  isTunukiwa: boolean("isTunukiwa").default(false).notNull(),
+  // Fallback offer used when this one is outside its schedule window or
+  // unavailable at fulfilment time. The foreign key to sellerOffers.id is
+  // enforced in migration 0016, not here: an inline
+  // `.references(() => sellerOffers.id)` makes TypeScript infer the table
+  // as `any` (TS7022, self-reference in its own initializer). If that
+  // limitation is ever lifted, re-add the inline reference and regenerate
+  // the drizzle meta snapshot.
+  alternativeOfferId: int("alternativeOfferId"),
+  confirmationSmsEnabled: boolean("confirmationSmsEnabled").default(false).notNull(),
+  confirmationSmsTemplate: varchar("confirmationSmsTemplate", { length: 255 }),
+  confirmationSmsSimSlot: mysqlEnum("confirmationSmsSimSlot", ["SIM1", "SIM2"]),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, table => ({
   storefrontProductUnique: uniqueIndex("seller_offers_storefront_product_unique").on(table.storefrontId, table.productId),
+  storefrontExternalKeyUnique: uniqueIndex("seller_offers_storefront_external_key_unique").on(table.storefrontId, table.externalKey),
 }));
+
+// Phase 11: time windows during which an offer is active. A window whose
+// start is after its end wraps overnight (23:00 -> 19:00). An offer with no
+// rows here is always active. Replaced wholesale on import.
+export const offerSchedules = mysqlTable("offerSchedules", {
+  id: int("id").autoincrement().primaryKey(),
+  sellerOfferId: int("sellerOfferId").notNull().references(() => sellerOffers.id, { onDelete: "cascade" }),
+  startTime: varchar("startTime", { length: 5 }).notNull(),
+  endTime: varchar("endTime", { length: 5 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+// Phase 11: verified USSD menu signatures, imported from the APK's
+// default_signatures.json format (one signature per offer, ordered steps).
+export const offerSignatures = mysqlTable("offerSignatures", {
+  id: int("id").autoincrement().primaryKey(),
+  sellerOfferId: int("sellerOfferId").notNull().references(() => sellerOffers.id, { onDelete: "cascade" }),
+  ussd: varchar("ussd", { length: 64 }).default("").notNull(),
+  sim: int("sim").default(1).notNull(),
+  approved: boolean("approved").default(false).notNull(),
+  verificationEnabled: boolean("verificationEnabled").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  sellerOfferUnique: uniqueIndex("offer_signatures_seller_offer_unique").on(table.sellerOfferId),
+}));
+
+export const signatureSteps = mysqlTable("signatureSteps", {
+  id: int("id").autoincrement().primaryKey(),
+  signatureId: int("signatureId").notNull().references(() => offerSignatures.id, { onDelete: "cascade" }),
+  stepIndex: int("stepIndex").notNull(),
+  selectedOption: varchar("selectedOption", { length: 64 }).default("").notNull(),
+  expectedLabel: varchar("expectedLabel", { length: 160 }).default("").notNull(),
+  fullScreenText: text("fullScreenText").default("").notNull(),
+});
 
 export const c2bCallbacks = mysqlTable("c2bCallbacks", {
   id: int("id").autoincrement().primaryKey(),
@@ -323,6 +376,9 @@ export type LedgerEntry = typeof ledgerEntries.$inferSelect;
 export type C2bCallback = typeof c2bCallbacks.$inferSelect;
 export type DeviceLink = typeof deviceLinks.$inferSelect;
 export type StorefrontCard = typeof storefrontCards.$inferSelect;
+export type OfferSchedule = typeof offerSchedules.$inferSelect;
+export type OfferSignature = typeof offerSignatures.$inferSelect;
+export type SignatureStep = typeof signatureSteps.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

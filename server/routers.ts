@@ -68,6 +68,15 @@ export const appRouter = router({
       }
     }),
     dashboard: sellerProcedure.query(({ ctx }) => ctx.sellerMembership),
+    // Phase 15 — Dashboard sales overview (Bingwa Auto APK port).
+    // Success/Failed/Unmatched counts, airtime used, weekly chart data
+    // and recent transactions for a time period; see
+    // docs/phases/PHASE-15-TRANSACTIONS-DASHBOARD.md for what each
+    // figure means — in particular "Platform fees" is a fee the seller
+    // owes, never earnings, and there is no airtime-balance source.
+    dashboardOverview: sellerProcedure.input(z.object({
+      timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
+    }).optional()).query(({ ctx, input }) => db.getSellerDashboardOverview(ctx.user.id, input ?? {})),
     catalogue: router({
       list: sellerProcedure.query(({ ctx }) => db.listSellerCatalogue(ctx.user.id)),
       create: sellerProcedure.input(sellerPackageInput).mutation(({ ctx, input }) => db.createSellerPackage(ctx.user.id, input)),
@@ -108,8 +117,19 @@ export const appRouter = router({
     operations: router({
       summary: sellerProcedure.query(({ ctx }) => db.getSellerOperationsSummary(ctx.user.id)),
     }),
+    // Phase 15 — Transactions search/filters (Bingwa Auto APK port).
+    // One query string matches customer name, phone (any form) or
+    // amount; status and time filters are applied server-side so the
+    // list stays tenant-scoped. Returns a page plus the counts for the
+    // filter chips (computed before the status filter is applied).
     orders: router({
-      list: sellerProcedure.query(({ ctx }) => db.listSellerOrders(ctx.user.id)),
+      list: sellerProcedure.input(z.object({
+        search: z.string().trim().max(120).optional(),
+        status: z.enum(["ALL", "PROCESSING", "SUCCESSFUL", "FAILED"]).optional(),
+        timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
+        page: z.number().int().min(1).max(1000).optional(),
+        pageSize: z.number().int().min(1).max(50).optional(),
+      }).optional()).query(({ ctx, input }) => db.listSellerTransactions(ctx.user.id, input ?? {})),
     }),
     billing: router({
       overview: sellerProcedure.query(({ ctx }) => db.getSellerBillingSummary(ctx.user.id)),

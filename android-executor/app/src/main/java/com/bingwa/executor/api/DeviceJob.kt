@@ -37,11 +37,31 @@ data class DeviceJob(
 data class NextJobResponse(
     val storefrontName: String,
     val job: DeviceJob?,
+    /** "SUBSCRIPTION_REQUIRED" when the seller has no active plan and no tokens. */
+    val blockedReason: String?,
+    val ussdAccess: UssdAccessState?,
 ) {
     companion object {
         fun fromJson(json: JSONObject): NextJobResponse = NextJobResponse(
             storefrontName = json.optJSONObject("storefront")?.optString("name") ?: "",
             job = json.optJSONObject("job")?.let(DeviceJob::fromJson),
+            blockedReason = json.optString("blockedReason").takeIf { it.isNotBlank() && it != "null" },
+            ussdAccess = json.optJSONObject("ussdAccess")?.let(UssdAccessState::fromJson),
+        )
+    }
+}
+
+/** Phase 12 — subscription/token state for this storefront, as reported by the server. */
+data class UssdAccessState(
+    val canUseUssd: Boolean,
+    val tokenBalance: Int,
+    val activeSubscriptionExpiresAt: String?,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): UssdAccessState = UssdAccessState(
+            canUseUssd = json.optBoolean("canUseUssd", false),
+            tokenBalance = json.optInt("tokenBalance", 0),
+            activeSubscriptionExpiresAt = json.optJSONObject("activeSubscription")?.optString("expiresAt")?.takeIf { it.isNotBlank() && it != "null" },
         )
     }
 }

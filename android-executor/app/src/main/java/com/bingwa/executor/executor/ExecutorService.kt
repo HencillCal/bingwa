@@ -67,6 +67,15 @@ class ExecutorService : Service() {
             try {
                 acquireWakeLock()
                 val response = api.nextJob()
+                // Phase 12: the server returns no job when the seller has
+                // no active plan and no tokens. Say so plainly instead of
+                // polling silently, and never dial in that state.
+                if (response.job == null && response.blockedReason == "SUBSCRIPTION_REQUIRED") {
+                    releaseWakeLock()
+                    updateNotification("Subscription required — USSD is paused until you subscribe or buy tokens.")
+                    delay(POLL_IDLE_MS)
+                    continue
+                }
                 val job = response.job
                 if (job == null) {
                     releaseWakeLock()

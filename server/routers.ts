@@ -216,6 +216,18 @@ export const appRouter = router({
         campaignId: z.number().int().positive(),
       })).mutation(({ ctx, input }) => db.cancelBulkSmsCampaign(ctx.user.id, input.campaignId)),
     }),
+    // Phase 17 — Support & Help + Profile (Bingwa Auto APK port). The
+    // profile is the shop's identity plus the automation pause switch;
+    // the setup guide is computed from live server data (see
+    // shared/setupGuide.ts) and never guesses a step. The pause is a
+    // persisted flag — signing back in never clears it; only an explicit
+    // resume here does. See docs/phases/PHASE-17-SUPPORT-PROFILE.md.
+    profile: router({
+      get: sellerProcedure.query(({ ctx }) => db.getSellerProfile(ctx.user.id)),
+      setAutomationPaused: sellerProcedure.input(z.object({ paused: z.boolean() }).strict())
+        .mutation(({ ctx, input }) => db.setAutomationPaused(ctx.user.id, input.paused)),
+      setupGuide: sellerProcedure.query(({ ctx }) => db.getSetupGuide(ctx.user.id)),
+    }),
     // Phase 16 — Advanced Setup (Bingwa Auto APK port). One settings row
     // per storefront; ranges and enums are checked again server-side in
     // shared/sellerSettings.ts, so a browser-sent value can never store

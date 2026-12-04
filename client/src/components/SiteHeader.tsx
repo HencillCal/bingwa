@@ -52,6 +52,7 @@ const sections: { label: string; items: NavItem[] }[] = [
       { href: "/seller/devices", label: "Executor phones", icon: Smartphone },
       { href: "/seller/qr", label: "QR code", icon: QrCode },
       { href: "/seller/profile", label: "Profile", icon: UserRound },
+      { href: "/seller/support", label: "Support & Help", icon: Headphones },
       { href: "/seller", label: "Seller onboarding", icon: ClipboardCheck },
     ],
   },
@@ -104,7 +105,9 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
         <Link href="/" className="text-lg font-bold tracking-[-0.01em] text-[#1b2a26]">Bingwa Store</Link>
         <div className="flex items-center gap-2">
           {trailing}
-          <Link href="/seller" aria-label="Selling help" className="grid size-10 place-items-center rounded-full bg-[#16a34a] text-white shadow-sm hover:bg-[#128a3e]">
+          {/* Phase 17 — the header help button opens Support & Help (FAQ,
+              setup guide, WhatsApp) instead of seller onboarding. */}
+          <Link href="/seller/support" aria-label="Support and help" className="grid size-10 place-items-center rounded-full bg-[#16a34a] text-white shadow-sm hover:bg-[#128a3e]">
             <Headphones className="size-4" />
           </Link>
         </div>

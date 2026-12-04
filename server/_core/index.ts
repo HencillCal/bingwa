@@ -5,6 +5,7 @@ import { createReadStream, existsSync } from "fs";
 import { resolve } from "path";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
+import { registerGoogleAuthRoutes } from "./googleAuth";
 import { registerDevLoginRoutes } from "./devLogin";
 import { registerAccountAuthRoutes } from "./accountAuth";
 import { publicPlatformScript } from "./publicConfig";
@@ -273,6 +274,7 @@ async function startServer() {
     }
   });
   registerOAuthRoutes(app);
+  registerGoogleAuthRoutes(app);
   registerDevLoginRoutes(app);
   registerAccountAuthRoutes(app);
   // tRPC API

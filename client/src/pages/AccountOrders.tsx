@@ -1,5 +1,5 @@
 import { Clock3, ReceiptText, ShieldCheck, UserRound } from "lucide-react";
-import { startLogin } from "@/const";
+import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -20,7 +20,7 @@ export default function AccountOrders() {
         <div className="grid gap-3">
           <button type="button" onClick={() => { window.location.href = "/login"; }} className={primaryButtonClass}>Sign in</button>
           <button type="button" onClick={() => { window.location.href = "/signup"; }} className={secondaryButtonClass}>Create an account</button>
-          <button type="button" onClick={() => startLogin()} className="h-10 text-sm font-medium text-[#66736f] hover:text-[#3f544d]">Or continue with Manus</button>
+          {googleConfigured() && <button type="button" onClick={() => startGoogleLogin()} className="h-10 text-sm font-medium text-[#66736f] hover:text-[#3f544d]">Or continue with Google</button>}
         </div>
       </AuthCard>
     </AuthLayout>;

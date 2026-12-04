@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, ShieldAlert, Store, UserRoundPlus } from "lucide-react";
-import { startLogin } from "@/const";
+import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -26,9 +26,9 @@ function SignedOutGate() {
         <button type="button" onClick={() => { window.location.href = "/signup"; }} className={`${secondaryButtonClass} inline-flex items-center justify-center gap-2`}>
           <UserRoundPlus className="size-4" /> Create a seller account
         </button>
-        <button type="button" onClick={() => startLogin()} className="h-10 text-sm font-medium text-[#66736f] hover:text-[#3f544d]">
-          Or continue with Manus
-        </button>
+        {googleConfigured() && <button type="button" onClick={() => startGoogleLogin()} className="h-10 text-sm font-medium text-[#66736f] hover:text-[#3f544d]">
+          Or continue with Google
+        </button>}
       </div>
     </AuthCard>
   </AuthLayout>;

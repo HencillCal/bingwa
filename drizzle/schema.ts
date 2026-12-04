@@ -383,6 +383,48 @@ export const scheduledSales = mysqlTable("scheduledSales", {
   pendingDuplicateUnique: uniqueIndex("scheduled_sales_pending_duplicate_unique").on(table.storefrontId, table.customerPhone, table.sellerOfferId, table.scheduledFor, table.status),
 }));
 
+
+// Phase 14 — Bulk SMS (Bingwa Auto APK port).
+//
+// A campaign is one message the seller asked to send to many customers.
+// Sending happens on the executor phone via Android SmsManager (see
+// server/db.ts nextBulkSmsBatchWithDb and android-executor); the server
+// only queues recipients and records per-recipient outcomes. SMS is
+// charged by the carrier, so no USSD token is ever debited for a bulk
+// SMS and no subscription is required to send one — the APK gates Quick
+// Dial/automation on a subscription, not Bulk SMS (see
+// docs/phases/PHASE-14-BULK-SMS.md). A BLACKLISTED customer is never a
+// recipient: they are excluded at creation and the exclusion is counted.
+export const bulkSmsCampaigns = mysqlTable("bulkSmsCampaigns", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  message: text("message").notNull(),
+  templateKey: varchar("templateKey", { length: 32 }),
+  recipientFilter: mysqlEnum("recipientFilter", ["ALL", "ACTIVE_ONLY", "FILTERED", "MANUAL"]).default("ALL").notNull(),
+  recipientCount: int("recipientCount").default(0).notNull(),
+  blacklistedExcluded: int("blacklistedExcluded").default(0).notNull(),
+  simSlot: mysqlEnum("simSlot", ["AUTO", "SIM1", "SIM2"]).default("AUTO").notNull(),
+  status: mysqlEnum("status", ["DRAFT", "QUEUED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"]).default("QUEUED").notNull(),
+  sentCount: int("sentCount").default(0).notNull(),
+  failedCount: int("failedCount").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const bulkSmsRecipients = mysqlTable("bulkSmsRecipients", {
+  id: int("id").autoincrement().primaryKey(),
+  campaignId: int("campaignId").notNull(),
+  customerId: int("customerId"),
+  phone: varchar("phone", { length: 16 }).notNull(),
+  status: mysqlEnum("status", ["PENDING", "SENT", "FAILED", "SKIPPED"]).default("PENDING").notNull(),
+  error: varchar("error", { length: 255 }),
+  sentAt: timestamp("sentAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  campaignPhoneUnique: uniqueIndex("bulk_sms_recipients_campaign_phone_unique").on(table.campaignId, table.phone),
+}));
+
 export const backgroundJobs = mysqlTable("backgroundJobs", {
   id: int("id").autoincrement().primaryKey(),
   kind: mysqlEnum("kind", ["PAYMENT_RECONCILIATION", "FULFILLMENT", "NOTIFICATION", "ORDER_REVIEW"]).notNull(),
@@ -508,6 +550,8 @@ export type UssdTokenBalance = typeof ussdTokenBalances.$inferSelect;
 export type UssdTokenDebit = typeof ussdTokenDebits.$inferSelect;
 export type Customer = typeof customers.$inferSelect;
 export type ScheduledSale = typeof scheduledSales.$inferSelect;
+export type BulkSmsCampaign = typeof bulkSmsCampaigns.$inferSelect;
+export type BulkSmsRecipient = typeof bulkSmsRecipients.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

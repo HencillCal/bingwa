@@ -11,7 +11,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, promoteDueScheduledSales, reportDeviceJob, syncDeviceContacts, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, syncDeviceContacts, updateDeviceLinkLine } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -149,6 +149,41 @@ async function startServer() {
     } catch (error) {
       console.error("[Device] Contacts sync failed:", error instanceof Error ? error.message : "unknown error");
       return res.status(500).json({ error: "Contacts could not be synced." });
+    }
+  });
+  // Phase 14 — Bulk SMS. The executor polls for the next batch of a
+  // queued campaign (20 recipients at a time) and reports each outcome.
+  // Sending itself happens on the phone via SmsManager; the server only
+  // queues and records. "SENT" means the phone handed the message to the
+  // carrier, not that the customer received it.
+  app.get("/api/device/next-bulk-sms", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    try {
+      return res.status(200).json(await nextBulkSmsBatch(auth.link.id));
+    } catch (error) {
+      console.error("[Device] Next bulk SMS failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Bulk SMS batch could not be loaded." });
+    }
+  });
+  app.post("/api/device/bulk-sms-report", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { campaignId?: unknown; phone?: unknown; status?: unknown; error?: unknown };
+    if (typeof body?.campaignId !== "number" || typeof body?.phone !== "string" || !["SENT", "FAILED"].includes(String(body.status))) {
+      return res.status(400).json({ error: "campaignId, phone and status (SENT, FAILED) are required." });
+    }
+    try {
+      const result = await reportBulkSmsRecipient(auth.link.id, {
+        campaignId: body.campaignId,
+        phone: body.phone,
+        status: body.status as "SENT" | "FAILED",
+        error: typeof body.error === "string" ? body.error.slice(0, 255) : null,
+      });
+      return res.status(200).json({ duplicate: result.duplicate, status: result.recipient.status });
+    } catch (error) {
+      console.error("[Device] Bulk SMS report failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(400).json({ error: error instanceof Error ? error.message : "Bulk SMS report failed." });
     }
   });
   app.post("/api/device/line", async (req, res) => {

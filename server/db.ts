@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
@@ -9,6 +9,7 @@ import { renderUssdCode } from "@shared/ussd";
 import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones";
 import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
+import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -3179,6 +3180,12 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
   let matchedOrderId: number | null = null;
   if (!sellerRows[0]) {
     matchState = "IGNORED";
+  } else if (!(await getSellerSettingsForStorefrontWithDb(db, sellerRows[0].id)).processPaybillSales) {
+    // Phase 16 — the seller switched off "Process Paybill Sales" in
+    // Advanced Setup. The payment is still recorded, but it is never
+    // matched to an order and never marks anything PAID. Turning this
+    // off stops till payments from completing orders; the UI says so.
+    matchState = "IGNORED";
   } else {
     const cutoff = new Date(Date.now() - C2B_MATCH_WINDOW_MINUTES * 60_000);
     const candidates = await db.select().from(orders).where(and(
@@ -3410,6 +3417,141 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<{ job: D
   });
 }
 
+// ---------------------------------------------------------------------------
+// Phase 16 — Permissions + Advanced Setup (Bingwa Auto APK port).
+//
+// sellerSettings holds one row per storefront; a shop with no row yet
+// behaves exactly as the defaults in shared/sellerSettings.ts, so every
+// default was chosen to preserve current behaviour (see that file).
+// Device permission states are reported by the executor phone itself
+// (POST /api/device/permissions-report) and stored on deviceLinks; the
+// web Permissions page only ever shows the last reported state, and
+// "Unknown" when the phone has never reported — it never guesses.
+// ---------------------------------------------------------------------------
+
+function settingsBool(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === "number") return value !== 0;
+  return Boolean(value);
+}
+
+function settingsInt(value: unknown, fallback: number): number {
+  if (value === undefined || value === null) return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : fallback;
+}
+
+function settingsString(value: unknown, fallback: string): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+/** Coerce a stored sellerSettings row (or nothing) into clean settings. */
+export function sellerSettingsFromRow(storefrontId: number, row: Record<string, unknown> | null | undefined): SellerSettings {
+  const d = DEFAULT_SELLER_SETTINGS;
+  return {
+    storefrontId,
+    ussdSim: row?.ussdSim === "SIM1" || row?.ussdSim === "SIM2" ? row.ussdSim : d.ussdSim,
+    ussdTimeoutSeconds: settingsInt(row?.ussdTimeoutSeconds, d.ussdTimeoutSeconds),
+    senderFilter: settingsString(row?.senderFilter, d.senderFilter),
+    processPaybillSales: settingsBool(row?.processPaybillSales, d.processPaybillSales),
+    delayAfterPaymentSeconds: settingsInt(row?.delayAfterPaymentSeconds, d.delayAfterPaymentSeconds),
+    autoRetry: settingsBool(row?.autoRetry, d.autoRetry),
+    autoRetryMax: settingsInt(row?.autoRetryMax, d.autoRetryMax),
+    speedMode: row?.speedMode === "SLOW" || row?.speedMode === "FAST" || row?.speedMode === "ULTRA" ? row.speedMode : d.speedMode,
+    remoteControl: settingsBool(row?.remoteControl, d.remoteControl),
+    cloudSync: settingsBool(row?.cloudSync, d.cloudSync),
+    keepScreenOn: settingsBool(row?.keepScreenOn, d.keepScreenOn),
+    autoSaveContacts: settingsBool(row?.autoSaveContacts, d.autoSaveContacts),
+    resolveMaskedNumbers: settingsBool(row?.resolveMaskedNumbers, d.resolveMaskedNumbers),
+    welcomeSms: settingsBool(row?.welcomeSms, d.welcomeSms),
+    welcomeSmsText: settingsString(row?.welcomeSmsText, d.welcomeSmsText),
+    globalAutoConfirmationSms: settingsBool(row?.globalAutoConfirmationSms, d.globalAutoConfirmationSms),
+  };
+}
+
+export async function getSellerSettingsForStorefrontWithDb(db: Database, storefrontId: number): Promise<SellerSettings> {
+  const rows = await db.select().from(sellerSettings).where(eq(sellerSettings.storefrontId, storefrontId)).limit(1);
+  return sellerSettingsFromRow(storefrontId, (rows[0] as Record<string, unknown> | undefined) ?? null);
+}
+
+export async function getSellerSettings(userId: number): Promise<SellerSettings> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return getSellerSettingsForStorefrontWithDb(db, access.storefront.id);
+}
+
+export async function updateSellerSettingsWithDb(db: Database, storefrontId: number, input: unknown): Promise<SellerSettings> {
+  const validated = validateSellerSettingsInput(input);
+  if (!validated.ok) throw new Error(validated.error);
+  const existing = await db.select().from(sellerSettings).where(eq(sellerSettings.storefrontId, storefrontId)).limit(1);
+  if (existing[0]) {
+    await db.update(sellerSettings).set({ ...validated.value }).where(eq(sellerSettings.storefrontId, storefrontId));
+  } else {
+    await db.insert(sellerSettings).values({ storefrontId, ...validated.value });
+  }
+  const rows = await db.select().from(sellerSettings).where(eq(sellerSettings.storefrontId, storefrontId)).limit(1);
+  return sellerSettingsFromRow(storefrontId, (rows[0] as Record<string, unknown> | undefined) ?? null);
+}
+
+export async function updateSellerSettings(userId: number, input: unknown): Promise<SellerSettings> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return updateSellerSettingsWithDb(db, access.storefront.id, input);
+}
+
+/** Parse a stored permissionState JSON blob; a corrupt blob is Unknown, never an error. */
+export function parseDevicePermissionState(raw: unknown): DevicePermissionState | null {
+  if (typeof raw !== "string" || raw.trim() === "") return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const validated = validateDevicePermissions(parsed);
+    return validated.ok ? validated.value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function reportDevicePermissionsWithDb(db: Database, deviceLinkId: number, input: unknown): Promise<{ success: true }> {
+  const validated = validateDevicePermissions(input);
+  if (!validated.ok) throw new Error(validated.error);
+  const result = await db.update(deviceLinks).set({
+    permissionState: JSON.stringify(validated.value),
+    permissionStateUpdatedAt: new Date(),
+  }).where(eq(deviceLinks.id, deviceLinkId));
+  if (affectedRowCount(result) !== 1) throw new Error("Device link was not found.");
+  return { success: true as const };
+}
+
+export async function reportDevicePermissions(deviceLinkId: number, input: unknown): Promise<{ success: true }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return reportDevicePermissionsWithDb(db, deviceLinkId, input);
+}
+
+export async function listDevicePermissionStatesWithDb(db: Database, storefrontId: number) {
+  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  return rows.map(row => ({
+    id: row.id,
+    label: row.label,
+    status: row.status,
+    phoneNumber: row.phoneNumber ?? null,
+    simLabel: row.simLabel ?? null,
+    lastSeenAt: row.lastSeenAt ?? null,
+    permissionState: parseDevicePermissionState(row.permissionState),
+    permissionStateUpdatedAt: row.permissionStateUpdatedAt ?? null,
+  }));
+}
+
+export async function listDevicePermissionStates(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return listDevicePermissionStatesWithDb(db, access.storefront.id);
+}
+
 export type DeviceJobReport = {
   status: "DELIVERED" | "FAILED" | "UNKNOWN";
   message: string | null;
@@ -3461,7 +3603,15 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
     return { reused: false as const, status: "UNKNOWN" as const };
   }
 
-  const maxRetries = offer?.autoRetry ? Math.max(0, offer.autoRetryMax) : 0;
+  // Phase 16 — the shop's Advanced Setup auto-retry switch and cap apply
+  // on top of the per-offer limit: retries happen only when the offer
+  // allows them AND the shop allows them, and never more than the
+  // smaller of the two limits. Defaults (on, cap 5) preserve the old
+  // behaviour exactly.
+  const shopSettings = await getSellerSettingsForStorefrontWithDb(db, attempt.storefrontId);
+  const maxRetries = offer?.autoRetry && shopSettings.autoRetry
+    ? Math.max(0, Math.min(offer.autoRetryMax, shopSettings.autoRetryMax))
+    : 0;
   const willRetry = attemptsSoFar <= maxRetries;
   await db.transaction(async tx => {
     await tx.update(fulfillmentAttempts).set({ status: "FAILED", errorMessage: report.message ?? "USSD execution failed." }).where(eq(fulfillmentAttempts.id, attempt.id));
@@ -3533,6 +3683,10 @@ export async function getDeviceStatus(deviceLinkId: number) {
     // /api/device/contacts-sync.
     contactsSyncRequested: Boolean(storefront.contactsSyncRequestedAt),
     contactsLastSyncedAt: storefront.contactsLastSyncedAt ?? null,
+    // Phase 16 — the executor reads its shop's Advanced Setup settings
+    // from this status (USSD timeout, SIM, speed, delay after payment,
+    // keep screen on) and applies them on the phone.
+    settings: await getSellerSettingsForStorefrontWithDb(db, link.storefrontId),
   };
 }
 

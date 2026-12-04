@@ -68,8 +68,9 @@ class BulkSmsSender(
                     manager.sendMultipartTextMessage(recipient.phone, null, parts, null, null)
                 }
             }
-            outcome.onFailure { error ->
-                runCatching { api.reportBulkSms(campaign.id, recipient.phone, "FAILED", (error.message ?: "Send failed.").take(255)) }
+            if (outcome.isFailure) {
+                val error = outcome.exceptionOrNull()
+                runCatching { api.reportBulkSms(campaign.id, recipient.phone, "FAILED", (error?.message ?: "Send failed.").take(255)) }
                 continue
             }
             runCatching { api.reportBulkSms(campaign.id, recipient.phone, "SENT", null) }

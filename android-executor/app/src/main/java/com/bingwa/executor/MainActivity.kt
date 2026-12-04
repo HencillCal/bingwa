@@ -947,6 +947,10 @@ class MainActivity : Activity() {
             addView(permissionRow("CALL_PHONE", checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) { requestStartupPermissions() })
             addView(permissionRow("READ_PHONE_STATE", lines.hasPhonePermission()) { requestPhonePermissions() })
             addView(permissionRow("READ_CONTACTS", hasContactsPermission()) { requestContactsPermission() })
+            // Phase 14 — Bulk SMS sends campaign messages from this phone via
+            // SmsManager. Without it the executor reports every recipient
+            // FAILED and the website shows the reason.
+            addView(permissionRow("SEND_SMS", hasSmsPermission()) { requestSmsPermission() })
             addView(permissionRow("Accessibility service", ussd.isAccessibilityEnabled()) { promptAccessibility() })
         })
         updateHeader()
@@ -2100,6 +2104,10 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
             missing += Manifest.permission.READ_PHONE_STATE
         }
+        // Phase 14 — Bulk SMS sends from this phone via SmsManager.
+        if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
+            missing += Manifest.permission.SEND_SMS
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -2126,6 +2134,15 @@ class MainActivity : Activity() {
 
     private fun requestContactsPermission() {
         requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_PERMISSIONS)
+    }
+
+    // ---------------------------------------------------------------- bulk SMS (Phase 14)
+
+    private fun hasSmsPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestSmsPermission() {
+        requestPermissions(arrayOf(Manifest.permission.SEND_SMS), REQUEST_PERMISSIONS)
     }
 
     /** Normalise a contact number to +2547xxxxxxxx / +2541xxxxxxxx; null when it is not a Kenyan mobile. */

@@ -5,6 +5,7 @@ import { SellerShell } from "@/components/SellerShell";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/Select";
 import { Switch } from "@/components/ui/switch";
 import { POLL_INTERVAL_MS, type SpeedMode, type UssdSimSetting } from "@shared/sellerSettings";
 
@@ -138,19 +139,20 @@ export default function SellerAdvancedSetup() {
           <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
             <div className="flex items-center gap-2"><SlidersHorizontal className="size-4 text-[#0aa468]" /><h2 className="text-lg font-bold">USSD dialling</h2></div>
             <div className="mt-4 grid gap-2">
-              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
                 SIM to run USSDs
-                <select
+                <Select
                   value={form.ussdSim}
-                  onChange={event => set("ussdSim", event.target.value as UssdSimSetting)}
-                  className="h-11 rounded-xl border border-[#d7e3dc] bg-white px-3 font-normal outline-none focus:border-[#0aa468]"
-                >
-                  <option value="AUTO">Auto — the line picked in the app</option>
-                  <option value="SIM1">SIM 1</option>
-                  <option value="SIM2">SIM 2</option>
-                </select>
+                  onChange={value => set("ussdSim", value as UssdSimSetting)}
+                  options={[
+                    { value: "AUTO", label: "Auto — the line picked in the app" },
+                    { value: "SIM1", label: "SIM 1" },
+                    { value: "SIM2", label: "SIM 2" },
+                  ]}
+                  ariaLabel="SIM to run USSDs"
+                />
                 <span className="text-xs font-normal text-[#8a9791]">Used when a data plan does not pin its own SIM. Plans always win over this setting.</span>
-              </label>
+              </div>
               <NumberField
                 label="USSD timeout"
                 hint="How long the executor waits for a USSD dialog before giving up and reporting the attempt."
@@ -160,17 +162,16 @@ export default function SellerAdvancedSetup() {
                 suffix="seconds"
                 onChange={value => set("ussdTimeoutSeconds", value)}
               />
-              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
                 Speed
-                <select
+                <Select
                   value={form.speedMode}
-                  onChange={event => set("speedMode", event.target.value as SpeedMode)}
-                  className="h-11 rounded-xl border border-[#d7e3dc] bg-white px-3 font-normal outline-none focus:border-[#0aa468]"
-                >
-                  {(Object.keys(SPEED_LABELS) as SpeedMode[]).map(mode => <option key={mode} value={mode}>{SPEED_LABELS[mode]}</option>)}
-                </select>
+                  onChange={value => set("speedMode", value as SpeedMode)}
+                  options={(Object.keys(SPEED_LABELS) as SpeedMode[]).map(mode => ({ value: mode, label: SPEED_LABELS[mode] }))}
+                  ariaLabel="Speed"
+                />
                 <span className="text-xs font-normal text-[#8a9791]">Speed is how often the executor checks for the next paid order — {POLL_INTERVAL_MS[form.speedMode] / 1000} seconds between checks right now. Faster uses more battery.</span>
-              </label>
+              </div>
               <NumberField
                 label="Delay after payment"
                 hint="Seconds the executor waits after a job is claimed before dialling, so a just-paid till payment has time to settle."

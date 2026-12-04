@@ -4,6 +4,8 @@ import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SiteHeader } from "@/components/SiteHeader";
+import { BackButton } from "@/components/BackButton";
+import { Select } from "@/components/Select";
 import { Button } from "@/components/ui/button";
 
 type ShopStatus = "draft" | "open" | "paused";
@@ -72,9 +74,7 @@ function TextField({ label, value, onChange, placeholder, disabled, hint }: { la
 function SelectField({ label, value, onChange, options, disabled, hint }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[]; disabled?: boolean; hint?: string }) {
   return <label className="grid gap-1.5 text-sm">
     <span className="font-semibold text-[#2b3f39]">{label}</span>
-    <select value={value} onChange={event => onChange(event.target.value)} disabled={disabled} className="h-11 rounded-xl border border-[#cfe0d6] bg-white px-3 text-sm text-[#172321] outline-none focus:border-[#0aa468] focus:ring-2 focus:ring-[#0aa468]/30 disabled:bg-[#f4f8f5] disabled:text-[#8b9892]">
-      {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+    <Select value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={label} />
     {hint && <span className="text-[11px] leading-4 text-[#8b9892]">{hint}</span>}
   </label>;
 }
@@ -151,6 +151,7 @@ export default function AdminSellers() {
   };
 
   return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
+    <div className="mb-4"><BackButton fallback="/" /></div>
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <div>
         <div className="inline-flex items-center gap-2 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]"><ShieldCheck className="size-3.5 text-[#0d6b5d]" /> Owner console</div>

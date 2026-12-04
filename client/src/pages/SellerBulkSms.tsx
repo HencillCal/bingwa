@@ -3,6 +3,7 @@ import { format } from "date-fns";
 import { MessageSquareText, Send, UsersRound } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { SellerShell } from "@/components/SellerShell";
+import { Select } from "@/components/Select";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
 import { trpc } from "@/lib/trpc";
 import { countSmsParts, renderSmsTemplate, SMS_TEMPLATES, type SmsTemplateKey } from "@shared/sms";
@@ -136,18 +137,14 @@ export default function SellerBulkSms() {
       <section className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
         <p className="text-xs font-bold uppercase tracking-wide text-[#8a9791]">Step 1</p>
         <h2 className="mt-1 text-base font-bold text-[#1b2a26]">Compose Message</h2>
-        <label className="mt-4 block text-xs font-semibold text-[#5d6f68]" htmlFor="bulk-sms-template">Template</label>
-        <select
-          id="bulk-sms-template"
+        <span className="mt-4 block text-xs font-semibold text-[#5d6f68]">Template</span>
+        <Select
           value={templateKey}
-          onChange={event => pickTemplate(event.target.value as SmsTemplateKey | "")}
-          className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] bg-white px-3 text-sm outline-none focus:border-[#16a34a]"
-        >
-          <option value="">No template — write your own</option>
-          {SMS_TEMPLATES.map(template => (
-            <option key={template.key} value={template.key}>{template.label}</option>
-          ))}
-        </select>
+          onChange={value => pickTemplate(value as SmsTemplateKey | "")}
+          options={[{ value: "", label: "No template — write your own" }, ...SMS_TEMPLATES.map(template => ({ value: template.key, label: template.label }))]}
+          ariaLabel="Template"
+          className="mt-1"
+        />
         <label className="mt-4 block text-xs font-semibold text-[#5d6f68]" htmlFor="bulk-sms-message">Message</label>
         <textarea
           id="bulk-sms-message"
@@ -187,16 +184,19 @@ export default function SellerBulkSms() {
               placeholder="Search name or phone…"
               className="h-10 min-w-0 flex-1 rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
             />
-            <select
+            <Select
               value={filterStatus}
-              onChange={event => setFilterStatus(event.target.value as typeof filterStatus)}
-              className="h-10 rounded-lg border border-[#dfe6e1] bg-white px-2 text-sm outline-none focus:border-[#16a34a]"
-            >
-              <option value="ALL">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="AUTO_OFF">Auto Off</option>
-              <option value="BLACKLISTED">Blacklisted</option>
-            </select>
+              onChange={value => setFilterStatus(value as typeof filterStatus)}
+              options={[
+                { value: "ALL", label: "All statuses" },
+                { value: "ACTIVE", label: "Active" },
+                { value: "AUTO_OFF", label: "Auto Off" },
+                { value: "BLACKLISTED", label: "Blacklisted" },
+              ]}
+              ariaLabel="Customer status filter"
+              size="sm"
+              className="w-40"
+            />
           </div>
         ) : null}
         {filter === "MANUAL" ? (
@@ -233,17 +233,18 @@ export default function SellerBulkSms() {
       <section className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
         <p className="text-xs font-bold uppercase tracking-wide text-[#8a9791]">Step 3</p>
         <h2 className="mt-1 text-base font-bold text-[#1b2a26]">Send</h2>
-        <label className="mt-4 block text-xs font-semibold text-[#5d6f68]" htmlFor="bulk-sms-sim">SIM to Use — Bulk SMS only</label>
-        <select
-          id="bulk-sms-sim"
+        <span className="mt-4 block text-xs font-semibold text-[#5d6f68]">SIM to Use — Bulk SMS only</span>
+        <Select
           value={simSlot}
-          onChange={event => setSimSlot(event.target.value as SimSlot)}
-          className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] bg-white px-3 text-sm outline-none focus:border-[#16a34a]"
-        >
-          <option value="AUTO">Auto (your selected line)</option>
-          <option value="SIM1">SIM 1</option>
-          <option value="SIM2">SIM 2</option>
-        </select>
+          onChange={value => setSimSlot(value as SimSlot)}
+          options={[
+            { value: "AUTO", label: "Auto (your selected line)" },
+            { value: "SIM1", label: "SIM 1" },
+            { value: "SIM2", label: "SIM 2" },
+          ]}
+          ariaLabel="SIM to use for Bulk SMS"
+          className="mt-1"
+        />
         <p className="mt-4 text-sm text-[#5d6f68]">
           {recipientCount.toLocaleString()} recipient{recipientCount === 1 ? "" : "s"} · {parts.parts} SMS {parts.parts === 1 ? "part" : "parts"} per recipient · about {recipientCount * parts.parts} SMS in total.
         </p>

@@ -12,7 +12,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -159,6 +159,23 @@ async function startServer() {
     } catch (error) {
       console.error("[Device] Permissions report failed:", error instanceof Error ? error.message : "unknown error");
       return res.status(400).json({ error: error instanceof Error ? error.message : "Permissions report failed." });
+    }
+  });
+  // Phase 23 — Settings sync, both ways. The executor app edits the same
+  // Advanced Setup settings the website edits: the pairing token scopes
+  // the write to the linked storefront, and the same server-side
+  // validation runs as for the website form. The phone only sends the
+  // settings it applies (SIM, timeout, delay, speed, screen, remote
+  // control, cloud sync); the server rejects unknown keys, so the app
+  // cannot touch anything else.
+  app.post("/api/device/settings", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    try {
+      return res.status(200).json(await updateSellerSettingsForDevice(auth.storefront.id, req.body ?? {}));
+    } catch (error) {
+      console.error("[Device] Settings update failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(400).json({ error: error instanceof Error ? error.message : "Settings could not be saved." });
     }
   });
   // Phase 13 — Contacts sync. The executor reads the seller's device

@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { CalendarClock, Plus, UsersRound } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { SellerShell } from "@/components/SellerShell";
+import { Select } from "@/components/Select";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
 import { trpc } from "@/lib/trpc";
 
@@ -146,23 +147,23 @@ export default function SellerScheduler() {
               className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
             />
           </label>
-          <label className="block sm:col-span-2">
+          <div className="block sm:col-span-2">
             <span className="text-xs font-semibold text-[#5d6f68]">Select Bundle Offer *</span>
-            <select
+            <Select
               value={offerId}
-              onChange={event => setOfferId(event.target.value)}
-              required
-              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] bg-white px-3 text-sm outline-none focus:border-[#16a34a]"
-            >
-              <option value="">Choose a package…</option>
-              {availableOffers.map(row => (
-                <option key={row.offer.id} value={row.offer.id}>
-                  {row.product.name} — {row.product.value} · {row.product.validity} · KES {row.offer.priceKes.toLocaleString()}
-                </option>
-              ))}
-            </select>
+              onChange={value => setOfferId(value)}
+              options={[
+                { value: "", label: "Choose a package…" },
+                ...availableOffers.map(row => ({
+                  value: String(row.offer.id),
+                  label: `${row.product.name} — ${row.product.value} · ${row.product.validity} · KES ${row.offer.priceKes.toLocaleString()}`,
+                })),
+              ]}
+              ariaLabel="Select bundle offer"
+              className="mt-1"
+            />
             {catalogueQuery.data && availableOffers.length === 0 ? <span className="mt-1 block text-xs text-[#b34037]">No packages are available. Add one from Data plans first.</span> : null}
-          </label>
+          </div>
           <label className="block">
             <span className="text-xs font-semibold text-[#5d6f68]">Scheduled date *</span>
             <input

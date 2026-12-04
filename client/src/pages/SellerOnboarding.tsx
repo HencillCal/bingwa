@@ -4,6 +4,7 @@ import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
+import { BackButton } from "@/components/BackButton";
 import { SiteHeader } from "@/components/SiteHeader";
 import { AuthCard, AuthLayout, primaryButtonClass, secondaryButtonClass } from "@/components/AuthFrame";
 
@@ -52,6 +53,7 @@ export default function SellerOnboarding() {
   return <div className="min-h-screen bg-[#f6f7f6] text-[#1b2a26]">
     <SiteHeader />
     <main className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
+      <div className="mb-4"><BackButton fallback="/" /></div>
       <div className="max-w-2xl">
         <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">Seller onboarding</p>
         <h1 className="mt-3 text-3xl font-semibold tracking-[-0.03em] sm:text-4xl">Turn your mobile bundles into a storefront.</h1>

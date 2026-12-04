@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { CalendarClock, Phone, Search, UsersRound } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { SellerShell } from "@/components/SellerShell";
+import { Select } from "@/components/Select";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
 import { trpc } from "@/lib/trpc";
 
@@ -168,17 +169,19 @@ export default function SellerCustomers() {
                       <a href={`tel:${customer.phone}`} className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#dfe6e1] px-3 text-xs font-semibold text-[#1b2a26] hover:bg-[#f3f5f4]">
                         <Phone className="size-3.5" /> Call
                       </a>
-                      <select
-                        aria-label={`Status for ${customer.name ?? customer.phone}`}
+                      <Select
+                        ariaLabel={`Status for ${customer.name ?? customer.phone}`}
                         value={customer.status}
                         disabled={updateMutation.isPending}
-                        onChange={event => changeStatus(customer.id, event.target.value as CustomerStatus, customer.status)}
-                        className="h-8 rounded-lg border border-[#dfe6e1] bg-white px-2 text-xs font-semibold text-[#1b2a26] outline-none focus:border-[#16a34a]"
-                      >
-                        <option value="ACTIVE">Active</option>
-                        <option value="AUTO_OFF">Auto Off</option>
-                        <option value="BLACKLISTED">Blacklisted</option>
-                      </select>
+                        onChange={value => changeStatus(customer.id, value as CustomerStatus, customer.status)}
+                        options={[
+                          { value: "ACTIVE", label: "Active" },
+                          { value: "AUTO_OFF", label: "Auto Off" },
+                          { value: "BLACKLISTED", label: "Blacklisted" },
+                        ]}
+                        size="sm"
+                        className="w-36"
+                      />
                     </span>
                   </div>
                 </div>

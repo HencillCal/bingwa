@@ -53,6 +53,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1483,6 +1484,61 @@ class MainActivity : Activity() {
                     openNotificationSettings()
                 }
             })
+            // Phase 23 — Automation settings, settable from anywhere.
+            // These are the same Advanced Setup settings the website
+            // edits: the phone reads them from the server (status) and
+            // can now change them too — a change made here saves to the
+            // shop and shows on the website straight away, and a change
+            // made on the website is picked up here on the next refresh.
+            addView(Ui.sectionLabel(this@MainActivity, "Automation settings"))
+            val automation = status?.settings
+            if (automation == null) {
+                addView(settingRow(
+                    "Automation settings",
+                    if (!api.isConfigured) "Pair this phone first — settings belong to the shop it is paired to."
+                    else "Not loaded yet — tap to load them from your shop.",
+                    !api.isConfigured,
+                ) {
+                    if (api.isConfigured) {
+                        Toast.makeText(this@MainActivity, "Loading settings…", Toast.LENGTH_SHORT).show()
+                        refreshStatus()
+                    }
+                })
+            } else {
+                addView(settingRow("SIM to run USSDs", simSettingLabel(automation.ussdSim), false) {
+                    chooseAutomationOption(
+                        "SIM to run USSDs",
+                        arrayOf("Auto — the line picked in the app", "SIM 1", "SIM 2"),
+                        simSettingIndex(automation.ussdSim),
+                    ) { which -> saveAutomationSetting(JSONObject().put("ussdSim", arrayOf("AUTO", "SIM1", "SIM2")[which])) }
+                })
+                addView(settingRow("Speed", speedSettingLabel(automation.speedMode), false) {
+                    chooseAutomationOption(
+                        "Speed",
+                        arrayOf("Slow — checks every 30 seconds", "Normal — checks every 15 seconds", "Fast — checks every 8 seconds", "Ultra — checks every 5 seconds"),
+                        speedSettingIndex(automation.speedMode),
+                    ) { which -> saveAutomationSetting(JSONObject().put("speedMode", arrayOf("SLOW", "NORMAL", "FAST", "ULTRA")[which])) }
+                })
+                addView(settingRow("USSD timeout", "${automation.ussdTimeoutSeconds} seconds — how long the phone waits for a USSD dialog.", false) {
+                    editAutomationNumber("USSD timeout", automation.ussdTimeoutSeconds, 10, 120, "seconds") { value ->
+                        saveAutomationSetting(JSONObject().put("ussdTimeoutSeconds", value))
+                    }
+                })
+                addView(settingRow("Delay after payment", if (automation.delayAfterPaymentSeconds == 0) "No delay — dials straight after a job is claimed." else "${automation.delayAfterPaymentSeconds} seconds — waits after claiming before dialling.", false) {
+                    editAutomationNumber("Delay after payment", automation.delayAfterPaymentSeconds, 0, 300, "seconds") { value ->
+                        saveAutomationSetting(JSONObject().put("delayAfterPaymentSeconds", value))
+                    }
+                })
+                addView(settingRow("Keep screen on", if (automation.keepScreenOn) "On — the screen stays awake while the executor runs." else "Off — the screen can sleep.", false) {
+                    saveAutomationSetting(JSONObject().put("keepScreenOn", !automation.keepScreenOn))
+                })
+                addView(settingRow("Remote Control", if (automation.remoteControl) "On — the website can change these settings." else "Off — only this phone can change them.", !automation.remoteControl) {
+                    saveAutomationSetting(JSONObject().put("remoteControl", !automation.remoteControl))
+                })
+                addView(settingRow("Cloud Sync", if (automation.cloudSync) "On — this phone uploads permission reports and contacts." else "Off — nothing is uploaded from this phone.", !automation.cloudSync) {
+                    saveAutomationSetting(JSONObject().put("cloudSync", !automation.cloudSync))
+                })
+            }
             addView(Ui.sectionLabel(this@MainActivity, "Connection"))
             addView(settingRow(
                 "Pairing",
@@ -1511,6 +1567,104 @@ class MainActivity : Activity() {
             })
         })
         updateHeader()
+    }
+
+    // ------------------------------------------------- automation settings
+    // Phase 23 — the Advanced Setup settings, editable on the phone.
+    // A change saves to the shop on the server (POST /api/device/settings)
+    // and the website reads the same row, so both sides always agree.
+
+    private fun simSettingLabel(value: String): String = when (value) {
+        "SIM1" -> "SIM 1"
+        "SIM2" -> "SIM 2"
+        else -> "Auto — the line picked in the app"
+    }
+
+    private fun simSettingIndex(value: String): Int = when (value) {
+        "SIM1" -> 1
+        "SIM2" -> 2
+        else -> 0
+    }
+
+    private fun speedSettingLabel(value: String): String = when (value) {
+        "SLOW" -> "Slow — checks every 30 seconds"
+        "FAST" -> "Fast — checks every 8 seconds"
+        "ULTRA" -> "Ultra — checks every 5 seconds"
+        else -> "Normal — checks every 15 seconds"
+    }
+
+    private fun speedSettingIndex(value: String): Int = when (value) {
+        "SLOW" -> 0
+        "FAST" -> 2
+        "ULTRA" -> 3
+        else -> 1
+    }
+
+    private fun chooseAutomationOption(title: String, options: Array<String>, current: Int, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                dialog.dismiss()
+                onPick(which)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun editAutomationNumber(title: String, current: Int, min: Int, max: Int, unit: String, onSave: (Int) -> Unit) {
+        val input = EditText(this).apply {
+            setText(current.toString())
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.MUTED)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            background = Ui.rounded(this@MainActivity, Ui.CARD_ALT, 14, Ui.BORDER)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setSingleLine(true)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), 0)
+        }
+        box.addView(Ui.text(this, "Between $min and $max $unit.", 12.5f, Ui.MUTED))
+        box.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+        })
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                val value = input.text.toString().trim().toIntOrNull()
+                if (value == null || value < min || value > max) {
+                    Toast.makeText(this@MainActivity, "$title must be between $min and $max $unit.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                onSave(value)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveAutomationSetting(patch: JSONObject) {
+        if (!api.isConfigured) {
+            Toast.makeText(this, "Pair this phone first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) { runCatching { api.updateSettings(patch) } }
+            outcome.onSuccess { saved ->
+                status = status?.copy(settings = saved)
+                applySellerSettings(saved)
+                // The executor service takes settings from the server and
+                // ignores them while Remote Control is off — but this
+                // change was made on the phone itself, so hand it over
+                // directly and it applies on the next poll.
+                ExecutorService.settingsOverride = saved
+                Toast.makeText(this@MainActivity, "Saved — the website shows the same setting now.", Toast.LENGTH_SHORT).show()
+                refreshCurrent()
+            }.onFailure {
+                Toast.makeText(this@MainActivity, it.message ?: "Settings could not be saved.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun settingRow(title: String, body: String, warn: Boolean, onClick: () -> Unit): View {

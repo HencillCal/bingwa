@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { backgroundJobs, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
+import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -558,6 +559,15 @@ export async function createCustomerOrderWithDb(db: Database, input: {
     result = { publicId: existing[0].publicId, reused: true };
   }
 
+  // Phase 13: keep a customer row for the receiving phone. Best-effort —
+  // a customer-sync failure must never break a checkout.
+  try {
+    const orderRows = await db.select().from(orders).where(eq(orders.publicId, result.publicId)).limit(1);
+    if (orderRows[0] && orderRows[0].storefrontId !== null) await ensureCustomerWithDb(db, orderRows[0].storefrontId, receivingPhone, null, "order");
+  } catch (error) {
+    console.error("[customers] ensure customer after order creation failed", error);
+  }
+
   return {
     ...(await getPublicOrderStatusWithDb(db, result.publicId)),
     reused: result.reused,
@@ -670,6 +680,11 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
   });
   if (verifiedSuccess) {
     try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing failed:", error instanceof Error ? error.message : error); }
+    // Phase 13: a verified payment is a completed purchase for the customer.
+    // Best-effort — recording must never break the callback.
+    if (order && order.storefrontId !== null) {
+      try { await recordCustomerPurchaseWithDb(db, order.storefrontId, order.receivingPhone, order.totalKes); } catch (error) { console.error("[customers] record purchase after Daraja callback failed", error); }
+    }
   }
   return { status: nextState, acknowledged: true, orderId: payment.orderId };
 }
@@ -1681,6 +1696,600 @@ export async function insertDefaultCatalog(userId: number) {
   return { offers, signatures };
 }
 
+// ---------------------------------------------------------------------------
+// Phase 13 — Customers + Job Scheduler (Bingwa Auto port)
+// ---------------------------------------------------------------------------
+// Customers are keyed by the customer's Kenyan phone, normalised to
+// +2547xxxxxxxx / +2541xxxxxxxx (see shared/phones.ts). That is the same
+// canonical form the repo already stores in orders.payingPhone /
+// receivingPhone, so a customer joins their orders and Daraja callbacks
+// without a second normalisation step.
+//
+// Scheduled sales NEVER fabricate a payment. At due time promotion creates
+// a real order in AWAITING_PAYMENT (idempotency key
+// `scheduled-sale-<saleId>`) and asks Daraja to STK Push the customer.
+// The order only becomes PAID through the verified Daraja STK callback or a
+// C2B match, exactly like a shop checkout, and only then is the bundle
+// queued for the executor. A sale marked EXECUTED means "order created +
+// payment requested", not "bundle delivered".
+// ---------------------------------------------------------------------------
+
+export type CustomerStatus = "ACTIVE" | "AUTO_OFF" | "BLACKLISTED";
+
+const CUSTOMER_STATUSES: CustomerStatus[] = ["ACTIVE", "AUTO_OFF", "BLACKLISTED"];
+
+export type CustomerListItem = {
+  id: number;
+  phone: string;
+  name: string | null;
+  status: CustomerStatus;
+  source: string | null;
+  totalPurchases: number;
+  totalSpentKes: number;
+  lastPurchaseAt: Date | null;
+  createdAt: Date;
+};
+
+export type ScheduledSaleStatus = "PENDING" | "EXECUTED" | "CANCELLED" | "FAILED";
+
+export type ScheduledSaleListItem = {
+  id: number;
+  customerPhone: string;
+  customerName: string | null;
+  offerId: number;
+  offerName: string | null;
+  offerPriceKes: number | null;
+  scheduledFor: Date;
+  notes: string | null;
+  status: ScheduledSaleStatus;
+  blockedReason: string | null;
+  failureReason: string | null;
+  executedOrderId: number | null;
+  executedOrderPublicId: string | null;
+  lastCheckedAt: Date | null;
+  createdAt: Date;
+};
+
+export type ContactsSyncResult = {
+  created: number;
+  updatedNames: number;
+  skippedInvalid: number;
+  totalReceived: number;
+  lastSyncedAt: Date;
+};
+
+function customerPhoneError() {
+  return new Error("Enter a valid Kenyan mobile number (e.g. 0712345678).");
+}
+
+/** Create the customer row for a phone if missing; fill a missing name. Never throws for a missing name. */
+export async function ensureCustomerWithDb(
+  db: Database,
+  storefrontId: number,
+  phoneInput: string,
+  name: string | null,
+  source: "order" | "contacts",
+): Promise<CustomerListItem> {
+  const phone = normalizeKenyanPhoneInput(phoneInput);
+  if (!phone) throw customerPhoneError();
+  const trimmedName = name?.trim() ? name.trim().slice(0, 120) : null;
+  const existing = await db.select().from(customers)
+    .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
+    .limit(1);
+  if (existing[0]) {
+    const row = existing[0];
+    if (trimmedName && !row.name) {
+      await db.update(customers).set({ name: trimmedName }).where(eq(customers.id, row.id));
+      return { ...row, name: trimmedName };
+    }
+    return row;
+  }
+  const inserted = await db.insert(customers).values({
+    storefrontId,
+    phone,
+    name: trimmedName,
+    status: "ACTIVE",
+    source,
+    totalPurchases: 0,
+    totalSpentKes: 0,
+    lastPurchaseAt: null,
+  });
+  const id = Number(inserted[0].insertId);
+  return {
+    id,
+    phone,
+    name: trimmedName,
+    status: "ACTIVE",
+    source,
+    totalPurchases: 0,
+    totalSpentKes: 0,
+    lastPurchaseAt: null,
+    createdAt: new Date(),
+  };
+}
+
+/** Record one completed purchase against a customer. Only call for PAID/FULFILLED orders. */
+export async function recordCustomerPurchaseWithDb(
+  db: Database,
+  storefrontId: number,
+  phoneInput: string,
+  amountKes: number,
+  now = new Date(),
+): Promise<CustomerListItem> {
+  const customer = await ensureCustomerWithDb(db, storefrontId, phoneInput, null, "order");
+  const rows = await db.select().from(customers).where(eq(customers.id, customer.id)).limit(1);
+  const row = rows[0] ?? customer;
+  const totalPurchases = Number(row.totalPurchases ?? 0) + 1;
+  const totalSpentKes = Number(row.totalSpentKes ?? 0) + Math.max(0, Math.trunc(amountKes));
+  await db.update(customers).set({ totalPurchases, totalSpentKes, lastPurchaseAt: now }).where(eq(customers.id, row.id));
+  return { ...row, totalPurchases, totalSpentKes, lastPurchaseAt: now };
+}
+
+export async function listCustomersWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { search?: string; status?: CustomerStatus | "ALL" },
+): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number> }> {
+  const rows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+  const counts: Record<CustomerStatus | "ALL", number> = { ALL: rows.length, ACTIVE: 0, AUTO_OFF: 0, BLACKLISTED: 0 };
+  for (const row of rows) counts[row.status as CustomerStatus] += 1;
+  const search = input.search?.trim() ?? "";
+  const filtered = rows.filter(row =>
+    (input.status === undefined || input.status === "ALL" || row.status === input.status) &&
+    matchesCustomerSearch(row, search),
+  );
+  filtered.sort((a, b) => {
+    const aTime = a.lastPurchaseAt ? new Date(a.lastPurchaseAt).getTime() : 0;
+    const bTime = b.lastPurchaseAt ? new Date(b.lastPurchaseAt).getTime() : 0;
+    if (aTime !== bTime) return bTime - aTime;
+    return (a.name ?? a.phone).localeCompare(b.name ?? b.phone);
+  });
+  return { customers: filtered, counts };
+}
+
+export async function listCustomers(
+  userId: number,
+  input: { search?: string; status?: CustomerStatus | "ALL" },
+): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number>; contactsSync: { requestedAt: Date | null; lastSyncedAt: Date | null } }> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const [list, storefrontRows] = await Promise.all([
+    listCustomersWithDb(db, access.storefront.id, input),
+    db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1),
+  ]);
+  const storefront = storefrontRows[0];
+  return {
+    ...list,
+    contactsSync: {
+      requestedAt: storefront?.contactsSyncRequestedAt ?? null,
+      lastSyncedAt: storefront?.contactsLastSyncedAt ?? null,
+    },
+  };
+}
+
+export async function updateCustomer(
+  userId: number,
+  input: { customerId: number; name?: string; status?: CustomerStatus },
+): Promise<CustomerListItem> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return updateCustomerWithDb(db, access.storefront.id, input);
+}
+
+export async function updateCustomerWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { customerId: number; name?: string; status?: CustomerStatus },
+): Promise<CustomerListItem> {
+  const rows = await db.select().from(customers)
+    .where(and(eq(customers.id, input.customerId), eq(customers.storefrontId, storefrontId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row) throw new Error("Customer not found.");
+  const patch: Partial<typeof customers.$inferInsert> = {};
+  if (input.name !== undefined) {
+    const trimmed = input.name.trim();
+    if (trimmed.length > 120) throw new Error("Customer name is too long.");
+    patch.name = trimmed ? trimmed : null;
+  }
+  if (input.status !== undefined) {
+    if (!CUSTOMER_STATUSES.includes(input.status)) throw new Error("Invalid customer status.");
+    patch.status = input.status;
+  }
+  if (Object.keys(patch).length === 0) return row;
+  await db.update(customers).set(patch).where(eq(customers.id, row.id));
+  return { ...row, ...patch } as CustomerListItem;
+}
+
+/** Backfill customers from existing orders. Idempotent: re-running only refreshes totals. */
+export async function backfillCustomersWithDb(db: Database, storefrontId: number): Promise<{ customers: number; purchases: number; totalSpentKes: number }> {
+  const orderRows = await db.select().from(orders).where(eq(orders.storefrontId, storefrontId));
+  const paidStatuses = ["PAID", "FULFILLMENT_QUEUED", "FULFILLMENT_PROCESSING", "FULFILLED"];
+  const byPhone = new Map<string, { count: number; spent: number; lastAt: Date | null }>();
+  for (const order of orderRows) {
+    const phone = normalizeKenyanPhoneInput(order.receivingPhone ?? order.payingPhone ?? "");
+    if (!phone) continue;
+    const agg = byPhone.get(phone) ?? { count: 0, spent: 0, lastAt: null };
+    if (paidStatuses.includes(order.status)) {
+      agg.count += 1;
+      agg.spent += Number(order.totalKes ?? 0);
+      const at = order.createdAt ? new Date(order.createdAt) : null;
+      if (at && (!agg.lastAt || at.getTime() > agg.lastAt.getTime())) agg.lastAt = at;
+    }
+    byPhone.set(phone, agg);
+  }
+  let purchases = 0;
+  let totalSpentKes = 0;
+  for (const [phone, agg] of byPhone) {
+    const customer = await ensureCustomerWithDb(db, storefrontId, phone, null, "order");
+    await db.update(customers).set({
+      totalPurchases: agg.count,
+      totalSpentKes: agg.spent,
+      lastPurchaseAt: agg.lastAt,
+    }).where(eq(customers.id, customer.id));
+    purchases += agg.count;
+    totalSpentKes += agg.spent;
+  }
+  return { customers: byPhone.size, purchases, totalSpentKes };
+}
+
+export async function backfillCustomers(userId: number): Promise<{ customers: number; purchases: number; totalSpentKes: number }> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return backfillCustomersWithDb(db, access.storefront.id);
+}
+
+/** Mark the seller's storefront as wanting a contacts sync; the executor picks it up on its next status poll. */
+export async function requestContactsSync(userId: number): Promise<{ requestedAt: Date; lastSyncedAt: Date | null }> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const requestedAt = new Date();
+  await db.update(storefronts).set({ contactsSyncRequestedAt: requestedAt }).where(eq(storefronts.id, access.storefront.id));
+  const rows = await db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1);
+  return { requestedAt, lastSyncedAt: rows[0]?.contactsLastSyncedAt ?? null };
+}
+
+/** Apply a contacts sync payload from the executor: fill missing names, create missing customers. */
+export async function syncDeviceContactsWithDb(
+  db: Database,
+  storefrontId: number,
+  contacts: { phone: string; name?: string | null }[],
+  now = new Date(),
+): Promise<ContactsSyncResult> {
+  let created = 0;
+  let updatedNames = 0;
+  let skippedInvalid = 0;
+  const seen = new Set<string>();
+  for (const contact of contacts.slice(0, 2000)) {
+    const phone = normalizeKenyanPhoneInput(contact.phone);
+    if (!phone || seen.has(phone)) {
+      if (!phone) skippedInvalid += 1;
+      continue;
+    }
+    seen.add(phone);
+    const before = await db.select().from(customers)
+      .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
+      .limit(1);
+    const wasNew = !before[0];
+    const hadNoName = before[0] && !before[0].name;
+    await ensureCustomerWithDb(db, storefrontId, phone, contact.name ?? null, "contacts");
+    if (wasNew) created += 1;
+    else if (hadNoName && contact.name?.trim()) updatedNames += 1;
+  }
+  await db.update(storefronts).set({ contactsLastSyncedAt: now, contactsSyncRequestedAt: null }).where(eq(storefronts.id, storefrontId));
+  return { created, updatedNames, skippedInvalid, totalReceived: contacts.length, lastSyncedAt: now };
+}
+
+export async function syncDeviceContacts(
+  storefrontId: number,
+  contacts: { phone: string; name?: string | null }[],
+): Promise<ContactsSyncResult> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return syncDeviceContactsWithDb(db, storefrontId, contacts);
+}
+
+export async function createScheduledSaleWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { customerPhone: string; customerName?: string | null; sellerOfferId: number; scheduledFor: string | Date; notes?: string | null },
+  now = new Date(),
+): Promise<ScheduledSaleListItem> {
+  const phone = normalizeKenyanPhoneInput(input.customerPhone);
+  if (!phone) throw customerPhoneError();
+  const scheduledFor = input.scheduledFor instanceof Date ? input.scheduledFor : new Date(input.scheduledFor);
+  if (Number.isNaN(scheduledFor.getTime())) throw new Error("Choose a valid date and time.");
+  if (scheduledFor.getTime() <= now.getTime()) throw new Error("Choose a date and time in the future.");
+  const offerRows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+    .from(sellerOffers)
+    .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(eq(sellerOffers.id, input.sellerOfferId), eq(sellerOffers.storefrontId, storefrontId)))
+    .limit(1);
+  const offerRow = offerRows[0];
+  if (!offerRow || !offerRow.offer.available || !offerRow.product.active) {
+    throw new Error("That package is not available. Choose another package.");
+  }
+  const customerRows = await db.select().from(customers)
+    .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
+    .limit(1);
+  if (customerRows[0]?.status === "BLACKLISTED") {
+    throw new Error("This customer is blacklisted and cannot receive scheduled sales.");
+  }
+  const duplicate = await db.select().from(scheduledSales)
+    .where(and(
+      eq(scheduledSales.storefrontId, storefrontId),
+      eq(scheduledSales.customerPhone, phone),
+      eq(scheduledSales.sellerOfferId, input.sellerOfferId),
+      eq(scheduledSales.scheduledFor, scheduledFor),
+      eq(scheduledSales.status, "PENDING"),
+    ))
+    .limit(1);
+  if (duplicate[0]) {
+    throw new Error("A sale for this customer, package and time is already scheduled.");
+  }
+  const customerName = input.customerName?.trim() ? input.customerName.trim().slice(0, 120) : null;
+  const notes = input.notes?.trim() ? input.notes.trim().slice(0, 500) : null;
+  await ensureCustomerWithDb(db, storefrontId, phone, customerName, "order");
+  const inserted = await db.insert(scheduledSales).values({
+    storefrontId,
+    customerPhone: phone,
+    customerName,
+    sellerOfferId: input.sellerOfferId,
+    scheduledFor,
+    notes,
+    status: "PENDING",
+    blockedReason: null,
+    failureReason: null,
+    executedOrderId: null,
+    executedAt: null,
+    lastCheckedAt: null,
+  });
+  const id = Number(inserted[0].insertId);
+  return {
+    id,
+    customerPhone: phone,
+    customerName,
+    offerId: input.sellerOfferId,
+    offerName: offerRow.product.name,
+    offerPriceKes: Number(offerRow.offer.priceKes),
+    scheduledFor,
+    notes,
+    status: "PENDING",
+    blockedReason: null,
+    failureReason: null,
+    executedOrderId: null,
+    executedOrderPublicId: null,
+    lastCheckedAt: null,
+    createdAt: now,
+  };
+}
+
+export async function createScheduledSale(
+  userId: number,
+  input: { customerPhone: string; customerName?: string | null; sellerOfferId: number; scheduledFor: string; notes?: string | null },
+): Promise<ScheduledSaleListItem> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return createScheduledSaleWithDb(db, access.storefront.id, input);
+}
+
+export async function listScheduledSalesWithDb(
+  db: Database,
+  storefrontId: number,
+  tab: "pending" | "history",
+): Promise<ScheduledSaleListItem[]> {
+  const rows = await db.select().from(scheduledSales).where(eq(scheduledSales.storefrontId, storefrontId));
+  const wanted = tab === "pending" ? ["PENDING"] : ["EXECUTED", "CANCELLED", "FAILED"];
+  const filtered = rows.filter(row => wanted.includes(row.status));
+  filtered.sort((a, b) => {
+    const aTime = new Date(a.scheduledFor).getTime();
+    const bTime = new Date(b.scheduledFor).getTime();
+    return tab === "pending" ? aTime - bTime : bTime - aTime;
+  });
+  const offerIds = [...new Set(filtered.map(row => row.sellerOfferId))];
+  const offerNames = new Map<number, { name: string | null; priceKes: number | null }>();
+  for (const offerId of offerIds) {
+    const offerRows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(eq(sellerOffers.id, offerId), eq(sellerOffers.storefrontId, storefrontId)))
+      .limit(1);
+    if (offerRows[0]) offerNames.set(offerId, { name: offerRows[0].product.name, priceKes: Number(offerRows[0].offer.priceKes) });
+  }
+  const orderPublicIds = new Map<number, string>();
+  for (const row of filtered) {
+    if (row.executedOrderId === null) continue;
+    if (orderPublicIds.has(row.executedOrderId)) continue;
+    const orderRows = await db.select().from(orders).where(eq(orders.id, row.executedOrderId)).limit(1);
+    if (orderRows[0]) orderPublicIds.set(row.executedOrderId, orderRows[0].publicId);
+  }
+  return filtered.map(row => ({
+    id: row.id,
+    customerPhone: row.customerPhone,
+    customerName: row.customerName,
+    offerId: row.sellerOfferId,
+    offerName: offerNames.get(row.sellerOfferId)?.name ?? null,
+    offerPriceKes: offerNames.get(row.sellerOfferId)?.priceKes ?? null,
+    scheduledFor: row.scheduledFor,
+    notes: row.notes,
+    status: row.status as ScheduledSaleStatus,
+    blockedReason: row.blockedReason,
+    failureReason: row.failureReason,
+    executedOrderId: row.executedOrderId,
+    executedOrderPublicId: row.executedOrderId !== null ? orderPublicIds.get(row.executedOrderId) ?? null : null,
+    lastCheckedAt: row.lastCheckedAt,
+    createdAt: row.createdAt,
+  }));
+}
+
+export async function listScheduledSales(
+  userId: number,
+  input: { tab: "pending" | "history" },
+): Promise<ScheduledSaleListItem[]> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return listScheduledSalesWithDb(db, access.storefront.id, input.tab);
+}
+
+export async function cancelScheduledSale(userId: number, saleId: number): Promise<ScheduledSaleListItem> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return cancelScheduledSaleWithDb(db, access.storefront.id, saleId);
+}
+
+export async function cancelScheduledSaleWithDb(db: Database, storefrontId: number, saleId: number): Promise<ScheduledSaleListItem> {
+  const rows = await db.select().from(scheduledSales)
+    .where(and(eq(scheduledSales.id, saleId), eq(scheduledSales.storefrontId, storefrontId)))
+    .limit(1);
+  const row = rows[0];
+  if (!row) throw new Error("Scheduled sale not found.");
+  if (row.status !== "PENDING") throw new Error("Only a pending sale can be cancelled.");
+  await db.update(scheduledSales).set({ status: "CANCELLED" }).where(eq(scheduledSales.id, row.id));
+  const history = await listScheduledSalesWithDb(db, storefrontId, "history");
+  const updated = history.find(sale => sale.id === row.id);
+  if (!updated) throw new Error("Scheduled sale not found.");
+  return updated;
+}
+
+export type PromotionResult = {
+  checked: number;
+  promoted: number;
+  blocked: number;
+  failed: number;
+  at: Date;
+};
+
+/**
+ * Promote due PENDING scheduled sales. Called from the Phase 9 scheduler
+ * heartbeat (server/_core/index.ts) and from seller.scheduler.promoteDue.
+ * Each sale is handled independently: one failure never blocks the rest.
+ */
+export async function promoteDueScheduledSalesWithDb(
+  db: Database,
+  now = new Date(),
+  deps: { initiatePayment?: (publicId: string) => Promise<{ status: string; message?: string }> } = {},
+): Promise<PromotionResult> {
+  const rows = await db.select().from(scheduledSales).where(eq(scheduledSales.status, "PENDING"));
+  const due = rows
+    .filter(row => new Date(row.scheduledFor).getTime() <= now.getTime())
+    .sort((a, b) => new Date(a.scheduledFor).getTime() - new Date(b.scheduledFor).getTime())
+    .slice(0, 20);
+  const result: PromotionResult = { checked: due.length, promoted: 0, blocked: 0, failed: 0, at: now };
+  for (const sale of due) {
+    try {
+      const customerRows = await db.select().from(customers)
+        .where(and(eq(customers.storefrontId, sale.storefrontId), eq(customers.phone, sale.customerPhone)))
+        .limit(1);
+      if (customerRows[0]?.status === "BLACKLISTED") {
+        await db.update(scheduledSales).set({ status: "FAILED", failureReason: "Customer is blacklisted.", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
+        result.failed += 1;
+        continue;
+      }
+      const offerRows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+        .from(sellerOffers)
+        .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+        .where(and(eq(sellerOffers.id, sale.sellerOfferId), eq(sellerOffers.storefrontId, sale.storefrontId)))
+        .limit(1);
+      const offerRow = offerRows[0];
+      if (!offerRow || !offerRow.offer.available || !offerRow.product.active) {
+        await db.update(scheduledSales).set({ status: "FAILED", failureReason: "The package is no longer available.", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
+        result.failed += 1;
+        continue;
+      }
+      // Phase 12 gating: no USSD access means the sale waits, it is not failed and nothing is dialled.
+      const access = await getUssdAccessForStorefrontWithDb(db, sale.storefrontId, now);
+      if (!access.canUseUssd) {
+        await db.update(scheduledSales).set({ blockedReason: "SUBSCRIPTION_REQUIRED", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
+        result.blocked += 1;
+        continue;
+      }
+      const priceKes = Number(offerRow.offer.priceKes);
+      // Create the order in exactly the state a shop checkout reaches before
+      // payment: AWAITING_PAYMENT with an INITIATED Daraja payment row.
+      // Nothing is marked PAID here; that only happens on a verified callback.
+      const publicId = `MB-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+      let orderId: number;
+      try {
+        const insertedOrder = await db.insert(orders).values({
+          publicId,
+          idempotencyKey: `scheduled-sale-${sale.id}`,
+          userId: null,
+          storefrontId: sale.storefrontId,
+          payingPhone: sale.customerPhone,
+          receivingPhone: sale.customerPhone,
+          totalKes: priceKes,
+          status: "AWAITING_PAYMENT",
+          fulfillmentStatus: "NOT_STARTED",
+        });
+        orderId = Number(insertedOrder[0].insertId);
+        await db.insert(orderItems).values({
+          orderId,
+          offerId: offerRow.offer.id,
+          productNameSnapshot: offerRow.product.name,
+          categorySnapshot: offerRow.product.category,
+          valueSnapshot: offerRow.product.value,
+          validitySnapshot: offerRow.product.validity,
+          unitPriceKes: priceKes,
+          quantity: 1,
+        });
+        await db.insert(paymentTransactions).values({
+          orderId,
+          provider: "daraja",
+          state: "INITIATED",
+          amountKes: priceKes,
+        });
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) throw error;
+        const raced = await db.select().from(orders).where(eq(orders.idempotencyKey, `scheduled-sale-${sale.id}`)).limit(1);
+        if (!raced[0]) throw error;
+        orderId = raced[0].id;
+      }
+      const payment = deps.initiatePayment
+        ? await deps.initiatePayment(publicId)
+        : await initiateDarajaPayment(publicId);
+      if (payment.status === "PENDING" || payment.status === "SUCCESS") {
+        await db.update(scheduledSales).set({
+          status: "EXECUTED",
+          executedOrderId: orderId,
+          executedAt: now,
+          blockedReason: null,
+          failureReason: null,
+          lastCheckedAt: now,
+        }).where(eq(scheduledSales.id, sale.id));
+        result.promoted += 1;
+      } else {
+        await db.update(scheduledSales).set({
+          status: "FAILED",
+          failureReason: (payment.message ?? "Payment request could not be sent.").slice(0, 255),
+          lastCheckedAt: now,
+        }).where(eq(scheduledSales.id, sale.id));
+        result.failed += 1;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 255) : "Promotion failed.";
+      await db.update(scheduledSales).set({ status: "FAILED", failureReason: message, lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
+      result.failed += 1;
+    }
+  }
+  return result;
+}
+
+export async function promoteDueScheduledSales(
+  now = new Date(),
+  deps: { initiatePayment?: (publicId: string) => Promise<{ status: string; message?: string }> } = {},
+): Promise<PromotionResult> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return promoteDueScheduledSalesWithDb(db, now, deps);
+}
+
 export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; status: "draft" | "open" | "paused" }) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
@@ -1880,6 +2489,12 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
       await tx.update(orders).set({ status: "PAID" }).where(eq(orders.id, matchedOrderId));
     });
     try { await queueDeviceFulfilmentForOrderWithDb(db, matchedOrderId); } catch (error) { console.error("[Fulfilment] Device queueing after C2B match failed:", error instanceof Error ? error.message : error); }
+    // Phase 13: a matched C2B payment is a completed purchase for the customer.
+    const matchedOrderRows = await db.select().from(orders).where(eq(orders.id, matchedOrderId)).limit(1);
+    const matchedOrder = matchedOrderRows[0];
+    if (matchedOrder && matchedOrder.storefrontId !== null) {
+      try { await recordCustomerPurchaseWithDb(db, matchedOrder.storefrontId, matchedOrder.receivingPhone, matchedOrder.totalKes); } catch (error) { console.error("[customers] record purchase after C2B match failed", error); }
+    }
   }
   return { status: matchState, acknowledged: true, orderId: matchedOrderId };
 }
@@ -2176,6 +2791,11 @@ export async function getDeviceStatus(deviceLinkId: number) {
       status: row.attempt.status,
       updatedAt: row.attempt.updatedAt,
     })),
+    // Phase 13: the executor polls this status; a pending contacts-sync
+    // request tells it to read device contacts and POST them to
+    // /api/device/contacts-sync.
+    contactsSyncRequested: Boolean(storefront.contactsSyncRequestedAt),
+    contactsLastSyncedAt: storefront.contactsLastSyncedAt ?? null,
   };
 }
 

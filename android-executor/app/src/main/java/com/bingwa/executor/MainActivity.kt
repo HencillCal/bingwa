@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.ContactsContract
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -32,6 +33,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.bingwa.executor.api.DeviceApi
 import com.bingwa.executor.api.DeviceApiAuthException
+import com.bingwa.executor.api.DeviceContact
 import com.bingwa.executor.api.DeviceStatus
 import com.bingwa.executor.api.SellerPlan
 import com.bingwa.executor.app.Ui
@@ -99,6 +101,14 @@ class MainActivity : Activity() {
     private var pairingNoticeOk = true
     private var tokenRejected = false
     private var pendingSecureAction: (() -> Unit)? = null
+    // Phase 13 — Contacts sync. contactsSyncRequestedSeen tracks the last
+    // server flag so a sync is only triggered once per request, not on
+    // every status refresh.
+    private var contactsSyncing = false
+    private var contactsSyncMessage: String? = null
+    private var contactsSyncMessageOk = false
+    private var contactsSyncRequestedSeen = false
+    private var pendingContactsSync = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -899,9 +909,44 @@ class MainActivity : Activity() {
             }
             addView(Ui.text(this@MainActivity, "The token stays on this phone, including after an app update. Uninstalling the app, clearing its storage or tapping Remove deletes it — generate a new token after that.", 11f, Ui.MUTED), cardParams())
 
+            // Phase 13 — Contacts sync. The website asks for a sync from the
+            // Customers page; this phone reads its contacts and sends names
+            // + numbers to the server so buyers get names.
+            val contactsCard = Ui.card(this@MainActivity)
+            contactsCard.addView(Ui.text(this@MainActivity, "Contacts sync", 15f, Ui.TEXT, bold = true))
+            contactsCard.addView(Ui.text(
+                this@MainActivity,
+                "Matches the names in this phone's contacts to the customers who bought from your shop.",
+                12.5f,
+                Ui.MUTED,
+            ))
+            val lastSynced = status?.contactsLastSyncedAt
+            contactsCard.addView(Ui.text(
+                this@MainActivity,
+                if (lastSynced != null) "Last synced: $lastSynced" else "Contacts have not been synced yet.",
+                12.5f,
+                Ui.MUTED,
+            ))
+            if (!hasContactsPermission()) {
+                contactsCard.addView(Ui.text(this@MainActivity, "Contacts access needed to read names.", 12.5f, Ui.MUTED))
+                contactsCard.addView(Ui.action(this@MainActivity, "Allow contacts access").apply {
+                    setOnClickListener { requestContactsPermission() }
+                }, buttonParams())
+            } else {
+                contactsCard.addView(Ui.action(this@MainActivity, if (contactsSyncing) "Syncing…" else "Sync contacts now").apply {
+                    isEnabled = !contactsSyncing
+                    setOnClickListener { syncContactsNow() }
+                }, buttonParams())
+            }
+            contactsSyncMessage?.let { message ->
+                contactsCard.addView(Ui.text(this@MainActivity, message, 12.5f, if (contactsSyncMessageOk) Ui.GREEN else Ui.DANGER, bold = true))
+            }
+            addView(contactsCard, cardParams())
+
             addView(Ui.sectionLabel(this@MainActivity, "Permissions"))
             addView(permissionRow("CALL_PHONE", checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) { requestStartupPermissions() })
             addView(permissionRow("READ_PHONE_STATE", lines.hasPhonePermission()) { requestPhonePermissions() })
+            addView(permissionRow("READ_CONTACTS", hasContactsPermission()) { requestContactsPermission() })
             addView(permissionRow("Accessibility service", ussd.isAccessibilityEnabled()) { promptAccessibility() })
         })
         updateHeader()
@@ -1847,6 +1892,15 @@ class MainActivity : Activity() {
                 status = it
                 statusError = null
                 tokenRejected = false
+                // Phase 13 — the seller asked for a contacts sync on the
+                // website. Run it once for this request; the server clears
+                // the flag when the sync lands.
+                if (it.contactsSyncRequested && !contactsSyncRequestedSeen) {
+                    contactsSyncRequestedSeen = true
+                    syncContactsNow()
+                } else {
+                    contactsSyncRequestedSeen = it.contactsSyncRequested
+                }
             }.onFailure {
                 status = null
                 statusError = it.message ?: "Could not reach the server."
@@ -2065,8 +2119,98 @@ class MainActivity : Activity() {
         requestPermissions(missing.toTypedArray(), REQUEST_PERMISSIONS)
     }
 
+    // ---------------------------------------------------------------- contacts sync (Phase 13)
+
+    private fun hasContactsPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestContactsPermission() {
+        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), REQUEST_PERMISSIONS)
+    }
+
+    /** Normalise a contact number to +2547xxxxxxxx / +2541xxxxxxxx; null when it is not a Kenyan mobile. */
+    private fun normaliseContactPhone(raw: String): String? {
+        val digits = raw.filter { it.isDigit() || it == '+' }
+        val normalised = when {
+            digits.startsWith("+254") -> digits
+            digits.startsWith("254") -> "+$digits"
+            digits.startsWith("07") || digits.startsWith("01") -> "+254" + digits.substring(1)
+            else -> return null
+        }
+        return normalised.takeIf { Regex("^\\+254[17]\\d{8}$").matches(it) }
+    }
+
+    /** Read device contacts (name + phone only), deduplicated by normalised phone. */
+    private fun readDeviceContacts(): List<DeviceContact> {
+        val seen = mutableSetOf<String>()
+        val contacts = mutableListOf<DeviceContact>()
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+        )
+        val cursor = try {
+            contentResolver.query(uri, projection, null, null, null)
+        } catch (error: SecurityException) {
+            null
+        } ?: return emptyList()
+        cursor.use {
+            val nameIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numberIndex = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (it.moveToNext()) {
+                val number = if (numberIndex >= 0) it.getString(numberIndex).orEmpty() else continue
+                val phone = normaliseContactPhone(number) ?: continue
+                if (!seen.add(phone)) continue
+                val name = if (nameIndex >= 0) it.getString(nameIndex)?.trim().orEmpty().takeIf { name -> name.isNotBlank() } else null
+                contacts.add(DeviceContact(phone = phone, name = name))
+                if (contacts.size >= 2000) break
+            }
+        }
+        return contacts
+    }
+
+    /**
+     * Send this phone's contacts to the server so the Customers page can
+     * match names to buyers. Runs automatically when the website asks for a
+     * sync, or from the "Sync contacts now" button below.
+     */
+    private fun syncContactsNow() {
+        if (!api.isConfigured) return
+        if (!hasContactsPermission()) {
+            pendingContactsSync = true
+            requestContactsPermission()
+            return
+        }
+        if (contactsSyncing) return
+        contactsSyncing = true
+        scope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val contacts = readDeviceContacts()
+                    api.syncContacts(contacts)
+                }
+            }
+            contactsSyncing = false
+            outcome.onSuccess { result ->
+                contactsSyncMessage = "Synced ${result.totalReceived} contacts: ${result.created} new customers, ${result.updatedNames} names filled in" +
+                    if (result.skippedInvalid > 0) ", ${result.skippedInvalid} skipped (not a Kenyan mobile)." else "."
+                contactsSyncMessageOk = true
+            }.onFailure {
+                contactsSyncMessage = it.message ?: "Contacts sync failed."
+                contactsSyncMessageOk = false
+            }
+            refreshCurrent()
+        }
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (pendingContactsSync && permissions.contains(Manifest.permission.READ_CONTACTS)) {
+            pendingContactsSync = false
+            if (grantResults.getOrNull(permissions.indexOf(Manifest.permission.READ_CONTACTS)) == PackageManager.PERMISSION_GRANTED) {
+                syncContactsNow()
+            }
+        }
         refreshCurrent()
         if (screen == "lines") renderLines()
     }

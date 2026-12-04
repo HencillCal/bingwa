@@ -11,7 +11,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, syncDeviceContacts, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -124,6 +124,25 @@ async function startServer() {
     } catch (error) {
       console.error("[Device] Status failed:", error instanceof Error ? error.message : "unknown error");
       return res.status(500).json({ error: "Status failed." });
+    }
+  });
+  // Phase 16 — Permissions. The executor reports which Android
+  // permissions and services are actually granted on the phone (the web
+  // cannot check or grant them itself). The pairing token scopes the
+  // report to the linked storefront; the Permissions page shows the last
+  // reported state, or Unknown when the phone has never reported.
+  app.post("/api/device/permissions-report", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { permissions?: unknown };
+    if (!body || typeof body.permissions !== "object" || body.permissions === null || Array.isArray(body.permissions)) {
+      return res.status(400).json({ error: "permissions must be an object." });
+    }
+    try {
+      return res.status(200).json(await reportDevicePermissions(auth.link.id, body.permissions));
+    } catch (error) {
+      console.error("[Device] Permissions report failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(400).json({ error: error instanceof Error ? error.message : "Permissions report failed." });
     }
   });
   // Phase 13 — Contacts sync. The executor reads the seller's device

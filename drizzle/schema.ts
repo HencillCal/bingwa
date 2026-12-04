@@ -28,6 +28,12 @@ export const storefronts = mysqlTable("storefronts", {
   tillNumber: varchar("tillNumber", { length: 32 }),
   c2bShortcode: varchar("c2bShortcode", { length: 16 }),
   status: mysqlEnum("status", ["draft", "open", "paused"]).default("draft").notNull(),
+  // Phase 13 — contacts sync. The seller asks for a sync on the website
+  // (seller.customers.requestContactsSync); the executor sees
+  // contactsSyncRequestedAt set on its next status check, uploads the
+  // phonebook, and the server clears the request and stamps last synced.
+  contactsSyncRequestedAt: timestamp("contactsSyncRequestedAt"),
+  contactsLastSyncedAt: timestamp("contactsLastSyncedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -319,6 +325,64 @@ export const fulfillmentAttempts = mysqlTable("fulfillmentAttempts", {
   providerReferenceUnique: uniqueIndex("fulfillment_attempts_provider_reference_unique").on(table.providerReference),
 }));
 
+// Phase 13 — Customers + Job Scheduler (Bingwa Auto APK port).
+//
+// A customer is a phone number the seller has transacted with, keyed by
+// the canonical `+254…` phone (shared/phones.ts) so a customer joins
+// their orders by phone. Totals only ever grow from verified paid
+// orders (server/db.ts recordCustomerPurchaseWithDb); a row is created
+// with zero totals when a customer first appears on an order or in a
+// contacts sync. AUTO_OFF means the seller paused automation for this
+// customer (they are still listed, just not scheduled/sent to); a
+// BLACKLISTED customer is excluded from scheduled sales and, later,
+// bulk SMS. `source` records where the row first came from.
+export const customers = mysqlTable("customers", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  phone: varchar("phone", { length: 16 }).notNull(),
+  name: varchar("name", { length: 120 }),
+  status: mysqlEnum("status", ["ACTIVE", "AUTO_OFF", "BLACKLISTED"]).default("ACTIVE").notNull(),
+  source: mysqlEnum("source", ["order", "contacts"]).default("order").notNull(),
+  totalPurchases: int("totalPurchases").default(0).notNull(),
+  totalSpentKes: int("totalSpentKes").default(0).notNull(),
+  lastPurchaseAt: timestamp("lastPurchaseAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  storefrontPhoneUnique: uniqueIndex("customers_storefront_phone_unique").on(table.storefrontId, table.phone),
+}));
+
+// A sale the seller asked to happen in the future. EXECUTED means the
+// order was created and a Daraja STK Push payment request was sent to
+// the customer — it does NOT mean the bundle was delivered. Delivery
+// only happens after a verified payment (STK callback or C2B match)
+// marks that order PAID, exactly like a shop checkout; see
+// docs/phases/PHASE-13-CUSTOMERS-SCHEDULER.md. A sale left PENDING
+// with blockedReason SUBSCRIPTION_REQUIRED is retried on the next
+// promotion run; it is never failed for lack of a subscription.
+export const scheduledSales = mysqlTable("scheduledSales", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  customerPhone: varchar("customerPhone", { length: 16 }).notNull(),
+  customerName: varchar("customerName", { length: 120 }),
+  sellerOfferId: int("sellerOfferId").notNull(),
+  scheduledFor: timestamp("scheduledFor").notNull(),
+  notes: varchar("notes", { length: 500 }),
+  status: mysqlEnum("status", ["PENDING", "EXECUTED", "CANCELLED", "FAILED"]).default("PENDING").notNull(),
+  blockedReason: varchar("blockedReason", { length: 64 }),
+  failureReason: varchar("failureReason", { length: 255 }),
+  executedOrderId: int("executedOrderId"),
+  executedAt: timestamp("executedAt"),
+  lastCheckedAt: timestamp("lastCheckedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, table => ({
+  // A duplicate PENDING sale for the same phone + offer + time is
+  // rejected in code; the status in the key lets a seller re-schedule
+  // the same sale after the first one executed or was cancelled.
+  pendingDuplicateUnique: uniqueIndex("scheduled_sales_pending_duplicate_unique").on(table.storefrontId, table.customerPhone, table.sellerOfferId, table.scheduledFor, table.status),
+}));
+
 export const backgroundJobs = mysqlTable("backgroundJobs", {
   id: int("id").autoincrement().primaryKey(),
   kind: mysqlEnum("kind", ["PAYMENT_RECONCILIATION", "FULFILLMENT", "NOTIFICATION", "ORDER_REVIEW"]).notNull(),
@@ -442,6 +506,8 @@ export type UssdPurchase = typeof ussdPurchases.$inferSelect;
 export type UssdSubscription = typeof ussdSubscriptions.$inferSelect;
 export type UssdTokenBalance = typeof ussdTokenBalances.$inferSelect;
 export type UssdTokenDebit = typeof ussdTokenDebits.$inferSelect;
+export type Customer = typeof customers.$inferSelect;
+export type ScheduledSale = typeof scheduledSales.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

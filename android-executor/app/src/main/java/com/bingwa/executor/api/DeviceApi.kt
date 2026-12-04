@@ -78,6 +78,32 @@ class DeviceApi(context: Context) {
         }
     }
 
+    /**
+     * Phase 13 — Contacts sync. Sends the device contacts (name + phone
+     * only) to the server so the Customers page can match names to the
+     * phones that already bought. The server fills missing customer names
+     * and creates rows for contacts it has never seen.
+     */
+    fun syncContacts(contacts: List<DeviceContact>): ContactsSyncResult {
+        val array = org.json.JSONArray()
+        for (contact in contacts) {
+            array.put(JSONObject().put("phone", contact.phone).put("name", contact.name ?: JSONObject.NULL))
+        }
+        val payload = JSONObject().put("contacts", array)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/contacts-sync")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) throw DeviceApiException(errorMessage(body) ?: "Contacts sync failed with HTTP ${response.code}.")
+            return ContactsSyncResult.fromJson(JSONObject(body))
+        }
+    }
+
     fun reportLine(phoneNumber: String, simLabel: String?) {
         val payload = JSONObject()
             .put("phoneNumber", phoneNumber)
@@ -247,6 +273,29 @@ data class RecentAttempt(
     val updatedAt: String?,
 )
 
+data class DeviceContact(
+    val phone: String,
+    val name: String?,
+)
+
+data class ContactsSyncResult(
+    val created: Int,
+    val updatedNames: Int,
+    val skippedInvalid: Int,
+    val totalReceived: Int,
+    val lastSyncedAt: String?,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): ContactsSyncResult = ContactsSyncResult(
+            created = json.optInt("created"),
+            updatedNames = json.optInt("updatedNames"),
+            skippedInvalid = json.optInt("skippedInvalid"),
+            totalReceived = json.optInt("totalReceived"),
+            lastSyncedAt = json.optString("lastSyncedAt").takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+}
+
 data class DeviceStatus(
     val storefrontName: String,
     val deviceLabel: String,
@@ -258,6 +307,9 @@ data class DeviceStatus(
     val recent: List<RecentAttempt>,
     /** Phase 12 — subscription/token state, null until the server reports it. */
     val ussdAccess: UssdAccessState?,
+    /** Phase 13 — true when the seller asked for a contacts sync on the website. */
+    val contactsSyncRequested: Boolean,
+    val contactsLastSyncedAt: String?,
 ) {
     companion object {
         fun fromJson(json: JSONObject): DeviceStatus {
@@ -286,6 +338,8 @@ data class DeviceStatus(
                 failed = counts?.optInt("failed") ?: 0,
                 recent = recent,
                 ussdAccess = json.optJSONObject("ussdAccess")?.let(UssdAccessState::fromJson),
+                contactsSyncRequested = json.optBoolean("contactsSyncRequested", false),
+                contactsLastSyncedAt = json.optString("contactsLastSyncedAt").takeIf { it.isNotBlank() && it != "null" },
             )
         }
     }

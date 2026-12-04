@@ -127,6 +127,41 @@ export const appRouter = router({
         phone: z.string().trim().min(9).max(16),
       }).strict()).mutation(({ ctx, input }) => db.buyUssdPlan(ctx.user.id, input)),
     }),
+    // Phase 13 — Customers + Job Scheduler (Bingwa Auto APK port).
+    // Phone numbers are normalised server-side to +2547xxxxxxxx; search and
+    // status filtering happen server-side so the list stays tenant-scoped.
+    customers: router({
+      list: sellerProcedure.input(z.object({
+        search: z.string().trim().max(120).optional(),
+        status: z.enum(["ALL", "ACTIVE", "AUTO_OFF", "BLACKLISTED"]).optional(),
+      }).optional()).query(({ ctx, input }) => db.listCustomers(ctx.user.id, input ?? {})),
+      update: sellerProcedure.input(z.object({
+        customerId: z.number().int().positive(),
+        name: z.string().trim().max(120).optional(),
+        status: z.enum(["ACTIVE", "AUTO_OFF", "BLACKLISTED"]).optional(),
+      })).mutation(({ ctx, input }) => db.updateCustomer(ctx.user.id, input)),
+      backfill: sellerProcedure.mutation(({ ctx }) => db.backfillCustomers(ctx.user.id)),
+      requestContactsSync: sellerProcedure.mutation(({ ctx }) => db.requestContactsSync(ctx.user.id)),
+    }),
+    scheduler: router({
+      list: sellerProcedure.input(z.object({
+        tab: z.enum(["pending", "history"]),
+      })).query(({ ctx, input }) => db.listScheduledSales(ctx.user.id, input)),
+      create: sellerProcedure.input(z.object({
+        customerPhone: z.string().trim().min(9).max(16),
+        customerName: z.string().trim().max(120).optional(),
+        sellerOfferId: z.number().int().positive(),
+        scheduledFor: z.string().datetime({ offset: true }),
+        notes: z.string().trim().max(500).optional(),
+      })).mutation(({ ctx, input }) => db.createScheduledSale(ctx.user.id, input)),
+      cancel: sellerProcedure.input(z.object({
+        saleId: z.number().int().positive(),
+      })).mutation(({ ctx, input }) => db.cancelScheduledSale(ctx.user.id, input.saleId)),
+      // Manual promotion run (the heartbeat also runs it every 60s when the
+      // Phase 9 scheduler is enabled). Safe to call repeatedly: due sales
+      // are idempotent via the scheduled-sale-<id> order key.
+      promoteDue: sellerProcedure.mutation(() => db.promoteDueScheduledSales()),
+    }),
   }),
   admin: router({
     daraja: router({

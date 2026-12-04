@@ -11,7 +11,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, reportDeviceJob, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, promoteDueScheduledSales, reportDeviceJob, syncDeviceContacts, updateDeviceLinkLine } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -126,6 +126,31 @@ async function startServer() {
       return res.status(500).json({ error: "Status failed." });
     }
   });
+  // Phase 13 — Contacts sync. The executor reads the seller's device
+  // contacts (READ_CONTACTS, granted on the device) and posts them here
+  // after the seller asks for a sync from the web Customers page. The
+  // pairing token scopes the write to the linked storefront; only names
+  // are stored, never any other contact detail.
+  app.post("/api/device/contacts-sync", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { contacts?: unknown };
+    if (!Array.isArray(body?.contacts)) return res.status(400).json({ error: "contacts must be an array of { phone, name }." });
+    const contacts = (body.contacts as unknown[]).slice(0, 2000).map(item => {
+      const entry = (item ?? {}) as { phone?: unknown; name?: unknown };
+      return {
+        phone: typeof entry.phone === "string" ? entry.phone : "",
+        name: typeof entry.name === "string" ? entry.name.slice(0, 120) : null,
+      };
+    });
+    try {
+      const result = await syncDeviceContacts(auth.storefront.id, contacts);
+      return res.status(200).json(result);
+    } catch (error) {
+      console.error("[Device] Contacts sync failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "Contacts could not be synced." });
+    }
+  });
   app.post("/api/device/line", async (req, res) => {
     const auth = await deviceAuthorization(req.headers.authorization);
     if (!auth) return res.status(401).json({ error: "Invalid device token." });
@@ -226,6 +251,18 @@ async function startServer() {
       } catch (error) {
         console.error("Phase 9 worker scheduler failed to start:", error instanceof Error ? error.message : "unknown error");
       }
+      // Phase 13 — promote due scheduled sales every 60s. Promotion never
+      // fabricates a payment: it creates an AWAITING_PAYMENT order and asks
+      // Daraja to STK Push the customer; fulfilment only follows a verified
+      // payment. A run is safe to overlap or repeat (idempotent order key).
+      const promoteTimer = setInterval(() => {
+        promoteDueScheduledSales().catch(error => {
+          console.error("[Scheduler] Scheduled-sale promotion failed:", error instanceof Error ? error.message : "unknown error");
+        });
+      }, 60_000);
+      promoteTimer.unref?.();
+      process.once("SIGTERM", () => clearInterval(promoteTimer));
+      process.once("SIGINT", () => clearInterval(promoteTimer));
     }
   });
 }

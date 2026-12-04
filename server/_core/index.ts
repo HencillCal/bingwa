@@ -36,11 +36,14 @@ async function startServer() {
     });
   });
   // The latest executor build, so the app can install an update it was told about.
+  // The download name is set explicitly: without a Content-Disposition the
+  // browser names the file from the URL (/api/executor/apk -> "apk.apk").
   app.get("/api/executor/apk", (_req, res) => {
     const publishedApk = resolve(process.cwd(), "apks", "bingwa-executor.apk");
     if (!existsSync(publishedApk)) return res.status(404).json({ error: "No executor build is published." });
     res.set("Cache-Control", "no-store");
     res.set("Content-Type", "application/vnd.android.package-archive");
+    res.set("Content-Disposition", 'attachment; filename="Bingwa seller.apk"');
     return createReadStream(publishedApk).on("error", () => res.destroy()).pipe(res);
   });
   // The shop app linked from the home page.

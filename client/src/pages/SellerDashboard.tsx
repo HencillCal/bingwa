@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { format } from "date-fns";
 import { ArrowRight, Coins, CreditCard, ExternalLink, Layers, Package, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet } from "lucide-react";
 import { Link } from "wouter";
@@ -6,6 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { SellerShell } from "@/components/SellerShell";
 import { ShopLinkCard } from "@/components/ShopLinkCard";
 import { Metric, SellerAccessShell } from "@/components/SellerAccessShell";
+import { TRANSACTION_TIME_FILTER_LABELS, type TransactionTimeFilter } from "@shared/transactions";
 
 const shortcuts = [
   { href: "/seller/subscription", icon: Coins, title: "Subscription", body: "Buy a daily, weekly or monthly plan, or token packs that never expire. USSD stops when both run out." },
@@ -28,6 +30,8 @@ export default function SellerDashboard() {
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const summaryQuery = trpc.seller.operations.summary.useQuery(undefined, { enabled: isSeller });
   const subscriptionQuery = trpc.seller.subscription.status.useQuery(undefined, { enabled: isSeller });
+  const [overviewTimeFilter, setOverviewTimeFilter] = useState<TransactionTimeFilter>("LAST_7_DAYS");
+  const overviewQuery = trpc.seller.dashboardOverview.useQuery({ timeFilter: overviewTimeFilter }, { enabled: isSeller });
 
   if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in to your seller dashboard" body="Manage your till, USSD plans, executor phone and shop from one place." action="Sign in" onAction={() => { window.location.href = "/login"; }} secondary={{ label: "Create an account", href: "/signup" }} />;
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before opening your dashboard." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
@@ -74,6 +78,99 @@ export default function SellerDashboard() {
       </div>
     </section>
 
+    {/* Phase 15 — sales overview (Bingwa Auto APK port): Success/Failed/
+        Unmatched counts, airtime used, platform fees, weekly chart and
+        recent transactions. "Platform fees" is what the shop owes the
+        platform — never earnings. There is no airtime-balance source, so
+        no balance card is shown. */}
+    <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-bold">Sales overview</h2>
+        <div className="flex flex-wrap gap-2">
+          {(["TODAY", "YESTERDAY", "LAST_7_DAYS", "ALL_TIME"] as TransactionTimeFilter[]).map(filter => <button
+            key={filter}
+            type="button"
+            onClick={() => setOverviewTimeFilter(filter)}
+            className={`h-8 rounded-full px-3 text-xs font-semibold ${overviewTimeFilter === filter ? "bg-[#eaf6ef] text-[#128a3e] ring-1 ring-[#16a34a]" : "bg-white text-[#5d6f68] ring-1 ring-[#d7e3dc] hover:bg-[#f6f8f7]"}`}
+          >
+            {TRANSACTION_TIME_FILTER_LABELS[filter]}
+          </button>)}
+        </div>
+      </div>
+
+      {overviewQuery.isLoading
+        ? <p className="mt-4 text-sm text-[#8a9791]">Loading sales overview…</p>
+        : overviewQuery.error
+          ? <p className="mt-4 text-sm text-[#b34037]">Sales overview is unavailable: {overviewQuery.error.message}</p>
+          : overviewQuery.data && <>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="rounded-2xl border border-[#e4ece6] p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Successful</p>
+                <p className="mt-2 text-2xl font-bold text-[#128a3e]">{overviewQuery.data.counts.successful}</p>
+                <p className="mt-1 text-xs text-[#66736f]">Paid orders in this period</p>
+              </div>
+              <div className="rounded-2xl border border-[#e4ece6] p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Failed</p>
+                <p className="mt-2 text-2xl font-bold text-[#b34037]">{overviewQuery.data.counts.failed}</p>
+                <p className="mt-1 text-xs text-[#66736f]">Failed, cancelled or refunded</p>
+              </div>
+              <div className="rounded-2xl border border-[#e4ece6] p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Unmatched</p>
+                <p className="mt-2 text-2xl font-bold">{overviewQuery.data.hasC2bShortcode ? overviewQuery.data.counts.unmatched : "—"}</p>
+                <p className="mt-1 text-xs text-[#66736f]">{overviewQuery.data.hasC2bShortcode ? "Till payments with no matching order" : "Set your C2B shortcode on the Till page to match till payments"}</p>
+              </div>
+              <div className="rounded-2xl border border-[#e4ece6] p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Airtime used</p>
+                <p className="mt-2 text-2xl font-bold">KES {overviewQuery.data.airtimeUsedKes.toLocaleString()}</p>
+                <p className="mt-1 text-xs text-[#66736f]">Value of successful orders — the airtime your SIM spent</p>
+              </div>
+              <div className="rounded-2xl border border-[#e4ece6] p-4">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Platform fees</p>
+                <p className="mt-2 text-2xl font-bold">KES {overviewQuery.data.platformFees.totalKes.toLocaleString()}</p>
+                <p className="mt-1 text-xs text-[#66736f]">What the shop owes the platform — not earnings. <Link href="/seller/billing" className="font-semibold text-[#16a34a] hover:underline">See Billing</Link></p>
+              </div>
+            </div>
+
+            <div className="mt-6">
+              <div className="flex items-baseline justify-between">
+                <h3 className="text-sm font-bold">Successful sales — last 7 days</h3>
+                <span className="text-xs text-[#7b8983]">KES per day</span>
+              </div>
+              {(() => {
+                const max = Math.max(1, ...overviewQuery.data.weekly.map(day => day.successfulAmountKes));
+                return <div className="mt-3 flex items-end gap-2" role="img" aria-label={`Successful sales per day, highest KES ${Math.max(...overviewQuery.data.weekly.map(day => day.successfulAmountKes)).toLocaleString()}`}>
+                  {overviewQuery.data.weekly.map(day => <div key={day.date} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-[#5d6f68]">{day.successfulAmountKes > 0 ? day.successfulAmountKes.toLocaleString() : ""}</span>
+                    <div className="flex h-24 w-full items-end rounded-lg bg-[#f3f5f4]">
+                      <div className="w-full rounded-lg bg-[#16a34a]" style={{ height: `${Math.max(day.successfulAmountKes > 0 ? 6 : 0, (day.successfulAmountKes / max) * 100)}%` }} />
+                    </div>
+                    <span className="text-[10px] text-[#8a9791]">{day.label}</span>
+                  </div>)}
+                </div>;
+              })()}
+            </div>
+
+            <div className="mt-6">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold">Recent transactions</h3>
+                <Link href="/seller/orders" className="text-xs font-semibold text-[#16a34a] hover:underline">View all</Link>
+              </div>
+              {overviewQuery.data.recentTransactions.length === 0
+                ? <p className="mt-4 rounded-2xl border border-dashed border-[#bfd4c8] p-6 text-center text-sm text-[#66736f]">No orders in this period. Share your shop link to start selling.</p>
+                : <ul className="mt-4 grid gap-2">{overviewQuery.data.recentTransactions.map(order => <li key={order.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e4ece6] px-4 py-3 text-sm">
+                  <span className="min-w-0">
+                    <span className="font-semibold">{order.customerName ?? order.phone}</span>
+                    <span className="text-[#66736f]"> · {order.offerName ?? order.publicId}</span>
+                  </span>
+                  <span className="flex items-center gap-3">
+                    <span className="font-bold">KES {order.totalKes.toLocaleString()}</span>
+                    <span className="text-[#66736f]">{order.status.replaceAll("_", " ")}</span>
+                  </span>
+                </li>)}</ul>}
+            </div>
+          </>}
+    </section>
+
     <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -103,17 +200,5 @@ export default function SellerDashboard() {
       })}
     </section>
 
-    <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold">Recent orders</h2>
-        <span className="text-xs text-[#7b8983]">{summaryQuery.data?.orderCount ?? 0} total</span>
-      </div>
-      {(summaryQuery.data?.recentOrders ?? []).length === 0
-        ? <p className="mt-4 rounded-2xl border border-dashed border-[#bfd4c8] p-6 text-center text-sm text-[#66736f]">No orders yet. Share your shop link to start selling.</p>
-        : <ul className="mt-4 grid gap-2">{(summaryQuery.data?.recentOrders ?? []).slice(0, 5).map(order => <li key={order.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e4ece6] px-4 py-3 text-sm">
-          <span className="font-semibold">{order.publicId}</span>
-          <span className="text-[#66736f]">{order.status}</span>
-        </li>)}</ul>}
-    </section>
   </SellerShell>;
 }

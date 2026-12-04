@@ -58,6 +58,25 @@ Sellers choose a 5% revenue share or prepaid tokens; customers pay the seller's 
 
 Implement platform metrics, seller operations, global catalogue, suppliers, disputes, authorized refund/reversal workflows, settlements, settings, audit logs and health visibility. **Stop gate:** admin authorization and audit tests pass.
 
+> NOTE (2026-12-04): the Bingwa Auto port phases below reuse numbers 11–18. This original Phase 11 (super-admin operations) is **not** covered by the port and remains unstarted.
+
 ## Phase 12 — Production readiness
 
 Complete security hardening, rate limiting, privacy operations, accessibility, performance, monitoring, backup/recovery procedures, deployment configuration, documentation and full automated test coverage. **Stop gate:** release review and explicit production authorization.
+
+> NOTE (2026-12-04): the Bingwa Auto port phases below reuse numbers 11–18. This original Phase 12 (production readiness) is **not** covered by the port and remains unstarted.
+
+## Phases 11–18 — Bingwa Auto port (INSERTED 2026-12-03, approved by user)
+
+Port of the Bingwa Auto APK (`ke.co.bingwa.companion`) into the Bingwa seller app. All eight phases were built and tested in the local mirror only (2026-12-03–04) and pushed as a stack of eight draft pull requests against https://github.com/HencillCal/bingwa. **Status: built + tested in mirror, draft PR open, not merged. None of the phases is live-verified.** Evidence: `docs/phases/PHASE-11-IMPORT-EXPORT.md` through `docs/phases/PHASE-18-STORED-SETTINGS.md`. Merge order is the PR order below, one at a time, each only after its live checks pass (listed in `TODO.md`, "Before merge — live checks still outstanding").
+
+- **Phase 11 — Import/Export Offers + Signatures:** default catalog/signatures import, import/export offers + signatures, schedule-aware fulfilment. Branch `phase-11-import-export`, draft PR #1 → `main`. Tests: 101 passed. Migration `0016`.
+- **Phase 12 — Buying Tokens / Subscriptions:** Daraja STK Push purchase of time plans (Daily KES 20 / Weekly KES 120 / Monthly KES 400) and token packs (150/300/600 for KES 30/50/100); server-verified activation; subscription/token gating. Branch `phase-12-token-buying`, draft PR #2 → `phase-11-import-export`. Tests: 131 passed. Migration `0017`.
+- **Phase 13 — Customers + Job Scheduler:** customers (normalised phones, statuses, backfill, Sync Contacts) and scheduled sales promoted by STK Push. Branch `phase-13-customers-scheduler`, draft PR #3 → `phase-12-token-buying`. Tests: 158 passed. Migration `0018`.
+- **Phase 14 — Bulk SMS:** 5 templates, recipient filters, SIM Auto/1/2, executor-side SmsManager sending, campaign queue + per-recipient reporting. Branch `phase-14-bulk-sms`, draft PR #4 → `phase-13-customers-scheduler`. Tests: 191 passed. Migration `0019`.
+- **Phase 15 — Transactions + Dashboard:** Transactions search/filters/pagination and Dashboard sales overview (Success/Failed/Unmatched, airtime used, platform fees, weekly chart, recent transactions). Branch `phase-15-transactions-dashboard`, draft PR #5 → `phase-14-bulk-sms`. Tests: 214 passed. No migration.
+- **Phase 16 — Permissions + Advanced Setup:** Permissions page (phone-reported statuses) and Advanced Setup settings, some stored-only. Branch `phase-16-permissions-advanced-setup`, draft PR #6 → `phase-15-transactions-dashboard`. Tests: 236 passed. Migration `0020`.
+- **Phase 17 — Support & Help + Profile:** Support page (11 FAQs, WhatsApp wa.me/254702064973, guided-setup banner) and Profile sign-out that pauses automation. Branch `phase-17-support-profile`, draft PR #7 → `phase-16-permissions-advanced-setup`. Tests: 254 passed. Migration `0021`.
+- **Phase 18 — Stored-only Advanced Setup features, made real:** six of the seven stored-only settings now have real machinery (Auto-Save Contacts, Resolve Masked Numbers, Welcome SMS, Global Auto-Confirmation SMS, Remote Control gate, Cloud Sync gate). Branch `phase-18-stored-settings`, draft PR #8 → `phase-17-support-profile`. Tests: 283 passed. Migration `0022`.
+
+One feature remains unimplemented: the **sender filter** (Advanced Setup) stays stored-only — Daraja C2B callbacks carry no sender field and the executor has no SMS intake, so there is nothing to filter; building an SMS payment-detection channel here would be unverifiable and could mark orders paid on forged text. **Stop gate:** `pnpm db:push` for migrations 0016–0022 + `drizzle-kit generate` (GitHub's `drizzle/meta/_journal.json` is stale, ending at 0015), `./gradlew assembleDebug` in `android-executor/` (Kotlin was not compiled in any phase), real Daraja sandbox STK runs, and real-device SMS/permission/pause runs — per phase, as listed in `TODO.md`.

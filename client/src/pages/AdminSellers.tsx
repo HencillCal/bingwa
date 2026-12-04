@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, CircleAlert, Clock3, ExternalLink, KeyRound, LogIn, Mail, Package, PauseCircle, Phone, ReceiptText, Save, Search, ShieldCheck, Store, X } from "lucide-react";
-import { startLogin } from "@/const";
+import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -56,9 +56,9 @@ function shopPill(status: ShopStatus | null) {
   return { label: "No shop", className: "bg-[#f4f0ee] text-[#8a6a5f]", dot: "bg-[#c9a99e]" };
 }
 
-function manusConfigured() {
+function googleSignInAvailable() {
   if (typeof window === "undefined") return false;
-  return Boolean(window.__MANUS_CONFIG__?.projectId && window.__MANUS_CONFIG__?.oauthPortalUrl);
+  return googleConfigured();
 }
 
 function TextField({ label, value, onChange, placeholder, disabled, hint }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; hint?: string }) {
@@ -105,7 +105,7 @@ export default function AdminSellers() {
   const openShops = sellers.filter(seller => seller.shopStatus === "open").length;
   const suspended = sellers.filter(seller => seller.membershipStatus === "suspended").length;
 
-  if (!auth.isAuthenticated) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#0d6b5d]" /><h1 className="mt-5 text-3xl font-semibold">Owner sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">This directory lists every seller account. Sign in with the email listed in <code className="rounded bg-[#f4f8f5] px-1.5 py-0.5 font-mono text-xs">OWNER_EMAILS</code> — on a deployment you own, that is the account you created yourself.</p><div className="mt-7 flex flex-wrap gap-2"><Button type="button" onClick={() => { window.location.href = "/login"; }} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><LogIn className="size-4" /> Sign in with email</Button>{manusConfigured() && <Button type="button" variant="outline" onClick={() => startLogin()} className="rounded-full border-[#cfe0d6] text-[#0d6b5d] hover:bg-[#eef7f1]">Continue with Manus</Button>}</div></div></main></div>;
+  if (!auth.isAuthenticated) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#0d6b5d]" /><h1 className="mt-5 text-3xl font-semibold">Owner sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">This directory lists every seller account. Sign in with the email listed in <code className="rounded bg-[#f4f8f5] px-1.5 py-0.5 font-mono text-xs">OWNER_EMAILS</code> — on a deployment you own, that is the account you created yourself.</p><div className="mt-7 flex flex-wrap gap-2"><Button type="button" onClick={() => { window.location.href = "/login"; }} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><LogIn className="size-4" /> Sign in with email</Button>{googleSignInAvailable() && <Button type="button" variant="outline" onClick={() => startGoogleLogin()} className="rounded-full border-[#cfe0d6] text-[#0d6b5d] hover:bg-[#eef7f1]">Continue with Google</Button>}</div></div></main></div>;
   if (!isAdmin) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#e3c7bf] bg-[#fff7f4] p-8"><ShieldCheck className="size-6 text-[#9b503d]" /><h1 className="mt-5 text-3xl font-semibold">Admin access required</h1><p className="mt-3 text-sm leading-6 text-[#9b503d]">Your account is signed in, but its role is not admin. Add this account's email to <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">OWNER_EMAILS</code> on the server and sign in again.</p></div></main></div>;
 
   const startEdit = (seller: SellerRow) => {

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { format } from "date-fns";
 import { AlertTriangle, Check, Coins, LogIn, RotateCcw, ShieldCheck, Wallet } from "lucide-react";
-import { startLogin } from "@/const";
+import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SiteHeader } from "@/components/SiteHeader";
@@ -28,7 +28,7 @@ export default function AdminBilling() {
   const [topUps, setTopUps] = useState<Record<number, { amount: string; reference: string }>>({});
   const [reversal, setReversal] = useState({ order: "", reason: "" });
 
-  if (!auth.isAuthenticated) return <Shell><div className="mx-auto max-w-2xl rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#128a3e]" /><h1 className="mt-5 text-3xl font-semibold">Admin sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">Billing controls are protected by the server-side admin role.</p><Button type="button" onClick={() => startLogin()} className="mt-7 rounded-full bg-[#16a34a] text-white hover:bg-[#128a3e]">Continue with Manus</Button></div></Shell>;
+  if (!auth.isAuthenticated) return <Shell><div className="mx-auto max-w-2xl rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#128a3e]" /><h1 className="mt-5 text-3xl font-semibold">Admin sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">Billing controls are protected by the server-side admin role.</p>{googleConfigured() ? <Button type="button" onClick={() => startGoogleLogin()} className="mt-7 rounded-full bg-[#16a34a] text-white hover:bg-[#128a3e]">Continue with Google</Button> : <p className="mt-7 text-sm text-[#66736f]">Google sign-in is not set up yet — sign in with email on the <a className="font-semibold text-[#128a3e] hover:underline" href="/login">login page</a>.</p>}</div></Shell>;
   if (!isAdmin) return <Shell><div className="mx-auto max-w-2xl rounded-3xl border border-[#e3c7bf] bg-[#fff7f4] p-8"><ShieldCheck className="size-6 text-[#9b503d]" /><h1 className="mt-5 text-3xl font-semibold">Admin access required</h1><p className="mt-3 text-sm leading-6 text-[#9b503d]">Your account is not authorized to manage settlements.</p></div></Shell>;
 
   const data = overview.data;

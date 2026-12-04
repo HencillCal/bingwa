@@ -1,8 +1,9 @@
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
-import { startLogin } from "@/const";
+import { startGoogleLogin, googleConfigured } from "@/const";
 import { AuthCard, AuthLayout, FieldShell, inputClass, primaryButtonClass, secondaryButtonClass } from "@/components/AuthFrame";
+import { GoogleMark } from "@/components/GoogleMark";
 import { useDevLogin } from "@/lib/devLogin";
 
 export default function Login() {
@@ -90,9 +91,13 @@ export default function Login() {
         </div>
 
         <div className="grid gap-3">
-          <button type="button" onClick={() => startLogin()} className={secondaryButtonClass}>
-            Continue with Manus
-          </button>
+          {googleConfigured() ? (
+            <button type="button" onClick={() => startGoogleLogin()} className={secondaryButtonClass}>
+              <span className="inline-flex items-center justify-center gap-2"><GoogleMark /> Continue with Google</span>
+            </button>
+          ) : (
+            <p className="text-center text-xs leading-5 text-[#a4afaa]">Google sign-in is not set up yet — use your email and password above.</p>
+          )}
           {dev.available && <button type="button" onClick={dev.signIn} disabled={dev.pending} className="h-11 w-full rounded-xl border border-dashed border-[#cdd8d2] text-sm font-semibold text-[#5d6f68] hover:bg-[#f6f8f7] disabled:opacity-60">
             {dev.pending ? "Signing in…" : "Local dev sign in"}
           </button>}

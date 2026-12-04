@@ -22,6 +22,7 @@ export default function SellerSubscription() {
   const [selectedPlan, setSelectedPlan] = useState<PlanCode | null>(null);
   const [pendingPurchaseId, setPendingPurchaseId] = useState<number | null>(null);
   const [buyMessage, setBuyMessage] = useState<string | null>(null);
+  const [buyFailed, setBuyFailed] = useState(false);
 
   const statusQuery = trpc.seller.subscription.status.useQuery(undefined, {
     enabled: isSeller,
@@ -33,13 +34,21 @@ export default function SellerSubscription() {
   const buy = trpc.seller.subscription.buy.useMutation({
     onSuccess: result => {
       if (result.status === "PENDING" && result.checkoutRequestId) {
+        setBuyFailed(false);
         setPendingPurchaseId(result.purchaseId);
         setBuyMessage("M-Pesa prompt sent. Confirm it on your phone — the plan activates as soon as Safaricom confirms the payment.");
       } else {
+        // A FAILED buy returns normally (the server records it); it must
+        // look like a failure, not a success — the old code styled it
+        // green because the purchase was never tracked as pending.
+        setBuyFailed(result.status === "FAILED");
         setBuyMessage(result.message);
       }
     },
-    onError: error => setBuyMessage(error.message),
+    onError: error => {
+      setBuyFailed(true);
+      setBuyMessage(error.message);
+    },
   });
 
   const pendingPurchase = pendingPurchaseId !== null
@@ -49,10 +58,12 @@ export default function SellerSubscription() {
   useEffect(() => {
     if (!pendingPurchase) return;
     if (pendingPurchase.status === "PAID") {
+      setBuyFailed(false);
       setBuyMessage("Payment confirmed — your plan is active.");
       setPendingPurchaseId(null);
       void statusQuery.refetch();
     } else if (pendingPurchase.status === "FAILED" || pendingPurchase.status === "CANCELLED") {
+      setBuyFailed(true);
       setBuyMessage(pendingPurchase.resultDescription ?? "The payment did not go through. Nothing was activated — try again.");
       setPendingPurchaseId(null);
     }
@@ -70,6 +81,7 @@ export default function SellerSubscription() {
 
   const buyPlan = (code: PlanCode) => {
     setBuyMessage(null);
+    setBuyFailed(false);
     if (!phone.trim()) {
       setBuyMessage("Enter the M-Pesa number to pay from, e.g. 0712345678.");
       return;
@@ -130,8 +142,8 @@ export default function SellerSubscription() {
         <input id="subscription-phone" value={phone} onChange={event => setPhone(event.target.value)} placeholder="0712345678" inputMode="tel" className="mt-2 w-full max-w-sm rounded-xl border border-[#dfe9e2] px-4 py-3 text-sm outline-none focus:border-[#16a34a]" />
         <p className="mt-2 text-xs text-[#8a9791]">Tap a plan above to send the M-Pesa prompt to this number. The price is set by the server — the plan you tap is the plan you pay for.</p>
         {pendingPurchaseId !== null && <p className="mt-3 flex items-center gap-2 rounded-xl bg-[#fff7df] px-4 py-3 text-sm font-semibold text-[#80651f]"><Smartphone className="size-4" /> Waiting for M-Pesa confirmation… do not close this page.</p>}
-        {buyMessage && <p className={`mt-3 flex items-start gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${pendingPurchase?.status === "FAILED" ? "bg-[#fdecea] text-[#b34037]" : "bg-[#eaf6ef] text-[#0f7a37]"}`}>
-          {pendingPurchase?.status === "FAILED" ? <XCircle className="mt-0.5 size-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" />} {buyMessage}
+        {buyMessage && <p className={`mt-3 flex items-start gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${buyFailed ? "bg-[#fdecea] text-[#b34037]" : "bg-[#eaf6ef] text-[#0f7a37]"}`}>
+          {buyFailed ? <XCircle className="mt-0.5 size-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" />} {buyMessage}
         </p>}
         <ol className="mt-5 grid gap-2 text-sm text-[#66736f] sm:grid-cols-4">
           <li><span className="font-bold text-[#1b2a26]">1 · Tap Buy</span><br />Pick a plan or token pack.</li>

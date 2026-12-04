@@ -6,8 +6,21 @@ import { LedgerPostingInput, validateLedgerPosting } from "./accounting";
 
 export type LedgerDatabase = ReturnType<typeof drizzle>;
 
-export function isDuplicateKeyError(error: unknown) {
-  return error instanceof Error && /duplicate|unique/i.test(error.message);
+export function isDuplicateKeyError(error: unknown): boolean {
+  // Drizzle reports a failed query as "Failed query: ..." with the MySQL
+  // driver error on `.cause` (ER_DUP_ENTRY / errno 1062), so check the
+  // whole cause chain, not just the top message.
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current instanceof Error; depth += 1) {
+    if (/duplicate|unique/i.test(current.message)) return true;
+    const code = (current as { code?: unknown }).code;
+    const errno = (current as { errno?: unknown }).errno;
+    if (code === "ER_DUP_ENTRY" || errno === 1062) return true;
+    const sqlMessage = (current as { sqlMessage?: unknown }).sqlMessage;
+    if (typeof sqlMessage === "string" && /duplicate/i.test(sqlMessage)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 export async function createLedgerPostingWithDb(db: LedgerDatabase, input: LedgerPostingInput) {

@@ -191,7 +191,7 @@ export async function buyUssdPlanWithDb(
   const reference = `ussd-${purchaseId}`;
   const stkPush: UssdStkPush = deps.stkPush ?? (async args => {
     const config = getDarajaConfig();
-    if (!config || config.environment !== "sandbox") throw new Error("Daraja sandbox credentials are not configured.");
+    if (!config) throw new Error("Daraja credentials are not configured.");
     return initiateDarajaStkPush({ config, amountKes: args.amountKes, payingPhone: args.payingPhone, reference: args.reference });
   });
   let response: Awaited<ReturnType<UssdStkPush>>;
@@ -636,8 +636,8 @@ export async function initiateDarajaPayment(publicId: string) {
   if (payment.state === "PENDING" && payment.checkoutRequestId) return { reference: order.publicId, status: "PENDING" as const, checkoutRequestId: payment.checkoutRequestId, message: "An M-Pesa prompt is already pending." };
 
   const config = getDarajaConfig();
-  if (!config || config.environment !== "sandbox") {
-    return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "Daraja sandbox credentials are not configured; no payment request was sent." };
+  if (!config) {
+    return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "Daraja credentials are not configured; no payment request was sent." };
   }
 
   const response = await initiateDarajaStkPush({ config, amountKes: order.totalKes, payingPhone: order.payingPhone, reference: order.publicId });
@@ -649,7 +649,7 @@ export async function initiateDarajaPayment(publicId: string) {
     resultCode: response.responseCode,
     resultDescription: response.responseDescription ?? response.customerMessage,
   }).where(eq(paymentTransactions.id, payment.id));
-  return { reference: order.publicId, status: accepted ? "PENDING" as const : "FAILED" as const, checkoutRequestId: response.checkoutRequestId, message: response.customerMessage ?? response.responseDescription ?? "Daraja sandbox request processed." };
+  return { reference: order.publicId, status: accepted ? "PENDING" as const : "FAILED" as const, checkoutRequestId: response.checkoutRequestId, message: response.customerMessage ?? response.responseDescription ?? "Daraja request processed." };
 }
 
 export async function applyDarajaCallback(callback: DarajaCallback) {
@@ -724,7 +724,7 @@ export async function markStaleDarajaPaymentsWithDb(db: Database, timeoutMinutes
   if (stale.length === 0) return { updated: 0 };
   await db.transaction(async tx => {
     for (const payment of stale) {
-      await tx.update(paymentTransactions).set({ state: "UNKNOWN", resultDescription: "Daraja sandbox callback timed out; manual reconciliation required." }).where(eq(paymentTransactions.id, payment.id));
+      await tx.update(paymentTransactions).set({ state: "UNKNOWN", resultDescription: "Daraja callback timed out; manual reconciliation required." }).where(eq(paymentTransactions.id, payment.id));
       await tx.update(orders).set({ status: "MANUAL_REVIEW" }).where(eq(orders.id, payment.orderId));
     }
   });

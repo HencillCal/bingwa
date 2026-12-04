@@ -3,6 +3,7 @@ import { Link, useLocation } from "wouter";
 import {
   ClipboardCheck,
   CreditCard,
+  Coins,
   Headphones,
   Layers,
   LayoutDashboard,
@@ -33,6 +34,7 @@ const sections: { label: string; items: NavItem[] }[] = [
     label: "Seller",
     items: [
       { href: "/seller/dashboard", label: "Overview", icon: LayoutDashboard },
+      { href: "/seller/subscription", label: "Subscription", icon: Coins },
       { href: "/seller/orders", label: "Orders", icon: ReceiptText },
       { href: "/seller/billing", label: "Billing", icon: Wallet },
       { href: "/seller/shop", label: "Packages", icon: Store },

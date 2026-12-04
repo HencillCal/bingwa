@@ -90,8 +90,8 @@ async function startServer() {
     const auth = await deviceAuthorization(req.headers.authorization);
     if (!auth) return res.status(401).json({ error: "Invalid device token." });
     try {
-      const job = await claimNextDeviceJob(auth.link.id);
-      return res.status(200).json({ storefront: { slug: auth.storefront.slug, name: auth.storefront.name }, job });
+      const result = await claimNextDeviceJob(auth.link.id);
+      return res.status(200).json({ storefront: { slug: auth.storefront.slug, name: auth.storefront.name }, job: result.job, blockedReason: result.blockedReason, ussdAccess: result.ussdAccess });
     } catch (error) {
       console.error("[Device] Claim failed:", error instanceof Error ? error.message : "unknown error");
       return res.status(500).json({ error: "Claim failed." });

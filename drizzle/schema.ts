@@ -149,6 +149,65 @@ export const signatureSteps = mysqlTable("signatureSteps", {
   fullScreenText: text("fullScreenText").default("").notNull(),
 });
 
+// Phase 12 — Buying Tokens / Subscriptions (Bingwa Auto APK port).
+// Deliberately named `ussd*`, not `token*`: the platform-billing module
+// (server/billing.ts) already uses "tokens" for KES 5 of ledger credit per
+// delivered order, topped up by an admin. A USSD token here is one USSD
+// execution bought by the seller in a pack (150/300/600); a billing token
+// is platform accounting credit. The two balances never mix.
+export const ussdPurchases = mysqlTable("ussdPurchases", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  kind: mysqlEnum("kind", ["TIME", "TOKENS"]).notNull(),
+  planCode: varchar("planCode", { length: 16 }).notNull(),
+  amountKes: int("amountKes").notNull(),
+  tokensGranted: int("tokensGranted").default(0).notNull(),
+  status: mysqlEnum("status", ["PENDING", "PAID", "FAILED", "CANCELLED"]).default("PENDING").notNull(),
+  darajaCheckoutRequestId: varchar("darajaCheckoutRequestId", { length: 64 }).unique(),
+  darajaMerchantRequestId: varchar("darajaMerchantRequestId", { length: 64 }),
+  phone: varchar("phone", { length: 32 }).notNull(),
+  receipt: varchar("receipt", { length: 64 }),
+  resultDescription: varchar("resultDescription", { length: 255 }),
+  paidAt: timestamp("paidAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// One row per activated time plan (history is kept: a renewal inserts a
+// new ACTIVE row and expires the previous one, so expiry extension is
+// auditable). "Active" means status ACTIVE and expiresAt in the future.
+export const ussdSubscriptions = mysqlTable("ussdSubscriptions", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  planCode: mysqlEnum("planCode", ["DAILY", "WEEKLY", "MONTHLY"]).notNull(),
+  ussdPurchaseId: int("ussdPurchaseId"),
+  startsAt: timestamp("startsAt").notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  status: mysqlEnum("status", ["ACTIVE", "EXPIRED"]).default("ACTIVE").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// Token packs never expire, so the balance is a single row per storefront.
+export const ussdTokenBalances = mysqlTable("ussdTokenBalances", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull().unique(),
+  balance: int("balance").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// Audit trail for per-delivery token debits. attemptKey is unique so a
+// retried report can never debit the same execution twice.
+export const ussdTokenDebits = mysqlTable("ussdTokenDebits", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  attemptKey: varchar("attemptKey", { length: 128 }).notNull().unique(),
+  tokensDebited: int("tokensDebited").notNull(),
+  balanceAfter: int("balanceAfter").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 export const c2bCallbacks = mysqlTable("c2bCallbacks", {
   id: int("id").autoincrement().primaryKey(),
   transId: varchar("transId", { length: 32 }).notNull().unique(),
@@ -379,6 +438,10 @@ export type StorefrontCard = typeof storefrontCards.$inferSelect;
 export type OfferSchedule = typeof offerSchedules.$inferSelect;
 export type OfferSignature = typeof offerSignatures.$inferSelect;
 export type SignatureStep = typeof signatureSteps.$inferSelect;
+export type UssdPurchase = typeof ussdPurchases.$inferSelect;
+export type UssdSubscription = typeof ussdSubscriptions.$inferSelect;
+export type UssdTokenBalance = typeof ussdTokenBalances.$inferSelect;
+export type UssdTokenDebit = typeof ussdTokenDebits.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

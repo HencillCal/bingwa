@@ -1,4 +1,5 @@
-import { ArrowRight, CreditCard, ExternalLink, Layers, Package, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet } from "lucide-react";
+import { format } from "date-fns";
+import { ArrowRight, Coins, CreditCard, ExternalLink, Layers, Package, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -7,6 +8,7 @@ import { ShopLinkCard } from "@/components/ShopLinkCard";
 import { Metric, SellerAccessShell } from "@/components/SellerAccessShell";
 
 const shortcuts = [
+  { href: "/seller/subscription", icon: Coins, title: "Subscription", body: "Buy a daily, weekly or monthly plan, or token packs that never expire. USSD stops when both run out." },
   { href: "/seller/orders", icon: ReceiptText, title: "Orders", body: "Every order in your shop with payment and fulfilment status side by side." },
   { href: "/seller/billing", icon: Wallet, title: "Billing", body: "Your commission or token balance, this week's usage and every weekly statement." },
   { href: "/seller/till", icon: CreditCard, title: "Till & payments", body: "Set the M-Pesa till customers pay into and the Daraja C2B shortcode that confirms payments." },
@@ -25,6 +27,7 @@ export default function SellerDashboard() {
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const summaryQuery = trpc.seller.operations.summary.useQuery(undefined, { enabled: isSeller });
+  const subscriptionQuery = trpc.seller.subscription.status.useQuery(undefined, { enabled: isSeller });
 
   if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in to your seller dashboard" body="Manage your till, USSD plans, executor phone and shop from one place." action="Sign in" onAction={() => { window.location.href = "/login"; }} secondary={{ label: "Create an account", href: "/signup" }} />;
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before opening your dashboard." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
@@ -43,6 +46,32 @@ export default function SellerDashboard() {
       <Metric icon={<Package className="size-4" />} label="Packages" value={String(catalogue.length)} />
       <Metric icon={<Store className="size-4" />} label="Orders" value={String(summaryQuery.data?.orderCount ?? 0)} />
       <Metric icon={<span className="text-sm font-bold">KES</span>} label="Payment records" value={String(summaryQuery.data?.paymentCount ?? 0)} />
+    </section>
+
+    {/* Phase 12 — subscription badge: active plan + expiry, token balance, or the expired/no-subscription warning. */}
+    <section className={`mt-4 rounded-3xl border p-6 shadow-sm ${subscriptionQuery.data && !subscriptionQuery.data.canUseUssd ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]"><Coins className="size-4" /> Subscription</p>
+          <p className="mt-2 text-lg font-bold">
+            {subscriptionQuery.data
+              ? subscriptionQuery.data.activeSubscription
+                ? `${subscriptionQuery.data.activeSubscription.planCode === "DAILY" ? "Daily" : subscriptionQuery.data.activeSubscription.planCode === "WEEKLY" ? "Weekly" : "Monthly"} plan · active until ${format(new Date(subscriptionQuery.data.activeSubscription.expiresAt), "EEE d MMM, HH:mm")}`
+                : subscriptionQuery.data.tokenBalance > 0
+                  ? `No active plan · ${subscriptionQuery.data.tokenBalance.toLocaleString()} USSD tokens remaining`
+                  : "No active subscription — USSD is paused"
+              : "Loading subscription…"}
+          </p>
+          <p className="mt-1 text-sm text-[#66736f]">
+            {subscriptionQuery.data && !subscriptionQuery.data.canUseUssd
+              ? "Quick Dial and order fulfilment are disabled until you subscribe or buy tokens."
+              : subscriptionQuery.data
+                ? `${subscriptionQuery.data.tokenBalance.toLocaleString()} tokens in balance.`
+                : ""}
+          </p>
+        </div>
+        <Link href="/seller/subscription" className="inline-flex items-center gap-2 rounded-full border border-[#b9d6c4] px-4 py-2 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Buy a plan <ArrowRight className="size-4" /></Link>
+      </div>
     </section>
 
     <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">

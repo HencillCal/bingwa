@@ -116,6 +116,17 @@ export const appRouter = router({
       setMode: sellerProcedure.input(z.object({ mode: z.enum(["REVENUE_SHARE", "TOKENS"]) })).mutation(({ ctx, input }) => db.setSellerBillingMode(ctx.user.id, input.mode)),
       statement: sellerProcedure.input(z.object({ publicId: z.string().trim().min(4).max(48) })).query(({ ctx, input }) => db.getSellerSettlement(ctx.user.id, input.publicId)),
     }),
+    // Phase 12 — Buying Tokens / Subscriptions. The browser sends only a
+    // plan code and a phone number; the price is looked up server-side
+    // from shared/ussdPlans.ts and activation happens only from a verified
+    // Daraja callback, never from a client-reported success.
+    subscription: router({
+      status: sellerProcedure.query(({ ctx }) => db.getUssdSubscriptionStatus(ctx.user.id)),
+      buy: sellerProcedure.input(z.object({
+        planCode: z.enum(["DAILY", "WEEKLY", "MONTHLY", "TOKENS_150", "TOKENS_300", "TOKENS_600"]),
+        phone: z.string().trim().min(9).max(16),
+      }).strict()).mutation(({ ctx, input }) => db.buyUssdPlan(ctx.user.id, input)),
+    }),
   }),
   admin: router({
     daraja: router({

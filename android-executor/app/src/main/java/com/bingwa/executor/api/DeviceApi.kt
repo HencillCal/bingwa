@@ -410,6 +410,8 @@ data class DeviceStatus(
     val contactsLastSyncedAt: String?,
     /** Phase 16 — the shop's Advanced Setup settings, null until the server reports them. */
     val settings: SellerSettingsState?,
+    /** Phase 17 — true while the seller has paused automation from the website Profile page. */
+    val automationPaused: Boolean,
 ) {
     companion object {
         fun fromJson(json: JSONObject): DeviceStatus {
@@ -441,6 +443,7 @@ data class DeviceStatus(
                 contactsSyncRequested = json.optBoolean("contactsSyncRequested", false),
                 contactsLastSyncedAt = json.optString("contactsLastSyncedAt").takeIf { it.isNotBlank() && it != "null" },
                 settings = json.optJSONObject("settings")?.let(SellerSettingsState::fromJson),
+                automationPaused = json.optBoolean("automationPaused", false),
             )
         }
     }

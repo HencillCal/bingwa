@@ -461,6 +461,15 @@ class MainActivity : Activity() {
                 Ui.DANGER,
                 "Turn on",
             ) { promptAccessibility() }
+            // Phase 17: automation paused from the website Profile page.
+            // Shown before the subscription banner: a paused shop stays
+            // paused even with an active plan, until the seller resumes it.
+            status?.automationPaused == true -> bannerCard(
+                "Automation paused",
+                "You paused automation on the website — USSD and Bulk SMS are off until you resume it on your Profile page.",
+                Ui.GOLD,
+                "Open website",
+            ) { show("web:/seller/profile") }
             // Phase 12: the server reports no active plan and no tokens.
             status?.ussdAccess?.canUseUssd == false -> bannerCard(
                 "Subscription required",

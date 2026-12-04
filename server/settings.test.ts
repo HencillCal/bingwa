@@ -356,7 +356,15 @@ describe("seller settings defaults (Phase 16)", () => {
     // The default cap (5) never lowers an offer's own retry limit.
     expect(settings.autoRetryMax).toBe(5);
     expect(settings.speedMode).toBe("NORMAL");
-    expect(settings.remoteControl).toBe(false);
+    // Phase 18 — these three were stored-only in Phase 16, so their
+    // stored defaults (false) were arbitrary. Now that they gate real
+    // behaviour, the defaults preserve what sellers already have: the
+    // website already drives the executor remotely, the executor already
+    // uploads contacts and permission reports, and customers are already
+    // auto-created on orders (Phase 13).
+    expect(settings.remoteControl).toBe(true);
+    expect(settings.cloudSync).toBe(true);
+    expect(settings.autoSaveContacts).toBe(true);
     expect(settings.globalAutoConfirmationSms).toBe(false);
   });
 

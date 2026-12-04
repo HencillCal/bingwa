@@ -110,6 +110,10 @@ class MainActivity : Activity() {
     private var contactsSyncMessage: String? = null
     private var contactsSyncMessageOk = false
     private var contactsSyncRequestedSeen = false
+    // Phase 18 — Cloud Sync: the last cloudSync value from device status.
+    // When off, this phone uploads nothing (no permission reports, no
+    // contacts); the server also rejects both uploads.
+    private var cloudSyncEnabled = true
     private var pendingContactsSync = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -1912,6 +1916,10 @@ class MainActivity : Activity() {
                 // can show them, and applies the shop's Advanced Setup
                 // settings (keep screen on, USSD SIM default). The report
                 // is best-effort: a failed report never blocks the UI.
+                // Phase 18 — Cloud Sync off means no uploads at all, so
+                // the permission report and any requested contacts sync
+                // are both skipped here (the server rejects them too).
+                cloudSyncEnabled = it.settings?.cloudSync ?: true
                 applySellerSettings(it.settings)
                 reportPermissionsNow()
                 // Phase 13 — the seller asked for a contacts sync on the
@@ -2167,6 +2175,8 @@ class MainActivity : Activity() {
     )
 
     private fun reportPermissionsNow() {
+        // Phase 18 — Cloud Sync off means this phone uploads nothing.
+        if (!cloudSyncEnabled) return
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { api.reportPermissions(collectPermissions()) }
@@ -2174,9 +2184,10 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Applies the shop's Advanced Setup settings that this screen owns. */
+    /** Applies the shop's Advanced Setup settings that this screen owns. Phase 18 — Remote Control off means the website cannot reconfigure this phone: the settings are ignored and the phone keeps its own screen/SIM choices. */
     private fun applySellerSettings(settings: SellerSettingsState?) {
         if (settings == null) return
+        if (!settings.remoteControl) return
         if (settings.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -2260,6 +2271,13 @@ class MainActivity : Activity() {
      */
     private fun syncContactsNow() {
         if (!api.isConfigured) return
+        // Phase 18 — Cloud Sync off means this phone uploads no contacts.
+        if (!cloudSyncEnabled) {
+            contactsSyncMessage = "Cloud sync is off — turn it on in Advanced Setup on the website to sync contacts."
+            contactsSyncMessageOk = false
+            refreshCurrent()
+            return
+        }
         if (!hasContactsPermission()) {
             pendingContactsSync = true
             requestContactsPermission()

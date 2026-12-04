@@ -6,11 +6,10 @@
 //
 // Honesty rule: a setting is only "honoured" when some code actually
 // reads it. Which settings are honoured where is listed in
-// docs/phases/PHASE-16-PERMISSIONS-ADVANCED-SETUP.md — settings with no
-// machinery behind them yet (Remote Control, Cloud Sync, Auto-Save
-// Contacts, Resolve Masked Numbers, Welcome SMS, Global Auto-Confirmation
-// SMS, Sender Filter) are stored and shown as "saved — not yet active",
-// never pretended to work.
+// docs/phases/PHASE-16-PERMISSIONS-ADVANCED-SETUP.md and
+// docs/phases/PHASE-18-STORED-SETTINGS.md. Phase 18 gave machinery to
+// every stored-only setting except the sender filter (see below), so only
+// the sender filter is still "saved — not yet active".
 
 export type UssdSimSetting = "AUTO" | "SIM1" | "SIM2";
 export type SpeedMode = "SLOW" | "NORMAL" | "FAST" | "ULTRA";
@@ -21,7 +20,7 @@ export interface SellerSettings {
   ussdSim: UssdSimSetting;
   /** Seconds the executor waits for a USSD dialog before giving up. */
   ussdTimeoutSeconds: number;
-  /** Incoming-SMS sender IDs whose payments the shop listens for. Stored only for now. */
+  /** Incoming-SMS sender IDs whose payments the shop listens for. Still stored only: payments arrive as Daraja C2B callbacks, which carry no sender ID, and the executor does not observe SMS — there is no sender to filter. See docs/phases/PHASE-18-STORED-SETTINGS.md. */
   senderFilter: string;
   /** When off, Daraja C2B (Paybill) payments for this shop are recorded as IGNORED and never mark an order PAID. */
   processPaybillSales: boolean;
@@ -59,10 +58,18 @@ export const DEFAULT_SELLER_SETTINGS: Omit<SellerSettings, "storefrontId"> = {
   // seller turns this down.
   autoRetryMax: 5,
   speedMode: "NORMAL",
-  remoteControl: false,
-  cloudSync: false,
+  // Phase 18 — these three were stored-only in Phase 16, so their stored
+  // defaults (false) were arbitrary: no behaviour was ever attached to
+  // them. Now that they gate real behaviour, the defaults must preserve
+  // the behaviour sellers already have: the website already drives the
+  // executor remotely (pause, settings), the executor already uploads
+  // contacts and permission reports, and customers are already
+  // auto-created on orders (Phase 13). A seller who wants them off can
+  // still turn each one off — the toggles are real now, not decorative.
+  remoteControl: true,
+  cloudSync: true,
   keepScreenOn: false,
-  autoSaveContacts: false,
+  autoSaveContacts: true,
   resolveMaskedNumbers: false,
   welcomeSms: false,
   welcomeSmsText: "",
@@ -84,16 +91,9 @@ export function pollIntervalForSpeedMode(mode: SpeedMode): number {
 export const USSD_SIM_SETTINGS: UssdSimSetting[] = ["AUTO", "SIM1", "SIM2"];
 export const SPEED_MODES: SpeedMode[] = ["SLOW", "NORMAL", "FAST", "ULTRA"];
 
-/** Settings that are stored but have no machinery behind them yet. The UI must label them "saved — not yet active". */
+/** Settings that are stored but have no machinery behind them yet. The UI must label them "saved — not yet active". Phase 18 left only the sender filter here: payments arrive as Daraja C2B callbacks, which carry no sender ID, and the executor does not observe SMS, so there is no sender to filter. */
 export const STORED_ONLY_SETTING_KEYS = [
   "senderFilter",
-  "remoteControl",
-  "cloudSync",
-  "autoSaveContacts",
-  "resolveMaskedNumbers",
-  "welcomeSms",
-  "welcomeSmsText",
-  "globalAutoConfirmationSms",
 ] as const;
 
 const MAX_SENDER_FILTER_ENTRIES = 10;

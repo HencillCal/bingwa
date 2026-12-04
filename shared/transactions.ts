@@ -23,7 +23,7 @@
 // Every one of the 11 order statuses is in exactly one group; an
 // unknown status maps to null and is never silently counted.
 
-import { phoneDigits } from "./phones";
+import { matchesMaskedPhone, parseMaskedPhone, phoneDigits } from "./phones";
 
 export const TRANSACTION_STATUS_GROUPS = {
   PROCESSING: ["CREATED", "AWAITING_PAYMENT", "MANUAL_REVIEW"],
@@ -126,18 +126,34 @@ export function last7NairobiDays(now = new Date()): NairobiDayBucket[] {
  * matches a canonical "+254712…" phone), the offer name, or the amount
  * (the query's digits appear in the KES amount, so "120" finds KES 120
  * and KES 1,200). An empty query matches everything.
+ *
+ * A masked query (`07123***456`, pasted from an M-Pesa message) only
+ * matches when `resolveMasked` is true (the shop's "Resolve Masked
+ * Numbers" setting): the phone's visible prefix AND suffix must fit the
+ * mask. With resolution off, a masked query matches nothing — the hidden
+ * middle digits make a substring match a guess. Note this is a per-order
+ * check only: callers resolving a search must first confirm the mask
+ * matches exactly one stored phone (see resolveMaskedPhone in
+ * ./phones), or an ambiguous mask could match several orders at once.
  */
 export function matchesTransactionSearch(
   order: { payingPhone: string; receivingPhone: string; totalKes: number },
   items: { productNameSnapshot: string }[],
   customerName: string | null,
   query: string,
+  resolveMasked = false,
 ): boolean {
   const trimmed = query.trim();
   if (trimmed === "") return true;
   const lower = trimmed.toLowerCase();
   if (customerName && customerName.toLowerCase().includes(lower)) return true;
   if (items.some(item => item.productNameSnapshot.toLowerCase().includes(lower))) return true;
+  if (trimmed.includes("*")) {
+    if (!resolveMasked) return false;
+    const masked = parseMaskedPhone(trimmed);
+    if (!masked) return false;
+    return [order.payingPhone, order.receivingPhone].some(phone => matchesMaskedPhone(masked, phone));
+  }
   const queryDigits = phoneDigits(trimmed);
   if (queryDigits.length > 0) {
     for (const phone of [order.payingPhone, order.receivingPhone]) {

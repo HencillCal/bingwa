@@ -118,6 +118,42 @@ describe("buying a USSD plan (Phase 12)", () => {
     expect(result.status).toBe("FAILED");
     expect(state.purchases[0]).toMatchObject({ status: "FAILED", amountKes: 50, tokensGranted: 300 });
   });
+
+  it("sends the STK push with production credentials (Phase 20: no sandbox-only gate)", async () => {
+    // Regression test for the Phase 20 fix: the buy flow used to throw
+    // unless MPESA_ENVIRONMENT was "sandbox", so real production
+    // credentials could never take a payment. With production credentials
+    // configured, the default STK push path must run against the
+    // production Daraja base URL.
+    const previousEnv = { ...process.env };
+    const previousFetch = globalThis.fetch;
+    process.env.MPESA_ENVIRONMENT = "production";
+    process.env.MPESA_CONSUMER_KEY = "prod-key";
+    process.env.MPESA_CONSUMER_SECRET = "prod-secret";
+    process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_PASSKEY = "prod-passkey";
+    process.env.MPESA_CALLBACK_URL = "https://bingwa.jinwiiltech.co.uk/api/daraja/callback";
+    const calls: string[] = [];
+    globalThis.fetch = (async (url: string | URL) => {
+      calls.push(String(url));
+      if (String(url).includes("/oauth/v1/generate")) {
+        return new Response(JSON.stringify({ access_token: "prod-token", expires_in: "3599" }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ MerchantRequestID: "m-prod", CheckoutRequestID: "c-prod", ResponseCode: "0", ResponseDescription: "Accepted", CustomerMessage: "Success" }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const state: State = { purchases: [], subscriptions: [], balances: [], debits: [], payments: [], orders: [] };
+      const db = fakeDb(state);
+      const result = await buyUssdPlanWithDb(db, 3, { planCode: "DAILY", phone: "0712345678" });
+      expect(result).toMatchObject({ status: "PENDING", checkoutRequestId: "c-prod" });
+      expect(state.purchases[0]).toMatchObject({ status: "PENDING", amountKes: 20, planCode: "DAILY" });
+      expect(calls.some(url => url.includes("api.safaricom.co.ke"))).toBe(true);
+      expect(calls.some(url => url.includes("sandbox.safaricom.co.ke"))).toBe(false);
+    } finally {
+      process.env = previousEnv;
+      globalThis.fetch = previousFetch;
+    }
+  });
 });
 
 describe("activating a purchase from a Daraja callback (Phase 12)", () => {

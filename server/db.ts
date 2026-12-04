@@ -8,6 +8,7 @@ import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPu
 import { renderUssdCode } from "@shared/ussd";
 import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones";
 import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
+import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -424,7 +425,7 @@ export async function listItemsForOrders(orderIds: number[]) {
   if (orderIds.length === 0) return [];
   const db = await getDb();
   if (!db) return [];
-  return db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
+  return listItemsForOrdersWithDb(db, orderIds);
 }
 
 export async function listPublicCatalogueBySlug(slug: string) {
@@ -1226,6 +1227,278 @@ export async function listSellerOrders(userId: number, limit = 50) {
   if (rows.length === 0) return [];
   const items = await listItemsForOrders(rows.map(order => order.id));
   return rows.map(order => ({ ...order, items: items.filter(item => item.orderId === order.id) }));
+}
+
+// ---------------------------------------------------------------------------
+// Phase 15 — Transactions + Dashboard (Bingwa Auto APK port).
+//
+// The APK's Transactions screen searches by name/phone/amount and filters
+// by status (All/Processing/Successful/Failed) and time (All Time/Today/
+// Yesterday/Last 7 days); its Dashboard shows Success/Failed/Unmatched
+// counts, airtime used, a weekly chart and recent transactions. See
+// docs/phases/PHASE-15-TRANSACTIONS-DASHBOARD.md for the status mapping,
+// the Nairobi day boundaries, and what is deliberately NOT shown here:
+// there is no server source for an airtime balance (omitted, not
+// invented), and the repo's "commission" is a platform fee the seller
+// owes — never relabelled as earnings. Status is filtered in JS, not in
+// SQL: the counts chips need the window+search set before the status
+// filter is applied, and the storefront+time-window fetch is already
+// tenant-scoped server-side (the same pattern as Phase 13's
+// listCustomersWithDb).
+// ---------------------------------------------------------------------------
+
+export type TransactionListItem = typeof orders.$inferSelect & {
+  items: typeof orderItems.$inferSelect[];
+  customerName: string | null;
+};
+
+export type TransactionListInput = {
+  search?: string;
+  status?: "ALL" | TransactionStatusGroup;
+  timeFilter?: TransactionTimeFilter;
+  page?: number;
+  pageSize?: number;
+};
+
+export type TransactionListResult = {
+  orders: TransactionListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  counts: Record<"ALL" | TransactionStatusGroup, number>;
+};
+
+export async function listItemsForOrdersWithDb(db: Database, orderIds: number[]) {
+  if (orderIds.length === 0) return [];
+  return db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
+}
+
+export async function listSellerTransactionsWithDb(
+  db: Database,
+  storefrontId: number,
+  input: TransactionListInput,
+  now = new Date(),
+): Promise<TransactionListResult> {
+  const search = input.search?.trim() ?? "";
+  const statusFilter = input.status ?? "ALL";
+  const timeFilter = input.timeFilter ?? "ALL_TIME";
+  const page = Math.max(1, Math.trunc(input.page ?? 1));
+  const pageSize = Math.min(50, Math.max(1, Math.trunc(input.pageSize ?? 20)));
+  const window = transactionTimeWindow(timeFilter, now);
+  const conditions = [eq(orders.storefrontId, storefrontId)];
+  if (window.from) conditions.push(gte(orders.createdAt, window.from));
+  if (window.to) conditions.push(lt(orders.createdAt, window.to));
+  const rows = await db.select().from(orders).where(and(...conditions)).orderBy(desc(orders.createdAt));
+  const [items, customerRows] = await Promise.all([
+    listItemsForOrdersWithDb(db, rows.map(row => row.id)),
+    db.select().from(customers).where(eq(customers.storefrontId, storefrontId)),
+  ]);
+  const itemsByOrder = new Map<number, typeof orderItems.$inferSelect[]>();
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderId) ?? [];
+    list.push(item);
+    itemsByOrder.set(item.orderId, list);
+  }
+  const nameByPhone = new Map(customerRows.map(row => [row.phone, row.name]));
+  const enriched: TransactionListItem[] = rows.map(order => ({
+    ...order,
+    items: itemsByOrder.get(order.id) ?? [],
+    customerName: nameByPhone.get(order.receivingPhone) ?? nameByPhone.get(order.payingPhone) ?? null,
+  }));
+  const searched = enriched.filter(order => matchesTransactionSearch(order, order.items, order.customerName, search));
+  const counts: Record<"ALL" | TransactionStatusGroup, number> = { ALL: searched.length, PROCESSING: 0, SUCCESSFUL: 0, FAILED: 0 };
+  for (const order of searched) {
+    const group = transactionStatusGroup(order.status);
+    if (group) counts[group] += 1;
+  }
+  const statusFiltered = statusFilter === "ALL"
+    ? searched
+    : searched.filter(order => transactionStatusGroup(order.status) === statusFilter);
+  statusFiltered.sort((a, b) => {
+    const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (aTime !== bTime) return bTime - aTime;
+    return b.id - a.id;
+  });
+  const totalPages = Math.max(1, Math.ceil(statusFiltered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageOrders = statusFiltered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  return { orders: pageOrders, total: statusFiltered.length, page: safePage, pageSize, totalPages, counts };
+}
+
+export async function listSellerTransactions(userId: number, input: TransactionListInput): Promise<TransactionListResult> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return listSellerTransactionsWithDb(db, access.storefront.id, input);
+}
+
+export type DashboardRecentTransaction = {
+  id: number;
+  publicId: string;
+  customerName: string | null;
+  phone: string;
+  offerName: string | null;
+  totalKes: number;
+  status: string;
+  fulfillmentStatus: string;
+  createdAt: Date;
+};
+
+export type DashboardOverview = {
+  timeFilter: TransactionTimeFilter;
+  period: { from: string; to: string };
+  counts: { successful: number; failed: number; processing: number; unmatched: number; ambiguous: number; total: number };
+  airtimeUsedKes: number;
+  platformFees: { commissionKes: number; tokenUsageKes: number; totalKes: number };
+  hasC2bShortcode: boolean;
+  weekly: { date: string; label: string; successfulCount: number; successfulAmountKes: number; totalCount: number }[];
+  recentTransactions: DashboardRecentTransaction[];
+};
+
+export async function getSellerDashboardOverviewWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { timeFilter?: TransactionTimeFilter },
+  now = new Date(),
+): Promise<DashboardOverview> {
+  const timeFilter = input.timeFilter ?? "LAST_7_DAYS";
+  const window = transactionTimeWindow(timeFilter, now);
+  // ALL_TIME is unbounded below; cap the top at now so future-dated rows
+  // (bad clocks, bad imports) never leak into a sales overview.
+  const from = window.from ?? new Date(0);
+  const to = window.to ?? now;
+  const [orderRows, storefrontRows] = await Promise.all([
+    db.select().from(orders).where(and(
+      eq(orders.storefrontId, storefrontId),
+      gte(orders.createdAt, from),
+      lt(orders.createdAt, to),
+    )).orderBy(desc(orders.createdAt)),
+    db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1),
+  ]);
+  const shortcode = storefrontRows[0]?.c2bShortcode ?? null;
+  const [callbackRows, postingRows] = await Promise.all([
+    shortcode
+      ? db.select().from(c2bCallbacks).where(and(
+        eq(c2bCallbacks.businessShortCode, shortcode),
+        gte(c2bCallbacks.createdAt, from),
+        lt(c2bCallbacks.createdAt, to),
+      ))
+      : Promise.resolve([]),
+    db.select().from(ledgerPostings).where(and(
+      inArray(ledgerPostings.sourceType, ["order-charge", "order-charge-reversal"]),
+      eq(ledgerPostings.storefrontId, storefrontId),
+      gte(ledgerPostings.createdAt, from),
+      lt(ledgerPostings.createdAt, to),
+    )),
+  ]);
+  const entryRows = postingRows.length > 0
+    ? await db.select().from(ledgerEntries).where(inArray(ledgerEntries.postingId, postingRows.map(row => row.id)))
+    : [];
+  // Platform fees are the platform's own ledger, not a recomputation from
+  // today's rules: an order-charge CREDITs REVENUE.COMMISSION (or
+  // REVENUE.TOKENS); a reversal DEBITs the same account, so netting
+  // CREDIT minus DEBIT removes refunded orders' fees. The weekly
+  // settlement (seller.billing.overview) stays the authoritative record.
+  let commissionKes = 0;
+  let tokenUsageKes = 0;
+  for (const entry of entryRows) {
+    if (entry.accountCode !== "REVENUE.COMMISSION" && entry.accountCode !== "REVENUE.TOKENS") continue;
+    const signed = entry.direction === "CREDIT" ? Number(entry.amountKes) : -Number(entry.amountKes);
+    if (entry.accountCode === "REVENUE.COMMISSION") commissionKes += signed;
+    else tokenUsageKes += signed;
+  }
+  commissionKes = Math.max(0, commissionKes);
+  tokenUsageKes = Math.max(0, tokenUsageKes);
+
+  const counts = { successful: 0, failed: 0, processing: 0, unmatched: 0, ambiguous: 0, total: orderRows.length };
+  let airtimeUsedKes = 0;
+  for (const order of orderRows) {
+    const group = transactionStatusGroup(order.status);
+    if (group === "SUCCESSFUL") {
+      counts.successful += 1;
+      airtimeUsedKes += Number(order.totalKes ?? 0);
+    } else if (group === "FAILED") counts.failed += 1;
+    else if (group === "PROCESSING") counts.processing += 1;
+  }
+  for (const callback of callbackRows) {
+    if (callback.matchState === "UNMATCHED") counts.unmatched += 1;
+    else if (callback.matchState === "AMBIGUOUS") counts.ambiguous += 1;
+  }
+
+  const weekly = last7NairobiDays(now).map(day => {
+    let successfulCount = 0;
+    let successfulAmountKes = 0;
+    let totalCount = 0;
+    for (const order of orderRows) {
+      const at = order.createdAt ? new Date(order.createdAt).getTime() : 0;
+      if (at < day.from.getTime() || at >= day.to.getTime()) continue;
+      totalCount += 1;
+      if (transactionStatusGroup(order.status) === "SUCCESSFUL") {
+        successfulCount += 1;
+        successfulAmountKes += Number(order.totalKes ?? 0);
+      }
+    }
+    return { date: day.date, label: day.label, successfulCount, successfulAmountKes, totalCount };
+  });
+
+  const recentRows = [...orderRows].sort((a, b) => {
+    const aTime = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const bTime = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (aTime !== bTime) return bTime - aTime;
+    return b.id - a.id;
+  }).slice(0, 10);
+  const [recentItems, customerRows] = await Promise.all([
+    listItemsForOrdersWithDb(db, recentRows.map(row => row.id)),
+    db.select().from(customers).where(eq(customers.storefrontId, storefrontId)),
+  ]);
+  const itemsByOrder = new Map<number, typeof orderItems.$inferSelect[]>();
+  for (const item of recentItems) {
+    const list = itemsByOrder.get(item.orderId) ?? [];
+    list.push(item);
+    itemsByOrder.set(item.orderId, list);
+  }
+  const nameByPhone = new Map(customerRows.map(row => [row.phone, row.name]));
+  const recentTransactions: DashboardRecentTransaction[] = recentRows.map(order => {
+    const items = itemsByOrder.get(order.id) ?? [];
+    return {
+      id: order.id,
+      publicId: order.publicId,
+      customerName: nameByPhone.get(order.receivingPhone) ?? nameByPhone.get(order.payingPhone) ?? null,
+      phone: order.receivingPhone ?? order.payingPhone,
+      offerName: items[0]?.productNameSnapshot ?? null,
+      totalKes: Number(order.totalKes ?? 0),
+      status: order.status,
+      fulfillmentStatus: order.fulfillmentStatus,
+      createdAt: order.createdAt ? new Date(order.createdAt) : new Date(0),
+    };
+  });
+
+  return {
+    timeFilter,
+    period: { from: from.toISOString(), to: to.toISOString() },
+    counts,
+    // "Airtime used" is the KES value of successful orders in the period
+    // — what customers paid for bundles, i.e. the airtime the seller's
+    // SIM spent buying them. The repo does not record the seller's actual
+    // per-order airtime cost (the Safaricom price), so this is a
+    // sales-value figure, not a measured airtime balance. There is no
+    // server source for an airtime balance at all, so no balance card is
+    // shown anywhere — see the phase doc.
+    airtimeUsedKes,
+    platformFees: { commissionKes, tokenUsageKes, totalKes: commissionKes + tokenUsageKes },
+    hasC2bShortcode: Boolean(shortcode),
+    weekly,
+    recentTransactions,
+  };
+}
+
+export async function getSellerDashboardOverview(userId: number, input: { timeFilter?: TransactionTimeFilter }): Promise<DashboardOverview> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getSellerDashboardOverviewWithDb(db, access.storefront.id, input);
 }
 
 export async function listCatalogueForStorefront(storefrontId: number) {

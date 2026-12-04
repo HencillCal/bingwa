@@ -97,6 +97,9 @@ class MainActivity : Activity() {
     private var updateTone = Ui.MUTED
     private var updateApkUrl: String? = null
     private var updateDownloading = false
+    // Automatic update check runs once per launch (see onResume): the phone
+    // alerts the seller on the home screen when a newer build is published.
+    private var updateCheckedThisLaunch = false
     private var versionTaps = 0
     private var pairingEditing = false
     private var pairingNotice: String? = null
@@ -144,6 +147,15 @@ class MainActivity : Activity() {
             "lines" -> renderLines()
             "checklist" -> renderChecklist()
             "device" -> renderDevice()
+        }
+        // Automatic update check, once per launch: ask the server for the
+        // latest build and alert on the home screen when one is available.
+        // Manual "Check for updates" on the Updates screen keeps the old
+        // behaviour (it downloads immediately); the automatic check only
+        // alerts, so it never interrupts a seller mid-task.
+        if (api.isConfigured && !updateCheckedThisLaunch) {
+            updateCheckedThisLaunch = true
+            checkUpdate(auto = true)
         }
     }
 
@@ -487,6 +499,14 @@ class MainActivity : Activity() {
                 Ui.DANGER,
                 "Retry",
             ) { refreshStatus() }
+            // Automatic update check found a newer published build: alert
+            // on the home screen (the check itself never downloads).
+            updateApkUrl != null -> bannerCard(
+                "Update available",
+                updateMessage ?: "A new Bingwa build is ready to install.",
+                Ui.GOLD,
+                "Download update",
+            ) { show("updates") }
             else -> bannerCard(
                 "Ready to sell",
                 "The executor is polling for paid orders.",
@@ -1768,7 +1788,7 @@ class MainActivity : Activity() {
         updateHeader()
     }
 
-    private fun checkUpdate() {
+    private fun checkUpdate(auto: Boolean = false) {
         if (api.baseUrl.isBlank()) {
             updateMessage = "This build has no Bingwa address, so it cannot check for updates."
             updateTone = Ui.WARN
@@ -1790,9 +1810,19 @@ class MainActivity : Activity() {
                         updateTone = Ui.WARN
                     }
                     latest.versionCode > versionCode && apkUrl != null -> {
-                        updateMessage = "Update available: v${latest.versionName} (build ${latest.versionCode}). This phone has v$versionName (build $versionCode). Downloading it now."
+                        updateMessage = if (auto) {
+                            "Update available: v${latest.versionName} (build ${latest.versionCode}). This phone has v$versionName (build $versionCode). Tap Download update to upgrade."
+                        } else {
+                            "Update available: v${latest.versionName} (build ${latest.versionCode}). This phone has v$versionName (build $versionCode). Downloading it now."
+                        }
                         updateTone = Ui.GOLD
                         updateApkUrl = apkUrl
+                        if (auto) {
+                            // Automatic check: alert only — the seller taps
+                            // Download and install when ready.
+                            refreshCurrent()
+                            return@onSuccess
+                        }
                         if (screen == "updates") renderUpdates()
                         installUpdate(apkUrl)
                         return@onSuccess

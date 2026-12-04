@@ -93,6 +93,19 @@ export default function Home() {
           </a>
         </section>
 
+        <section className="mt-4 flex flex-col gap-4 rounded-2xl border border-[#d5e6dc] bg-[#eef7f1] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="flex items-center gap-3">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-[#0d6b5d] text-white"><Download className="size-5" /></span>
+            <div>
+              <p className="text-sm font-bold">Get the executor app</p>
+              <p className="mt-0.5 text-xs leading-5 text-[#5f7168]">Android app for the seller's phone — it dials USSD, sends Bulk SMS and runs automation for paid orders. Pair it from Executor phones after installing.</p>
+            </div>
+          </div>
+          <a href="/api/executor/apk" download className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#0d6b5d] px-5 text-sm font-semibold text-white hover:bg-[#0a4f46]">
+            <Download className="size-4" /> Download executor
+          </a>
+        </section>
+
         <section className="mt-12">
           <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">How it works</p>
           <h2 className="mt-2 text-xl font-semibold tracking-[-0.02em] sm:text-2xl">Three steps, one dashboard.</h2>

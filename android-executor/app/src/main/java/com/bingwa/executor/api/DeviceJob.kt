@@ -37,7 +37,9 @@ data class DeviceJob(
 data class NextJobResponse(
     val storefrontName: String,
     val job: DeviceJob?,
-    /** "SUBSCRIPTION_REQUIRED" when the seller has no active plan and no tokens. */
+    /** "SUBSCRIPTION_REQUIRED" when the seller has no active plan and no tokens;
+     *  "AUTOMATION_PAUSED" (Phase 17) while the seller has paused automation
+     *  from the website Profile page. */
     val blockedReason: String?,
     val ussdAccess: UssdAccessState?,
 ) {

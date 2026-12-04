@@ -96,6 +96,16 @@ class ExecutorService : Service() {
                     delay(pollIntervalMs())
                     continue
                 }
+                // Phase 17: the seller paused automation from the website
+                // Profile page. Say so plainly, never dial, and do not
+                // send bulk SMS either — the server already returns no
+                // batch while paused, so the idle path below stays empty.
+                if (response.job == null && response.blockedReason == "AUTOMATION_PAUSED") {
+                    releaseWakeLock()
+                    updateNotification("Automation paused from the website — resume it on your Profile page.")
+                    delay(pollIntervalMs())
+                    continue
+                }
                 val job = response.job
                 if (job == null) {
                     // No USSD job right now — use the idle poll to send any

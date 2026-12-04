@@ -34,6 +34,13 @@ export const storefronts = mysqlTable("storefronts", {
   // phonebook, and the server clears the request and stamps last synced.
   contactsSyncRequestedAt: timestamp("contactsSyncRequestedAt"),
   contactsLastSyncedAt: timestamp("contactsLastSyncedAt"),
+  // Phase 17 — Profile sign-out pauses automation. The seller pauses
+  // USSD fulfilment and Bulk SMS from the Profile page (and resumes it
+  // there); sign-in alone never re-enables it. The executor is told via
+  // GET /api/device/status and via the AUTOMATION_PAUSED blocked reason
+  // on GET /api/device/next-job.
+  automationPaused: boolean("automationPaused").default(false).notNull(),
+  automationPausedAt: timestamp("automationPausedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

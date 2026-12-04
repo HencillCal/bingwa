@@ -10,6 +10,7 @@ import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones
 import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
+import { computeSetupGuide, type SetupGuide } from "@shared/setupGuide";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -2478,6 +2479,14 @@ export async function promoteDueScheduledSalesWithDb(
         result.failed += 1;
         continue;
       }
+      // Phase 17: automation paused means the sale waits, exactly like
+      // the subscription gate — it is not failed, nothing is dialled,
+      // and it promotes when the seller resumes automation.
+      if (await isAutomationPausedWithDb(db, sale.storefrontId)) {
+        await db.update(scheduledSales).set({ blockedReason: "AUTOMATION_PAUSED", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
+        result.blocked += 1;
+        continue;
+      }
       // Phase 12 gating: no USSD access means the sale waits, it is not failed and nothing is dialled.
       const access = await getUssdAccessForStorefrontWithDb(db, sale.storefrontId, now);
       if (!access.canUseUssd) {
@@ -2930,6 +2939,9 @@ export async function nextBulkSmsBatchWithDb(
   storefrontId: number,
   limit = BULK_SMS_BATCH_SIZE,
 ): Promise<BulkSmsBatch> {
+  // Phase 17: automation paused from the Profile page means no batch —
+  // the campaign stays QUEUED/RUNNING and resumes when the seller does.
+  if (await isAutomationPausedWithDb(db, storefrontId)) return { campaign: null, recipients: [] };
   const campaigns = await db.select().from(bulkSmsCampaigns)
     .where(and(eq(bulkSmsCampaigns.storefrontId, storefrontId), inArray(bulkSmsCampaigns.status, ["QUEUED", "RUNNING"])));
   campaigns.sort((a, b) => a.id - b.id);
@@ -3325,12 +3337,18 @@ export async function authenticateDeviceToken(token: string) {
   return rows[0];
 }
 
-export async function claimNextDeviceJob(deviceLinkId: number): Promise<{ job: DeviceJob | null; blockedReason: "SUBSCRIPTION_REQUIRED" | null; ussdAccess: UssdAccess }> {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
+export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: number): Promise<{ job: DeviceJob | null; blockedReason: "SUBSCRIPTION_REQUIRED" | "AUTOMATION_PAUSED" | null; ussdAccess: UssdAccess }> {
   const linkRows = await db.select().from(deviceLinks).where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active"))).limit(1);
   const link = linkRows[0];
   if (!link) throw new Error("Device link is not active.");
+  // Phase 17: automation paused from the Profile page means no job at
+  // all — the executor must not dial while the seller has paused it.
+  // Checked before the subscription gate so a paused shop stays paused
+  // even with an active plan; the caller surfaces AUTOMATION_PAUSED.
+  if (await isAutomationPausedWithDb(db, link.storefrontId)) {
+    const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
+    return { job: null, blockedReason: "AUTOMATION_PAUSED", ussdAccess };
+  }
   // Phase 12: no active subscription and no tokens means no job at all —
   // the executor must not dial a USSD it cannot pay for. The caller
   // surfaces blockedReason (SUBSCRIPTION_REQUIRED) instead of a job.
@@ -3416,6 +3434,13 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<{ job: D
     };
   });
 }
+
+export async function claimNextDeviceJob(deviceLinkId: number): Promise<{ job: DeviceJob | null; blockedReason: "SUBSCRIPTION_REQUIRED" | "AUTOMATION_PAUSED" | null; ussdAccess: UssdAccess }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return claimNextDeviceJobWithDb(db, deviceLinkId);
+}
+
 
 // ---------------------------------------------------------------------------
 // Phase 16 — Permissions + Advanced Setup (Bingwa Auto APK port).
@@ -3552,6 +3577,131 @@ export async function listDevicePermissionStates(userId: number) {
   return listDevicePermissionStatesWithDb(db, access.storefront.id);
 }
 
+// ---------------------------------------------------------------------------
+// Phase 17 — Support & Help + Profile (Bingwa Auto APK port).
+//
+// The APK's Profile screen signs out and pauses automation; the repo's
+// sign-out used to end only the web session while the executor kept
+// dialling on its pairing token. The pause is a persisted flag on the
+// storefront, checked everywhere automation is handed out:
+// claimNextDeviceJob (USSD), nextBulkSmsBatchWithDb (Bulk SMS) and
+// promoteDueScheduledSalesWithDb (scheduled sales stay PENDING while
+// paused — they are never failed or cancelled by a pause). Resuming is
+// an explicit action on the Profile page (or the Dashboard banner);
+// signing back in alone never re-enables automation, so a seller who
+// signed out on a shared computer does not silently restart dialling.
+// The header's generic "Sign out" still ends only the session; only the
+// Profile page's "Sign out & pause automation" sets the flag — see
+// docs/phases/PHASE-17-SUPPORT-PROFILE.md.
+// ---------------------------------------------------------------------------
+
+export async function isAutomationPausedWithDb(db: Database, storefrontId: number): Promise<boolean> {
+  const rows = await db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1);
+  return Boolean(rows[0]?.automationPaused);
+}
+
+export type SellerProfile = {
+  user: { name: string | null; email: string | null };
+  storefront: {
+    id: number;
+    name: string;
+    slug: string;
+    contactEmail: string | null;
+    supportPhone: string | null;
+    tillNumber: string | null;
+    c2bShortcode: string | null;
+    status: string;
+    automationPaused: boolean;
+    automationPausedAt: Date | null;
+  };
+  activeDeviceCount: number;
+};
+
+export async function getSellerProfileWithDb(db: Database, storefrontId: number, userId: number): Promise<SellerProfile> {
+  const [storefrontRows, userRows, links] = await Promise.all([
+    db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1),
+    db.select().from(users).where(eq(users.id, userId)).limit(1),
+    db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)),
+  ]);
+  const storefront = storefrontRows[0];
+  if (!storefront) throw new Error("Storefront was not found.");
+  const user = userRows[0];
+  return {
+    user: { name: user?.name ?? null, email: user?.email ?? null },
+    storefront: {
+      id: storefront.id,
+      name: storefront.name,
+      slug: storefront.slug,
+      contactEmail: storefront.contactEmail ?? null,
+      supportPhone: storefront.supportPhone ?? null,
+      tillNumber: storefront.tillNumber ?? null,
+      c2bShortcode: storefront.c2bShortcode ?? null,
+      status: storefront.status,
+      automationPaused: Boolean(storefront.automationPaused),
+      automationPausedAt: storefront.automationPausedAt ?? null,
+    },
+    activeDeviceCount: links.filter(link => link.status === "active").length,
+  };
+}
+
+export async function getSellerProfile(userId: number): Promise<SellerProfile> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return getSellerProfileWithDb(db, access.storefront.id, userId);
+}
+
+export async function setAutomationPausedWithDb(
+  db: Database,
+  storefrontId: number,
+  paused: boolean,
+  now = new Date(),
+): Promise<{ automationPaused: boolean; automationPausedAt: Date | null }> {
+  await db.update(storefronts).set({
+    automationPaused: paused,
+    automationPausedAt: paused ? now : null,
+  }).where(eq(storefronts.id, storefrontId));
+  return { automationPaused: paused, automationPausedAt: paused ? now : null };
+}
+
+export async function setAutomationPaused(userId: number, paused: boolean): Promise<{ automationPaused: boolean; automationPausedAt: Date | null }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return setAutomationPausedWithDb(db, access.storefront.id, paused);
+}
+
+export async function getSetupGuideWithDb(db: Database, storefrontId: number): Promise<SetupGuide> {
+  const [storefrontRows, links, offers, ussdAccess] = await Promise.all([
+    db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1),
+    db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)),
+    db.select().from(sellerOffers).where(eq(sellerOffers.storefrontId, storefrontId)),
+    getUssdAccessForStorefrontWithDb(db, storefrontId),
+  ]);
+  const storefront = storefrontRows[0];
+  if (!storefront) throw new Error("Storefront was not found.");
+  const reported = links
+    .filter(link => link.permissionStateUpdatedAt)
+    .sort((a, b) => new Date(b.permissionStateUpdatedAt!).getTime() - new Date(a.permissionStateUpdatedAt!).getTime());
+  const latestState = reported.length > 0 ? parseDevicePermissionState(reported[0].permissionState) : null;
+  return computeSetupGuide({
+    executorPaired: links.some(link => link.status === "active"),
+    permissionsReported: reported.length > 0,
+    accessibilityGranted: latestState?.accessibility ?? null,
+    catalogueCount: offers.length,
+    canUseUssd: ussdAccess.canUseUssd,
+    c2bShortcodeSet: Boolean(storefront.c2bShortcode?.trim()),
+    tillSet: Boolean(storefront.tillNumber?.trim()),
+  });
+}
+
+export async function getSetupGuide(userId: number): Promise<SetupGuide> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await requireSellerStorefront(userId);
+  return getSetupGuideWithDb(db, access.storefront.id);
+}
+
 export type DeviceJobReport = {
   status: "DELIVERED" | "FAILED" | "UNKNOWN";
   message: string | null;
@@ -3683,6 +3833,10 @@ export async function getDeviceStatus(deviceLinkId: number) {
     // /api/device/contacts-sync.
     contactsSyncRequested: Boolean(storefront.contactsSyncRequestedAt),
     contactsLastSyncedAt: storefront.contactsLastSyncedAt ?? null,
+    // Phase 17 — the executor shows "Automation paused" and stops
+    // claiming jobs while the seller has paused automation from the
+    // Profile page; sign-in alone never clears this.
+    automationPaused: Boolean(storefront.automationPaused),
     // Phase 16 — the executor reads its shop's Advanced Setup settings
     // from this status (USSD timeout, SIM, speed, delay after payment,
     // keep screen on) and applies them on the phone.

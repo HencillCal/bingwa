@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { format } from "date-fns";
-import { ArrowRight, Coins, CreditCard, ExternalLink, Layers, Package, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet } from "lucide-react";
+import { ArrowRight, Coins, CreditCard, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -19,6 +19,7 @@ const shortcuts = [
   { href: "/seller/shop", icon: Store, title: "Packages", body: "Packages, plan cards and what customers see on your public shop page." },
   { href: "/seller/qr", icon: QrCode, title: "Shop QR code", body: "Print or share a QR code that opens your shop for customers." },
   { href: "/seller/profile", icon: UserRound, title: "Profile", body: "Your shop name, contact email, support phone and how customers reach you." },
+  { href: "/seller/support", icon: Headphones, title: "Support & Help", body: "FAQs written from how Bingwa works, a setup guide that checks your shop, and WhatsApp support." },
 ];
 
 const statusLabels: Record<string, string> = { draft: "Draft — not taking orders", open: "Open and accepting orders", paused: "Paused" };
@@ -30,6 +31,19 @@ export default function SellerDashboard() {
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const summaryQuery = trpc.seller.operations.summary.useQuery(undefined, { enabled: isSeller });
   const subscriptionQuery = trpc.seller.subscription.status.useQuery(undefined, { enabled: isSeller });
+  // Phase 17 — Support & Help + Profile. The setup guide banner is
+  // dismissible per browser; the paused banner is not — automation stays
+  // paused until the seller explicitly resumes it.
+  const profileQuery = trpc.seller.profile.get.useQuery(undefined, { enabled: isSeller });
+  const setupGuideQuery = trpc.seller.profile.setupGuide.useQuery(undefined, { enabled: isSeller });
+  const resumeMutation = trpc.seller.profile.setAutomationPaused.useMutation({ onSuccess: () => profileQuery.refetch() });
+  const [setupBannerDismissed, setSetupBannerDismissed] = useState(() => {
+    try { return localStorage.getItem("bingwa-setup-banner-dismissed") === "1"; } catch { return false; }
+  });
+  const dismissSetupBanner = () => {
+    setSetupBannerDismissed(true);
+    try { localStorage.setItem("bingwa-setup-banner-dismissed", "1"); } catch { /* private mode — banner returns next visit */ }
+  };
   const [overviewTimeFilter, setOverviewTimeFilter] = useState<TransactionTimeFilter>("LAST_7_DAYS");
   const overviewQuery = trpc.seller.dashboardOverview.useQuery({ timeFilter: overviewTimeFilter }, { enabled: isSeller });
 
@@ -51,6 +65,44 @@ export default function SellerDashboard() {
       <Metric icon={<Store className="size-4" />} label="Orders" value={String(summaryQuery.data?.orderCount ?? 0)} />
       <Metric icon={<span className="text-sm font-bold">KES</span>} label="Payment records" value={String(summaryQuery.data?.paymentCount ?? 0)} />
     </section>
+
+    {/* Phase 17 — automation paused (Profile sign-out). Not dismissible:
+        USSD jobs and Bulk SMS stay paused until the seller resumes them.
+        Signing back in alone never clears this. */}
+    {profileQuery.data?.storefront.automationPaused && <section className="mt-4 rounded-3xl border border-[#f0d9a8] bg-[#fffaf0] p-6 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-lg font-bold">Automation is paused</p>
+          <p className="mt-1 text-sm text-[#66736f]">The executor claims no USSD jobs and sends no Bulk SMS batches. Scheduled sales stay scheduled — they do not promote while paused.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={resumeMutation.isPending} onClick={() => resumeMutation.mutate({ paused: false })} className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58] disabled:opacity-60"><Play className="size-4" /> Resume automation</button>
+          <Link href="/seller/profile" className="inline-flex items-center gap-2 rounded-full border border-[#b9d6c4] px-4 py-2 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Profile</Link>
+        </div>
+      </div>
+    </section>}
+
+    {/* Phase 17 — guided-setup banner (Support & Help). Shows the live
+        step count and the first unfinished step; dismissible, and hidden
+        entirely once every step is done. */}
+    {!setupBannerDismissed && setupGuideQuery.data && !setupGuideQuery.data.allDone && <section className="mt-4 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-lg font-bold">Finish setting up your shop</p>
+          <p className="mt-1 text-sm text-[#66736f]">
+            {setupGuideQuery.data.doneCount} of {setupGuideQuery.data.totalCount} steps done
+            {(() => {
+              const next = setupGuideQuery.data.steps.find(step => step.status !== "done");
+              return next ? ` — next: ${next.title}.` : ".";
+            })()}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link href="/seller/support" className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58]">Open setup guide <ArrowRight className="size-4" /></Link>
+          <button type="button" aria-label="Dismiss setup banner" onClick={dismissSetupBanner} className="grid size-9 place-items-center rounded-full text-[#7b8a85] hover:bg-[#f3f5f4]"><X className="size-4" /></button>
+        </div>
+      </div>
+    </section>}
 
     {/* Phase 12 — subscription badge: active plan + expiry, token balance, or the expired/no-subscription warning. */}
     <section className={`mt-4 rounded-3xl border p-6 shadow-sm ${subscriptionQuery.data && !subscriptionQuery.data.canUseUssd ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>

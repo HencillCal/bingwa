@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Mail, MapPin, Phone, Save, ShieldCheck, Smartphone, Store } from "lucide-react";
+import { format } from "date-fns";
+import { LogOut, Mail, MapPin, Pause, Phone, Play, Save, ShieldCheck, Smartphone, Store } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,24 @@ export default function SellerProfile() {
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const storefrontMutation = trpc.seller.storefront.update.useMutation({ onSuccess: () => dashboardQuery.refetch() });
   const securityQuery = trpc.seller.security.status.useQuery();
+  // Phase 17 — automation pause. The flag lives on the storefront: while
+  // it is set, the executor claims no USSD jobs and sends no Bulk SMS
+  // batches, and scheduled sales stay pending instead of promoting.
+  // Signing back in never clears it; only Resume here (or the dashboard
+  // banner) does.
+  const profileQuery = trpc.seller.profile.get.useQuery(undefined, { enabled: isSeller });
+  const pauseMutation = trpc.seller.profile.setAutomationPaused.useMutation({ onSuccess: () => profileQuery.refetch() });
+  const [signingOutPaused, setSigningOutPaused] = useState(false);
+  const signOutAndPause = async () => {
+    setSigningOutPaused(true);
+    try {
+      await pauseMutation.mutateAsync({ paused: true });
+      await auth.logout();
+      window.location.href = "/login";
+    } catch {
+      setSigningOutPaused(false);
+    }
+  };
   const setPasswordMutation = trpc.seller.security.setPassword.useMutation({
     onSuccess: () => { securityQuery.refetch(); setPasswordSaved(true); setCurrentPassword(""); setNewPassword(""); },
   });
@@ -73,6 +92,29 @@ export default function SellerProfile() {
       </section>
 
       <div className="grid content-start gap-6">
+        {/* Phase 17 — automation pause (Bingwa Auto APK port). The APK's
+            Profile sign-out pauses automation; the repo's sign-out used to
+            end only the web session while the executor kept dialling. */}
+        <section className={`rounded-3xl border p-6 shadow-sm ${profileQuery.data?.storefront.automationPaused ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Pause className="size-4 text-[#0aa468]" /> Automation</h2>
+          {profileQuery.isLoading
+            ? <p className="mt-2 text-sm text-[#8a9791]">Loading automation state…</p>
+            : profileQuery.data && <>
+              <p className="mt-2 text-sm leading-6 text-[#66736f]">
+                {profileQuery.data.storefront.automationPaused
+                  ? `Paused${profileQuery.data.storefront.automationPausedAt ? ` since ${format(new Date(profileQuery.data.storefront.automationPausedAt), "EEE d MMM, HH:mm")}` : ""} — the executor claims no USSD jobs and sends no Bulk SMS batches. Scheduled sales stay scheduled; they simply do not promote while paused.`
+                  : "Running — the executor claims USSD jobs and sends queued Bulk SMS batches."}
+              </p>
+              <div className="mt-4 grid gap-3">
+                {profileQuery.data.storefront.automationPaused
+                  ? <Button disabled={pauseMutation.isPending} onClick={() => pauseMutation.mutate({ paused: false })} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Play className="size-4" /> Resume automation</Button>
+                  : <Button disabled={pauseMutation.isPending} onClick={() => pauseMutation.mutate({ paused: true })} className="rounded-full border border-[#b9d6c4] bg-white text-[#0d6b5d] hover:bg-[#eef7f1]"><Pause className="size-4" /> Pause automation</Button>}
+                <Button disabled={signingOutPaused || pauseMutation.isPending} onClick={signOutAndPause} className="rounded-full bg-[#b34037] text-white hover:bg-[#9a3227]"><LogOut className="size-4" /> {signingOutPaused ? "Signing out…" : "Sign out & pause automation"}</Button>
+              </div>
+              <p className="mt-3 text-xs leading-5 text-[#7b8a85]">Signing back in does not resume automation — only Resume here (or the dashboard banner) does. The menu's plain Sign out ends only your web session and leaves automation as it is.</p>
+              {pauseMutation.error && <p className="mt-2 text-xs text-[#b14e38]">{pauseMutation.error.message}</p>}
+            </>}
+        </section>
         <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6">
           <h2 className="inline-flex items-center gap-2 text-lg font-bold"><ShieldCheck className="size-4 text-[#0aa468]" /> Account security</h2>
           <p className="mt-2 text-sm leading-6 text-[#66736f]">A password confirms sensitive actions, including editing or removing a paired executor phone.</p>

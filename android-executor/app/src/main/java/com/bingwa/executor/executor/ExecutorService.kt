@@ -15,6 +15,8 @@ import com.bingwa.executor.R
 import com.bingwa.executor.api.DeviceApi
 import com.bingwa.executor.api.DeviceApiAuthException
 import com.bingwa.executor.api.DeviceApiException
+import com.bingwa.executor.sim.SimLines
+import com.bingwa.executor.sms.BulkSmsSender
 import com.bingwa.executor.ussd.UssdController
 import com.bingwa.executor.ussd.UssdResult
 import kotlinx.coroutines.CancellationException
@@ -30,12 +32,14 @@ class ExecutorService : Service() {
     private var loopJob: Job? = null
     private lateinit var api: DeviceApi
     private lateinit var ussd: UssdController
+    private lateinit var sms: BulkSmsSender
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
         api = DeviceApi(this)
         ussd = UssdController(this)
+        sms = BulkSmsSender(this, api, SimLines(this))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -78,6 +82,9 @@ class ExecutorService : Service() {
                 }
                 val job = response.job
                 if (job == null) {
+                    // No USSD job right now — use the idle poll to send any
+                    // queued bulk SMS, then wait for the next poll.
+                    sendBulkSmsBatch()
                     releaseWakeLock()
                     delay(POLL_IDLE_MS)
                     continue
@@ -91,6 +98,9 @@ class ExecutorService : Service() {
                 }
                 api.report(job.attemptKey, status, message, receipt)
                 updateNotification("Order ${job.orderReference}: $status")
+                // A delivered/failed job does not block bulk SMS: send one
+                // queued batch (20 recipients) before the next poll.
+                sendBulkSmsBatch()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DeviceApiAuthException) {
@@ -111,6 +121,26 @@ class ExecutorService : Service() {
 
     private fun extractReceipt(message: String): String? =
         Regex("\\b[A-Z0-9]{8,12}\\b").find(message)?.value
+
+    /**
+     * Phase 14 — Bulk SMS. Fetch one queued batch (at most 20 recipients)
+     * and send it from this phone. Never throws and never blocks the USSD
+     * loop: every failure is swallowed here (per-recipient failures are
+     * reported to the server by BulkSmsSender), and bulk SMS is not gated
+     * on a subscription — only USSD execution is.
+     */
+    private suspend fun sendBulkSmsBatch() {
+        val batch = try {
+            api.nextBulkSms()
+        } catch (error: Exception) {
+            return
+        }
+        val campaign = batch.campaign ?: return
+        if (batch.recipients.isEmpty()) return
+        updateNotification("Bulk SMS #${campaign.id}: sending ${batch.recipients.size} messages…")
+        runCatching { sms.sendBatch(batch) }
+        updateNotification("Bulk SMS #${campaign.id}: batch sent — see the website for results.")
+    }
 
     private fun acquireWakeLock() {
         if (wakeLock?.isHeld == true) return

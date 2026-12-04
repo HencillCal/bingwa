@@ -104,6 +104,44 @@ class DeviceApi(context: Context) {
         }
     }
 
+    /**
+     * Phase 14 — Bulk SMS. Fetches the next batch (at most 20 recipients)
+     * of the oldest queued campaign, or a batch with a null campaign when
+     * nothing is queued. The server marks the campaign RUNNING when the
+     * first batch is handed out.
+     */
+    fun nextBulkSms(): BulkSmsBatch {
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/next-bulk-sms")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) throw DeviceApiException(errorMessage(body) ?: "Bulk SMS batch failed with HTTP ${response.code}.")
+            return BulkSmsBatch.fromJson(JSONObject(body))
+        }
+    }
+
+    /** Phase 14 — Bulk SMS. Reports one recipient outcome. Safe to retry: the server ignores duplicates. */
+    fun reportBulkSms(campaignId: Int, phone: String, status: String, error: String?) {
+        val payload = JSONObject()
+            .put("campaignId", campaignId)
+            .put("phone", phone)
+            .put("status", status)
+            .put("error", error ?: JSONObject.NULL)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/bulk-sms-report")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Bulk SMS report failed with HTTP ${response.code}.")
+        }
+    }
+
     fun reportLine(phoneNumber: String, simLabel: String?) {
         val payload = JSONObject()
             .put("phoneNumber", phoneNumber)
@@ -272,6 +310,42 @@ data class RecentAttempt(
     val status: String,
     val updatedAt: String?,
 )
+
+data class BulkSmsCampaign(
+    val id: Int,
+    val message: String,
+    val simSlot: String,
+)
+
+data class BulkSmsRecipientItem(
+    val id: Int,
+    val phone: String,
+)
+
+data class BulkSmsBatch(
+    val campaign: BulkSmsCampaign?,
+    val recipients: List<BulkSmsRecipientItem>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): BulkSmsBatch {
+            val campaignJson = json.optJSONObject("campaign")
+            val campaign = if (campaignJson == null) null else BulkSmsCampaign(
+                id = campaignJson.optInt("id"),
+                message = campaignJson.optString("message"),
+                simSlot = campaignJson.optString("simSlot").takeIf { it.isNotBlank() } ?: "AUTO",
+            )
+            val recipients = mutableListOf<BulkSmsRecipientItem>()
+            val array = json.optJSONArray("recipients")
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    recipients.add(BulkSmsRecipientItem(id = item.optInt("id"), phone = item.optString("phone")))
+                }
+            }
+            return BulkSmsBatch(campaign = campaign, recipients = recipients)
+        }
+    }
+}
 
 data class DeviceContact(
     val phone: String,

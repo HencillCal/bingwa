@@ -95,19 +95,18 @@ async function requestJson(fetchImpl: typeof fetch, url: string, init: RequestIn
   const body = await response.text();
   let parsed: unknown = {};
   try { parsed = body ? JSON.parse(body) : {}; } catch { parsed = {}; }
-  if (!response.ok) throw new Error(`Daraja sandbox request failed with HTTP ${response.status}.`);
+  if (!response.ok) throw new Error(`Daraja request failed with HTTP ${response.status}.`);
   return parsed as Record<string, unknown>;
 }
 
 export async function getDarajaAccessToken(config: DarajaConfig, fetchImpl: typeof fetch = fetch) {
-  if (config.environment !== "sandbox") throw new Error("Production Daraja is disabled in Phase 7.");
   const basic = Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString("base64");
   const body = await requestJson(fetchImpl, `${baseUrl(config)}/oauth/v1/generate?grant_type=client_credentials`, {
     method: "GET",
     headers: { Authorization: `Basic ${basic}` },
   });
   const token = typeof body.access_token === "string" ? body.access_token : "";
-  if (!token) throw new Error("Daraja sandbox OAuth did not return an access token.");
+  if (!token) throw new Error("Daraja OAuth did not return an access token.");
   return token;
 }
 
@@ -119,7 +118,6 @@ export async function initiateDarajaStkPush(input: {
   fetchImpl?: typeof fetch;
   at?: Date;
 }) {
-  if (input.config.environment !== "sandbox") throw new Error("Production Daraja is disabled in Phase 7.");
   const fetchImpl = input.fetchImpl ?? fetch;
   const token = await getDarajaAccessToken(input.config, fetchImpl);
   const body = await requestJson(fetchImpl, `${baseUrl(input.config)}/mpesa/stkpush/v1/processrequest`, {
@@ -175,7 +173,6 @@ export async function registerDarajaC2bUrls(input: {
   validationUrl: string;
   fetchImpl?: typeof fetch;
 }) {
-  if (input.config.environment !== "sandbox") throw new Error("Production Daraja is disabled until payments are authorized.");
   const fetchImpl = input.fetchImpl ?? fetch;
   const token = await getDarajaAccessToken(input.config, fetchImpl);
   const body = await requestJson(fetchImpl, `${baseUrl(input.config)}/mpesa/c2b/v1/registerurl`, {

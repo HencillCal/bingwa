@@ -248,6 +248,7 @@ class MainActivity : Activity() {
         list.addView(drawerItem("Home", "home", Ui.GREEN))
         list.addView(drawerItem("Setup checklist", "checklist", Ui.GREEN))
         list.addView(drawerItem("Online Store", "web:/seller/dashboard", Ui.GREEN))
+        list.addView(drawerItem("Subscription", "web:/seller/subscription", Ui.GREEN))
         list.addView(drawerItem("Data plans", "plans", Ui.GREEN))
         list.addView(drawerItem("Till & payments", "web:/seller/till", Ui.GREEN))
         list.addView(drawerItem("Your shop", "web:/seller/shop", Ui.GREEN))
@@ -369,6 +370,7 @@ class MainActivity : Activity() {
                 "/login" -> "Sign in"
                 "/signup" -> "Create account"
                 "/seller/dashboard" -> "Online store"
+                "/seller/subscription" -> "Subscription"
                 "/seller/plans" -> "Data plans"
                 "/seller/till" -> "Till & payments"
                 "/seller/shop" -> "Your shop"
@@ -447,6 +449,13 @@ class MainActivity : Activity() {
                 Ui.DANGER,
                 "Turn on",
             ) { promptAccessibility() }
+            // Phase 12: the server reports no active plan and no tokens.
+            status?.ussdAccess?.canUseUssd == false -> bannerCard(
+                "Subscription required",
+                "USSD automation is paused — subscribe or buy tokens to sell again.",
+                Ui.GOLD,
+                "Subscribe",
+            ) { show("web:/seller/subscription") }
             statusError != null -> bannerCard(
                 "Cannot reach Bingwa",
                 statusError ?: "Check your connection and try again.",
@@ -542,6 +551,17 @@ class MainActivity : Activity() {
         card.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(14)
         })
+        // Phase 12: subscription/token state as last reported by the server.
+        snapshot?.ussdAccess?.let { access ->
+            card.addView(Ui.text(
+                this,
+                if (!access.canUseUssd) "Subscription required — USSD is paused"
+                else if (access.activeSubscriptionExpiresAt != null) "Subscription active · ${access.tokenBalance} tokens in balance"
+                else "${access.tokenBalance} tokens in balance",
+                12f,
+                if (!access.canUseUssd) Ui.DANGER else Ui.MUTED,
+            ).apply { setPadding(0, dp(10), 0, 0) })
+        }
         val footer = Ui.row(this)
         val detail = when {
             !api.isConfigured -> "Not paired yet"
@@ -1091,6 +1111,24 @@ class MainActivity : Activity() {
     // -------------------------------------------------------------- console
 
     private fun renderConsole() {
+        // Phase 12: Quick Dial is disabled while the seller has no active
+        // plan and no tokens. The server also returns no jobs in that
+        // state, so this is the on-device half of the same gate.
+        val access = status?.ussdAccess
+        if (access != null && !access.canUseUssd) {
+            setScreen(page {
+                val card = Ui.card(this@MainActivity)
+                card.addView(Ui.text(this@MainActivity, "Subscription required", 16f, Ui.TEXT, bold = true))
+                card.addView(Ui.text(this@MainActivity, "Quick Dial is disabled until you subscribe. Buy a daily, weekly or monthly plan, or a token pack — USSD runs again as soon as payment is confirmed.", 12.5f, Ui.MUTED))
+                card.addView(Ui.action(this@MainActivity, "Subscribe").apply {
+                    setOnClickListener { show("web:/seller/subscription") }
+                }, buttonParams())
+                addView(card)
+            })
+            updateHeader()
+            return
+        }
+        if (access == null && api.isConfigured) refreshStatus()
         setScreen(page {
             val card = Ui.card(this@MainActivity)
             card.addView(Ui.text(this@MainActivity, "Send a USSD code", 16f, Ui.TEXT, bold = true))
@@ -1825,6 +1863,7 @@ class MainActivity : Activity() {
             "updates" -> renderUpdates()
             "device" -> renderDevice()
             "plans" -> renderPlans()
+            "console" -> renderConsole()
             "profile" -> renderProfile()
             "settings" -> renderSettings()
             "web" -> if (webRoute == "/login" || webRoute == "/signup") renderWeb()

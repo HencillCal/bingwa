@@ -256,6 +256,8 @@ data class DeviceStatus(
     val delivered: Int,
     val failed: Int,
     val recent: List<RecentAttempt>,
+    /** Phase 12 — subscription/token state, null until the server reports it. */
+    val ussdAccess: UssdAccessState?,
 ) {
     companion object {
         fun fromJson(json: JSONObject): DeviceStatus {
@@ -283,6 +285,7 @@ data class DeviceStatus(
                 delivered = counts?.optInt("delivered") ?: 0,
                 failed = counts?.optInt("failed") ?: 0,
                 recent = recent,
+                ussdAccess = json.optJSONObject("ussdAccess")?.let(UssdAccessState::fromJson),
             )
         }
     }

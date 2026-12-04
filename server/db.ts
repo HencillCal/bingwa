@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users } from "../drizzle/schema";
+import { backgroundJobs, c2bCallbacks, catalogueProducts, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
+import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
   exportSignatureToExternal,
@@ -89,6 +90,235 @@ export async function getSellerSettlement(userId: number, publicId: string) {
   const access = await requireSellerStorefront(userId);
   const service = await billingService();
   return service.getSettlement(access.storefront.id, publicId);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 12 — Buying Tokens / Subscriptions (Bingwa Auto APK port).
+//
+// USSD plans are bought with Daraja STK Push and activated only from a
+// verified Daraja callback — never from a client-reported success, and
+// never from the APK's airtime-transfer flow, which has no Daraja callback
+// for the server to verify (see docs/phases/PHASE-12-TOKEN-BUYING.md).
+// Prices come from shared/ussdPlans.ts (server-side price authority).
+// These "USSD tokens" are unrelated to platform-billing token credit
+// (server/billing.ts: KES 5/order, admin top-up); the balances never mix.
+
+export type UssdAccess = {
+  canUseUssd: boolean;
+  accessReason: UssdAccessReason;
+  activeSubscription: { planCode: "DAILY" | "WEEKLY" | "MONTHLY"; startsAt: Date; expiresAt: Date } | null;
+  tokenBalance: number;
+};
+
+export async function getUssdAccessForStorefrontWithDb(db: Database, storefrontId: number, now = new Date()): Promise<UssdAccess> {
+  const [subscriptionRows, balanceRows] = await Promise.all([
+    db.select().from(ussdSubscriptions).where(and(eq(ussdSubscriptions.storefrontId, storefrontId), eq(ussdSubscriptions.status, "ACTIVE"))).orderBy(desc(ussdSubscriptions.expiresAt)).limit(1),
+    db.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, storefrontId)).limit(1),
+  ]);
+  const subscription = subscriptionRows[0];
+  const activeSubscription = subscription && subscription.expiresAt.getTime() > now.getTime()
+    ? { planCode: subscription.planCode, startsAt: subscription.startsAt, expiresAt: subscription.expiresAt }
+    : null;
+  const tokenBalance = Math.max(0, Number(balanceRows[0]?.balance ?? 0));
+  const accessReason = ussdAccessReason({ activeSubscriptionExpiresAt: activeSubscription?.expiresAt ?? null, tokenBalance }, now);
+  return { canUseUssd: accessReason !== "SUBSCRIPTION_REQUIRED", accessReason, activeSubscription, tokenBalance };
+}
+
+export async function getUssdSubscriptionStatusWithDb(db: Database, storefrontId: number, now = new Date()) {
+  const access = await getUssdAccessForStorefrontWithDb(db, storefrontId, now);
+  const purchaseRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.storefrontId, storefrontId)).orderBy(desc(ussdPurchases.createdAt)).limit(20);
+  return {
+    plans: USSD_PLANS,
+    activeSubscription: access.activeSubscription,
+    tokenBalance: access.tokenBalance,
+    canUseUssd: access.canUseUssd,
+    accessReason: access.accessReason,
+    purchases: purchaseRows.map(purchase => ({
+      id: purchase.id,
+      kind: purchase.kind,
+      planCode: purchase.planCode,
+      amountKes: purchase.amountKes,
+      tokensGranted: purchase.tokensGranted,
+      status: purchase.status,
+      phone: maskPhone(purchase.phone),
+      receipt: purchase.receipt,
+      resultDescription: purchase.resultDescription,
+      createdAt: purchase.createdAt,
+      paidAt: purchase.paidAt,
+    })),
+  };
+}
+
+export async function getUssdSubscriptionStatus(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getUssdSubscriptionStatusWithDb(db, access.storefront.id);
+}
+
+type UssdStkPush = (input: { amountKes: number; payingPhone: string; reference: string }) => Promise<{
+  merchantRequestId: string | null;
+  checkoutRequestId: string | null;
+  responseCode: string | null;
+  responseDescription: string | null;
+  customerMessage: string | null;
+}>;
+
+export async function buyUssdPlanWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { planCode: UssdPlanCode; phone: string },
+  deps: { stkPush?: UssdStkPush; now?: Date } = {},
+) {
+  const plan = ussdPlanByCode(input.planCode);
+  if (!plan) throw new Error("Choose a subscription plan or token pack.");
+  const payingPhone = normalizeKenyanPhone(input.phone);
+  const inserted = await db.insert(ussdPurchases).values({
+    storefrontId,
+    kind: plan.kind,
+    planCode: plan.code,
+    amountKes: plan.amountKes,
+    tokensGranted: plan.tokensGranted ?? 0,
+    status: "PENDING",
+    phone: payingPhone,
+  });
+  const purchaseId = Number(inserted[0].insertId);
+  const reference = `ussd-${purchaseId}`;
+  const stkPush: UssdStkPush = deps.stkPush ?? (async args => {
+    const config = getDarajaConfig();
+    if (!config || config.environment !== "sandbox") throw new Error("Daraja sandbox credentials are not configured.");
+    return initiateDarajaStkPush({ config, amountKes: args.amountKes, payingPhone: args.payingPhone, reference: args.reference });
+  });
+  let response: Awaited<ReturnType<UssdStkPush>>;
+  try {
+    response = await stkPush({ amountKes: plan.amountKes, payingPhone, reference });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "STK Push could not be sent.";
+    await db.update(ussdPurchases).set({ status: "FAILED", resultDescription: message.slice(0, 255) }).where(eq(ussdPurchases.id, purchaseId));
+    return { purchaseId, status: "FAILED" as const, checkoutRequestId: null, message };
+  }
+  const accepted = response.responseCode === "0" && Boolean(response.checkoutRequestId);
+  await db.update(ussdPurchases).set({
+    status: accepted ? "PENDING" : "FAILED",
+    darajaMerchantRequestId: response.merchantRequestId,
+    darajaCheckoutRequestId: response.checkoutRequestId,
+    resultDescription: (response.responseDescription ?? response.customerMessage ?? "").slice(0, 255) || null,
+  }).where(eq(ussdPurchases.id, purchaseId));
+  return {
+    purchaseId,
+    status: accepted ? "PENDING" as const : "FAILED" as const,
+    checkoutRequestId: response.checkoutRequestId,
+    message: response.customerMessage ?? response.responseDescription ?? (accepted ? "Confirm the M-Pesa prompt on your phone." : "Daraja did not accept the payment request."),
+  };
+}
+
+export async function buyUssdPlan(userId: number, input: { planCode: UssdPlanCode; phone: string }) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return buyUssdPlanWithDb(db, access.storefront.id, input);
+}
+
+export async function applyUssdPurchaseCallback(callback: DarajaCallback) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return applyUssdPurchaseCallbackWithDb(db, callback);
+}
+
+export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: DarajaCallback, now = new Date()) {
+  const purchaseRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.darajaCheckoutRequestId, callback.checkoutRequestId)).limit(1);
+  const purchase = purchaseRows[0];
+  if (!purchase) return { status: "UNKNOWN_REFERENCE" as const, acknowledged: true };
+  if (purchase.status === "PAID" || purchase.status === "FAILED" || purchase.status === "CANCELLED") {
+    // Duplicate callback: the purchase was already settled once. Never
+    // activate or credit twice.
+    return { status: "DUPLICATE" as const, acknowledged: true, purchaseId: purchase.id };
+  }
+  let callbackPhone: string | null = null;
+  if (callback.phone) {
+    try { callbackPhone = normalizeKenyanPhone(callback.phone); } catch { callbackPhone = null; }
+  }
+  const verifiedSuccess = callback.resultCode === 0
+    && Boolean(callback.receipt)
+    && callback.amountKes === purchase.amountKes
+    && callbackPhone === purchase.phone;
+  if (!verifiedSuccess) {
+    const reason = callback.resultCode === 0
+      ? "Daraja callback did not match this purchase (amount, phone or receipt); nothing was activated."
+      : callback.resultDescription;
+    await db.update(ussdPurchases).set({ status: "FAILED", resultDescription: reason.slice(0, 255), darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId }).where(eq(ussdPurchases.id, purchase.id));
+    return { status: "FAILED" as const, acknowledged: true, purchaseId: purchase.id };
+  }
+  const plan = ussdPlanByCode(purchase.planCode);
+  if (!plan) throw new Error("Purchase references an unknown plan.");
+  return db.transaction(async tx => {
+    await tx.update(ussdPurchases).set({
+      status: "PAID",
+      paidAt: now,
+      receipt: callback.receipt,
+      resultDescription: callback.resultDescription.slice(0, 255),
+      darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId,
+    }).where(eq(ussdPurchases.id, purchase.id));
+    if (plan.kind === "TIME") {
+      const currentRows = await tx.select().from(ussdSubscriptions).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE"))).orderBy(desc(ussdSubscriptions.expiresAt)).limit(1);
+      const current = currentRows[0];
+      const currentExpiresAt = current && current.expiresAt.getTime() > now.getTime() ? current.expiresAt : null;
+      const window = computeSubscriptionWindow(plan, now, currentExpiresAt);
+      await tx.update(ussdSubscriptions).set({ status: "EXPIRED" }).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE")));
+      await tx.insert(ussdSubscriptions).values({
+        storefrontId: purchase.storefrontId,
+        planCode: plan.code as "DAILY" | "WEEKLY" | "MONTHLY",
+        ussdPurchaseId: purchase.id,
+        startsAt: window.startsAt,
+        expiresAt: window.expiresAt,
+        status: "ACTIVE",
+      });
+      return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TIME" as const, planCode: plan.code, tokensCredited: 0, startsAt: window.startsAt, expiresAt: window.expiresAt } };
+    }
+    const tokens = plan.tokensGranted ?? 0;
+    const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, purchase.storefrontId)).limit(1);
+    const balanceRow = balanceRows[0];
+    if (balanceRow) {
+      await tx.update(ussdTokenBalances).set({ balance: Number(balanceRow.balance) + tokens }).where(eq(ussdTokenBalances.id, balanceRow.id));
+    } else {
+      await tx.insert(ussdTokenBalances).values({ storefrontId: purchase.storefrontId, balance: tokens });
+    }
+    return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TOKENS" as const, planCode: plan.code, tokensCredited: tokens, startsAt: null, expiresAt: null } };
+  });
+}
+
+/**
+ * Debit one USSD token for a delivered execution, unless a time
+ * subscription covered it. Idempotent per attemptKey: a retried report
+ * never debits twice. Returns the debit actually made (0 when the
+ * subscription covered it, or when there was nothing to debit from).
+ */
+export async function debitUssdTokenForAttemptWithDb(db: Database, storefrontId: number, attemptKey: string, now = new Date()) {
+  const existingRows = await db.select().from(ussdTokenDebits).where(eq(ussdTokenDebits.attemptKey, attemptKey)).limit(1);
+  if (existingRows[0]) {
+    return { reused: true as const, tokensDebited: existingRows[0].tokensDebited, balanceAfter: existingRows[0].balanceAfter, chargedVia: existingRows[0].tokensDebited > 0 ? "TOKENS" as const : "SUBSCRIPTION" as const };
+  }
+  const access = await getUssdAccessForStorefrontWithDb(db, storefrontId, now);
+  const decision = tokenDebitForDelivery({ activeSubscriptionExpiresAt: access.activeSubscription?.expiresAt ?? null, tokenBalance: access.tokenBalance }, now);
+  if (decision.tokensDebited === 0) {
+    return { reused: false as const, tokensDebited: 0 as const, balanceAfter: decision.balanceAfter, chargedVia: decision.chargedVia };
+  }
+  try {
+    return await db.transaction(async tx => {
+      const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, storefrontId)).limit(1);
+      const balanceRow = balanceRows[0];
+      if (!balanceRow || Number(balanceRow.balance) < 1) {
+        return { reused: false as const, tokensDebited: 0 as const, balanceAfter: Number(balanceRow?.balance ?? 0), chargedVia: "NONE" as const };
+      }
+      const balanceAfter = Number(balanceRow.balance) - 1;
+      await tx.update(ussdTokenBalances).set({ balance: balanceAfter }).where(eq(ussdTokenBalances.id, balanceRow.id));
+      await tx.insert(ussdTokenDebits).values({ storefrontId, attemptKey, tokensDebited: 1, balanceAfter });
+      return { reused: false as const, tokensDebited: 1 as const, balanceAfter, chargedVia: "TOKENS" as const };
+    });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return { reused: true as const, tokensDebited: 1 as const, balanceAfter: Math.max(0, access.tokenBalance - 1), chargedVia: "TOKENS" as const };
+    throw error;
+  }
 }
 
 export async function getAdminBillingOverview() {
@@ -408,6 +638,11 @@ export async function applyDarajaCallback(callback: DarajaCallback) {
 }
 
 export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCallback) {
+  // Phase 12: a callback for a USSD plan/token purchase settles that
+  // purchase (activation/credit), not an order payment. Checkout request
+  // ids are unique across both, so the lookup is unambiguous.
+  const ussdRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.darajaCheckoutRequestId, callback.checkoutRequestId)).limit(1);
+  if (ussdRows[0]) return applyUssdPurchaseCallbackWithDb(db, callback);
   const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.checkoutRequestId, callback.checkoutRequestId)).limit(1);
   const payment = paymentRows[0];
   if (!payment) return { status: "UNKNOWN_REFERENCE" as const, acknowledged: true };
@@ -1731,12 +1966,17 @@ export async function authenticateDeviceToken(token: string) {
   return rows[0];
 }
 
-export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJob | null> {
+export async function claimNextDeviceJob(deviceLinkId: number): Promise<{ job: DeviceJob | null; blockedReason: "SUBSCRIPTION_REQUIRED" | null; ussdAccess: UssdAccess }> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   const linkRows = await db.select().from(deviceLinks).where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active"))).limit(1);
   const link = linkRows[0];
   if (!link) throw new Error("Device link is not active.");
+  // Phase 12: no active subscription and no tokens means no job at all —
+  // the executor must not dial a USSD it cannot pay for. The caller
+  // surfaces blockedReason (SUBSCRIPTION_REQUIRED) instead of a job.
+  const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
+  if (!ussdAccess.canUseUssd) return { job: null, blockedReason: "SUBSCRIPTION_REQUIRED", ussdAccess };
   return db.transaction(async tx => {
     const candidates = await tx.select({ attempt: fulfillmentAttempts, order: orders })
       .from(fulfillmentAttempts)
@@ -1750,7 +1990,7 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJo
       .orderBy(asc(fulfillmentAttempts.id))
       .limit(1);
     const candidate = candidates[0];
-    if (!candidate) return null;
+    if (!candidate) return { job: null, blockedReason: null, ussdAccess };
     const claimed = await tx.update(fulfillmentAttempts).set({
       status: "PROCESSING",
       deviceLinkId: link.id,
@@ -1760,7 +2000,7 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJo
       eq(fulfillmentAttempts.status, "PENDING"),
       isNull(fulfillmentAttempts.claimedAt),
     ));
-    if (affectedRowCount(claimed) !== 1) return null;
+    if (affectedRowCount(claimed) !== 1) return { job: null, blockedReason: null, ussdAccess };
     await tx.update(orders).set({ status: "FULFILLMENT_PROCESSING", fulfillmentStatus: "PROCESSING" }).where(eq(orders.id, candidate.order.id));
     const itemRows = await tx.select({ item: orderItems, offer: sellerOffers, product: catalogueProducts })
       .from(orderItems)
@@ -1798,18 +2038,22 @@ export async function claimNextDeviceJob(deviceLinkId: number): Promise<DeviceJo
       : row.offer;
     const retryNumber = Math.max(0, (Number(candidate.attempt.attemptKey.split("-").pop()) || 1) - 1);
     return {
-      attemptKey: candidate.attempt.attemptKey,
-      orderReference: candidate.order.publicId,
-      planName: row.item.productNameSnapshot,
-      category: row.item.categorySnapshot,
-      value: row.item.valueSnapshot,
-      validity: row.item.validitySnapshot,
-      receivingPhone: candidate.order.receivingPhone,
-      ussdCode: renderUssdCode(fulfilmentOffer.ussdCode!, candidate.order.receivingPhone),
-      executeSim: fulfilmentOffer.executeSim,
-      notificationSim: fulfilmentOffer.notificationSim,
-      paymentMode: fulfilmentOffer.paymentMode,
-      retryNumber,
+      job: {
+        attemptKey: candidate.attempt.attemptKey,
+        orderReference: candidate.order.publicId,
+        planName: row.item.productNameSnapshot,
+        category: row.item.categorySnapshot,
+        value: row.item.valueSnapshot,
+        validity: row.item.validitySnapshot,
+        receivingPhone: candidate.order.receivingPhone,
+        ussdCode: renderUssdCode(fulfilmentOffer.ussdCode!, candidate.order.receivingPhone),
+        executeSim: fulfilmentOffer.executeSim,
+        notificationSim: fulfilmentOffer.notificationSim,
+        paymentMode: fulfilmentOffer.paymentMode,
+        retryNumber,
+      },
+      blockedReason: null,
+      ussdAccess,
     };
   });
 }
@@ -1845,6 +2089,14 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
       await tx.update(fulfillmentAttempts).set({ status: "DELIVERED", providerReference: report.receipt ?? attempt.providerReference, errorMessage: report.message }).where(eq(fulfillmentAttempts.id, attempt.id));
       await tx.update(orders).set({ status: "FULFILLED", fulfillmentStatus: "SUCCESS" }).where(eq(orders.id, order.id));
     });
+    // Phase 12: one USSD token per delivered execution, unless a time
+    // subscription covered it. A debit failure must never un-deliver the
+    // order, so it is logged and the delivery still stands.
+    try {
+      await debitUssdTokenForAttemptWithDb(db, attempt.storefrontId, attemptKey);
+    } catch (error) {
+      console.error("[USSD tokens] Token debit failed after delivery:", error instanceof Error ? error.message : error);
+    }
     await accrueDeliveredOrder(order.publicId);
     return { reused: false as const, status: "DELIVERED" as const };
   }
@@ -1903,9 +2155,16 @@ export async function getDeviceStatus(deviceLinkId: number) {
       .orderBy(desc(fulfillmentAttempts.id))
       .limit(6),
   ]);
+  const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
   return {
     storefront: { name: storefront.name, slug: storefront.slug, status: storefront.status },
     device: { label: link.label, phoneNumber: link.phoneNumber, simLabel: link.simLabel, lastSeenAt: link.lastSeenAt },
+    ussdAccess: {
+      canUseUssd: ussdAccess.canUseUssd,
+      accessReason: ussdAccess.accessReason,
+      tokenBalance: ussdAccess.tokenBalance,
+      activeSubscription: ussdAccess.activeSubscription ? { planCode: ussdAccess.activeSubscription.planCode, expiresAt: ussdAccess.activeSubscription.expiresAt } : null,
+    },
     counts: {
       pending: Number(pending[0]?.count ?? 0),
       processing: Number(processing[0]?.count ?? 0),

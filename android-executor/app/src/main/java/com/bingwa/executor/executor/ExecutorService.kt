@@ -42,6 +42,12 @@ class ExecutorService : Service() {
     // the loop: a failed refresh keeps the last good settings, and no
     // settings at all means the server defaults — 40s timeout, NORMAL
     // speed, no delay). The poll interval follows the speed mode.
+    // Phase 18 — Remote Control: when the seller turns it off on the
+    // website, the phone stops accepting remote settings changes — the
+    // cached settings are kept and the server's copy is ignored, so the
+    // phone keeps working on its own settings. Cloud Sync: when off, the
+    // phone stops uploading permission reports (and contacts, in
+    // MainActivity); the server also rejects them.
     private var cachedSettings: SellerSettingsState? = null
     private var pollsSinceSettingsRefresh = 0
     private var lastReportedPermissions: Map<String, Boolean?>? = null
@@ -171,7 +177,15 @@ class ExecutorService : Service() {
         pollsSinceSettingsRefresh += 1
         if (cachedSettings != null && pollsSinceSettingsRefresh < SETTINGS_REFRESH_EVERY_POLLS) return
         pollsSinceSettingsRefresh = 0
-        runCatching { api.status() }.onSuccess { cachedSettings = it.settings }
+        runCatching { api.status() }.onSuccess { status ->
+            // Phase 18 — Remote Control off means the website cannot
+            // reconfigure this phone: keep the last settings the phone
+            // accepted (or the built-in defaults when there are none)
+            // and ignore the server's copy.
+            val fresh = status.settings ?: return@onSuccess
+            if (!fresh.remoteControl && cachedSettings != null) return@onSuccess
+            cachedSettings = fresh
+        }
     }
 
     private fun collectPermissions(): Map<String, Boolean?> {
@@ -192,8 +206,9 @@ class ExecutorService : Service() {
         )
     }
 
-    /** Reports permission states only when something changed since the last report. */
+    /** Reports permission states only when something changed since the last report. Phase 18 — Cloud Sync off means no upload at all. */
     private fun maybeReportPermissions() {
+        if (cachedSettings?.cloudSync == false) return
         val current = runCatching { collectPermissions() }.getOrNull() ?: return
         if (current == lastReportedPermissions) return
         runCatching { api.reportPermissions(current) }.onSuccess { lastReportedPermissions = current }

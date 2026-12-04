@@ -123,7 +123,7 @@ export default function SellerAdvancedSetup() {
     setNotice(null);
   };
 
-  return <SellerShell title="Advanced Setup" subtitle="How the executor phone dials USSD and handles payments. Settings marked “saved — not yet active” are stored for a future build and do not change anything yet — they are labelled, not hidden.">
+  return <SellerShell title="Advanced Setup" subtitle="How the executor phone dials USSD and handles payments. Only the sender filter is still saved-only — the rest of these settings work now.">
     {!form ? (
       <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm"><p className="text-sm text-[#66736f]">Loading settings…</p></section>
     ) : (
@@ -230,17 +230,15 @@ export default function SellerAdvancedSetup() {
               />
               <ToggleRow
                 title="Auto-save contacts"
-                hint="Save customers to the Customers list automatically when they buy."
+                hint="Save customers to the Customers list automatically when they buy. When off, a buyer only appears in Customers if you sync contacts from the phone or schedule a sale to them."
                 checked={form.autoSaveContacts}
                 onChange={checked => set("autoSaveContacts", checked)}
-                storedOnly
               />
               <ToggleRow
                 title="Resolve masked numbers"
-                hint="Look up the real number behind a masked sender ID on payment messages."
+                hint="When on, a masked number like 07123***456 pasted into customer or transaction search is matched against your customers by its visible digits — only when exactly one customer matches. With it off, a masked search finds nothing."
                 checked={form.resolveMaskedNumbers}
                 onChange={checked => set("resolveMaskedNumbers", checked)}
-                storedOnly
               />
             </div>
 
@@ -248,13 +246,12 @@ export default function SellerAdvancedSetup() {
             <div className="mt-4 grid gap-2">
               <ToggleRow
                 title="Welcome SMS"
-                hint="Send a welcome message to new customers."
+                hint="Send a welcome message to new customers — once per customer, when they first buy or are first synced from your contacts. Never sent twice to the same customer."
                 checked={form.welcomeSms}
                 onChange={checked => set("welcomeSms", checked)}
-                storedOnly
               />
               <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
-                <span className="flex flex-wrap items-center gap-2">Welcome SMS text <StoredOnlyBadge /></span>
+                <span className="flex flex-wrap items-center gap-2">Welcome SMS text</span>
                 <textarea
                   value={form.welcomeSmsText}
                   onChange={event => set("welcomeSmsText", event.target.value)}
@@ -263,14 +260,13 @@ export default function SellerAdvancedSetup() {
                   placeholder="Karibu! Thank you for buying from us."
                   className="rounded-xl border border-[#d7e3dc] px-3 py-2 font-normal outline-none focus:border-[#0aa468]"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Saved with the Welcome SMS switch above. Nothing sends it yet — there is no automatic send trigger in this build.</span>
+                <span className="text-xs font-normal text-[#8a9791]">Sent with the Welcome SMS switch above. Nothing is sent while the switch is off or this text is empty.</span>
               </label>
               <ToggleRow
                 title="Global auto-confirmation SMS"
-                hint="Send a confirmation SMS to the customer after every successful delivery."
+                hint="Send a confirmation SMS to the customer after every verified payment — once per order, using the package's own confirmation text when it has one. Never sent for an unpaid order."
                 checked={form.globalAutoConfirmationSms}
                 onChange={checked => set("globalAutoConfirmationSms", checked)}
-                storedOnly
               />
             </div>
 
@@ -278,17 +274,15 @@ export default function SellerAdvancedSetup() {
             <div className="mt-4 grid gap-2">
               <ToggleRow
                 title="Remote Control"
-                hint="Control this executor phone from the website."
+                hint="Control this executor phone from the website — pause automation and change its settings remotely. When off, the phone keeps working on its own settings and the website cannot pause or reconfigure it."
                 checked={form.remoteControl}
                 onChange={checked => set("remoteControl", checked)}
-                storedOnly
               />
               <ToggleRow
                 title="Cloud Sync"
-                hint="Sync this phone's data to the cloud."
+                hint="Sync this phone's data to the cloud — contacts and permission reports upload to the server. When off, the phone stops uploading them; jobs and settings still work."
                 checked={form.cloudSync}
                 onChange={checked => set("cloudSync", checked)}
-                storedOnly
               />
             </div>
           </section>

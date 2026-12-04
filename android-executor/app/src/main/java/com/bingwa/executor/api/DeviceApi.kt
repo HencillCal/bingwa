@@ -454,6 +454,9 @@ data class DeviceStatus(
  * them; only the fields the executor applies are read here, the rest are
  * carried so the app can show them. Missing fields fall back to the
  * server defaults (40s timeout, NORMAL speed, no delay, screen off).
+ * Phase 18 — remoteControl and cloudSync gate what the phone accepts
+ * from the server (settings changes) and what it uploads (permission
+ * reports, contacts); both default to true, matching the server.
  */
 data class SellerSettingsState(
     val ussdSim: String,
@@ -461,6 +464,8 @@ data class SellerSettingsState(
     val delayAfterPaymentSeconds: Int,
     val speedMode: String,
     val keepScreenOn: Boolean,
+    val remoteControl: Boolean,
+    val cloudSync: Boolean,
 ) {
     companion object {
         fun fromJson(json: JSONObject): SellerSettingsState = SellerSettingsState(
@@ -469,6 +474,8 @@ data class SellerSettingsState(
             delayAfterPaymentSeconds = json.optInt("delayAfterPaymentSeconds", 0).coerceIn(0, 300),
             speedMode = json.optString("speedMode").takeIf { it.isNotBlank() } ?: "NORMAL",
             keepScreenOn = json.optBoolean("keepScreenOn", false),
+            remoteControl = json.optBoolean("remoteControl", true),
+            cloudSync = json.optBoolean("cloudSync", true),
         )
     }
 }

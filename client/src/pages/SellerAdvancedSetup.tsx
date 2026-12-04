@@ -1,0 +1,307 @@
+import { useEffect, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { SellerShell } from "@/components/SellerShell";
+import { SellerAccessShell } from "@/components/SellerAccessShell";
+import { trpc } from "@/lib/trpc";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { POLL_INTERVAL_MS, type SpeedMode, type UssdSimSetting } from "@shared/sellerSettings";
+
+type FormState = {
+  ussdSim: UssdSimSetting;
+  ussdTimeoutSeconds: number;
+  senderFilter: string;
+  processPaybillSales: boolean;
+  delayAfterPaymentSeconds: number;
+  autoRetry: boolean;
+  autoRetryMax: number;
+  speedMode: SpeedMode;
+  remoteControl: boolean;
+  cloudSync: boolean;
+  keepScreenOn: boolean;
+  autoSaveContacts: boolean;
+  resolveMaskedNumbers: boolean;
+  welcomeSms: boolean;
+  welcomeSmsText: string;
+  globalAutoConfirmationSms: boolean;
+};
+
+const SPEED_LABELS: Record<SpeedMode, string> = {
+  SLOW: "Slow — checks for paid orders every 30 seconds",
+  NORMAL: "Normal — checks every 15 seconds",
+  FAST: "Fast — checks every 8 seconds",
+  ULTRA: "Ultra — checks every 5 seconds",
+};
+
+function StoredOnlyBadge() {
+  return <span className="rounded-full bg-[#fff7df] px-2.5 py-1 text-[11px] font-bold text-[#80651f]">Saved — not yet active in this build</span>;
+}
+
+function ToggleRow(props: {
+  title: string;
+  hint: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  storedOnly?: boolean;
+  warning?: string | null;
+}) {
+  return <div className="flex items-start justify-between gap-4 rounded-2xl border border-[#e4ece6] p-4">
+    <div>
+      <p className="flex flex-wrap items-center gap-2 font-bold">{props.title}{props.storedOnly && <StoredOnlyBadge />}</p>
+      <p className="mt-1 text-sm leading-6 text-[#66736f]">{props.hint}</p>
+      {props.warning && <p className="mt-1 text-xs font-semibold leading-5 text-[#b14e38]">{props.warning}</p>}
+    </div>
+    <Switch checked={props.checked} onCheckedChange={props.onChange} aria-label={props.title} />
+  </div>;
+}
+
+function NumberField(props: {
+  label: string;
+  hint: string;
+  value: number;
+  min: number;
+  max: number;
+  suffix: string;
+  onChange: (value: number) => void;
+}) {
+  return <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+    {props.label}
+    <span className="flex items-center gap-2">
+      <input
+        type="number"
+        min={props.min}
+        max={props.max}
+        value={props.value}
+        onChange={event => props.onChange(Number(event.target.value))}
+        className="h-11 w-24 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]"
+      />
+      <span className="font-normal text-[#66736f]">{props.suffix} ({props.min}–{props.max})</span>
+    </span>
+    <span className="text-xs font-normal text-[#8a9791]">{props.hint}</span>
+  </label>;
+}
+
+export default function SellerAdvancedSetup() {
+  const auth = useAuth();
+  const isSeller = auth.user?.role === "seller";
+  const settingsQuery = trpc.seller.settings.get.useQuery(undefined, { enabled: isSeller });
+  const updateMutation = trpc.seller.settings.update.useMutation();
+  const [form, setForm] = useState<FormState | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (settingsQuery.data && form === null) {
+      const data = settingsQuery.data;
+      setForm({
+        ussdSim: data.ussdSim,
+        ussdTimeoutSeconds: data.ussdTimeoutSeconds,
+        senderFilter: data.senderFilter,
+        processPaybillSales: data.processPaybillSales,
+        delayAfterPaymentSeconds: data.delayAfterPaymentSeconds,
+        autoRetry: data.autoRetry,
+        autoRetryMax: data.autoRetryMax,
+        speedMode: data.speedMode,
+        remoteControl: data.remoteControl,
+        cloudSync: data.cloudSync,
+        keepScreenOn: data.keepScreenOn,
+        autoSaveContacts: data.autoSaveContacts,
+        resolveMaskedNumbers: data.resolveMaskedNumbers,
+        welcomeSms: data.welcomeSms,
+        welcomeSmsText: data.welcomeSmsText,
+        globalAutoConfirmationSms: data.globalAutoConfirmationSms,
+      });
+    }
+  }, [settingsQuery.data, form]);
+
+  if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in for Advanced Setup" body="Advanced Setup controls how your executor phone dials USSD." action="Sign in" onAction={() => { window.location.href = "/login"; }} secondary={{ label: "Create an account", href: "/signup" }} />;
+  if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before changing Advanced Setup." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
+  if (settingsQuery.error) return <SellerAccessShell title="Seller access is not active" body={settingsQuery.error.message} action="Review onboarding" onAction={() => { window.location.href = "/seller"; }} />;
+
+  const set = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    setForm(current => (current ? { ...current, [key]: value } : current));
+    setNotice(null);
+  };
+
+  return <SellerShell title="Advanced Setup" subtitle="How the executor phone dials USSD and handles payments. Settings marked “saved — not yet active” are stored for a future build and do not change anything yet — they are labelled, not hidden.">
+    {!form ? (
+      <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm"><p className="text-sm text-[#66736f]">Loading settings…</p></section>
+    ) : (
+      <form onSubmit={event => {
+        event.preventDefault();
+        updateMutation.mutate(form, {
+          onSuccess: () => setNotice("Settings saved. The executor phone picks them up the next time it checks in."),
+          onError: () => setNotice(null),
+        });
+      }}>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
+            <div className="flex items-center gap-2"><SlidersHorizontal className="size-4 text-[#0aa468]" /><h2 className="text-lg font-bold">USSD dialling</h2></div>
+            <div className="mt-4 grid gap-2">
+              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                SIM to run USSDs
+                <select
+                  value={form.ussdSim}
+                  onChange={event => set("ussdSim", event.target.value as UssdSimSetting)}
+                  className="h-11 rounded-xl border border-[#d7e3dc] bg-white px-3 font-normal outline-none focus:border-[#0aa468]"
+                >
+                  <option value="AUTO">Auto — the line picked in the app</option>
+                  <option value="SIM1">SIM 1</option>
+                  <option value="SIM2">SIM 2</option>
+                </select>
+                <span className="text-xs font-normal text-[#8a9791]">Used when a data plan does not pin its own SIM. Plans always win over this setting.</span>
+              </label>
+              <NumberField
+                label="USSD timeout"
+                hint="How long the executor waits for a USSD dialog before giving up and reporting the attempt."
+                value={form.ussdTimeoutSeconds}
+                min={10}
+                max={120}
+                suffix="seconds"
+                onChange={value => set("ussdTimeoutSeconds", value)}
+              />
+              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                Speed
+                <select
+                  value={form.speedMode}
+                  onChange={event => set("speedMode", event.target.value as SpeedMode)}
+                  className="h-11 rounded-xl border border-[#d7e3dc] bg-white px-3 font-normal outline-none focus:border-[#0aa468]"
+                >
+                  {(Object.keys(SPEED_LABELS) as SpeedMode[]).map(mode => <option key={mode} value={mode}>{SPEED_LABELS[mode]}</option>)}
+                </select>
+                <span className="text-xs font-normal text-[#8a9791]">Speed is how often the executor checks for the next paid order — {POLL_INTERVAL_MS[form.speedMode] / 1000} seconds between checks right now. Faster uses more battery.</span>
+              </label>
+              <NumberField
+                label="Delay after payment"
+                hint="Seconds the executor waits after a job is claimed before dialling, so a just-paid till payment has time to settle."
+                value={form.delayAfterPaymentSeconds}
+                min={0}
+                max={300}
+                suffix="seconds"
+                onChange={value => set("delayAfterPaymentSeconds", value)}
+              />
+              <ToggleRow
+                title="Auto-retry failed dials"
+                hint="When on, a failed USSD execution is retried automatically, up to the limit below and the plan's own limit — whichever is smaller."
+                checked={form.autoRetry}
+                onChange={checked => set("autoRetry", checked)}
+              />
+              <NumberField
+                label="Auto-retry limit"
+                hint="Maximum automatic retries per order. 0 means no retries at all."
+                value={form.autoRetryMax}
+                min={0}
+                max={5}
+                suffix="retries"
+                onChange={value => set("autoRetryMax", value)}
+              />
+            </div>
+          </section>
+
+          <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
+            <h2 className="text-lg font-bold">Payments</h2>
+            <div className="mt-4 grid gap-2">
+              <ToggleRow
+                title="Process Paybill sales"
+                hint="When on, Daraja till (Paybill) payments are matched to waiting orders and mark them paid. Applies to payments received after you save."
+                checked={form.processPaybillSales}
+                onChange={checked => set("processPaybillSales", checked)}
+                warning={!form.processPaybillSales ? "When off, till payments are recorded but never mark an order paid — those orders stay awaiting payment." : null}
+              />
+              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                <span className="flex flex-wrap items-center gap-2">Sender filter <StoredOnlyBadge /></span>
+                <input
+                  value={form.senderFilter}
+                  onChange={event => set("senderFilter", event.target.value)}
+                  placeholder="MPESA,Paybill"
+                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]"
+                />
+                <span className="text-xs font-normal text-[#8a9791]">Comma-separated sender IDs, e.g. MPESA,Paybill. Payments are matched from Daraja till callbacks today, not from SMS, so this filter is saved for a future SMS payment check and does not change anything yet.</span>
+              </label>
+            </div>
+
+            <h2 className="mt-6 text-lg font-bold">Phone</h2>
+            <div className="mt-4 grid gap-2">
+              <ToggleRow
+                title="Keep screen on"
+                hint="Keeps the executor phone's screen on while the app is open, so Android never sleeps it mid-dial."
+                checked={form.keepScreenOn}
+                onChange={checked => set("keepScreenOn", checked)}
+              />
+              <ToggleRow
+                title="Auto-save contacts"
+                hint="Save customers to the Customers list automatically when they buy."
+                checked={form.autoSaveContacts}
+                onChange={checked => set("autoSaveContacts", checked)}
+                storedOnly
+              />
+              <ToggleRow
+                title="Resolve masked numbers"
+                hint="Look up the real number behind a masked sender ID on payment messages."
+                checked={form.resolveMaskedNumbers}
+                onChange={checked => set("resolveMaskedNumbers", checked)}
+                storedOnly
+              />
+            </div>
+
+            <h2 className="mt-6 text-lg font-bold">Messages</h2>
+            <div className="mt-4 grid gap-2">
+              <ToggleRow
+                title="Welcome SMS"
+                hint="Send a welcome message to new customers."
+                checked={form.welcomeSms}
+                onChange={checked => set("welcomeSms", checked)}
+                storedOnly
+              />
+              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                <span className="flex flex-wrap items-center gap-2">Welcome SMS text <StoredOnlyBadge /></span>
+                <textarea
+                  value={form.welcomeSmsText}
+                  onChange={event => set("welcomeSmsText", event.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Karibu! Thank you for buying from us."
+                  className="rounded-xl border border-[#d7e3dc] px-3 py-2 font-normal outline-none focus:border-[#0aa468]"
+                />
+                <span className="text-xs font-normal text-[#8a9791]">Saved with the Welcome SMS switch above. Nothing sends it yet — there is no automatic send trigger in this build.</span>
+              </label>
+              <ToggleRow
+                title="Global auto-confirmation SMS"
+                hint="Send a confirmation SMS to the customer after every successful delivery."
+                checked={form.globalAutoConfirmationSms}
+                onChange={checked => set("globalAutoConfirmationSms", checked)}
+                storedOnly
+              />
+            </div>
+
+            <h2 className="mt-6 text-lg font-bold">Cloud</h2>
+            <div className="mt-4 grid gap-2">
+              <ToggleRow
+                title="Remote Control"
+                hint="Control this executor phone from the website."
+                checked={form.remoteControl}
+                onChange={checked => set("remoteControl", checked)}
+                storedOnly
+              />
+              <ToggleRow
+                title="Cloud Sync"
+                hint="Sync this phone's data to the cloud."
+                checked={form.cloudSync}
+                onChange={checked => set("cloudSync", checked)}
+                storedOnly
+              />
+            </div>
+          </section>
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center gap-3">
+          <Button type="submit" disabled={updateMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]">
+            {updateMutation.isPending ? "Saving…" : "Save settings"}
+          </Button>
+          {notice && <p className="text-sm font-semibold text-[#128a3e]">{notice}</p>}
+          {updateMutation.error && <p className="text-sm font-semibold text-[#b14e38]">{updateMutation.error.message}</p>}
+        </div>
+      </form>
+    )}
+  </SellerShell>;
+}

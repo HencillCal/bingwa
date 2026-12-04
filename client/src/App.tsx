@@ -26,6 +26,8 @@ const SellerSubscription = lazy(() => import("./pages/SellerSubscription"));
 const SellerCustomers = lazy(() => import("./pages/SellerCustomers"));
 const SellerScheduler = lazy(() => import("./pages/SellerScheduler"));
 const SellerBulkSms = lazy(() => import("./pages/SellerBulkSms"));
+const SellerPermissions = lazy(() => import("./pages/SellerPermissions"));
+const SellerAdvancedSetup = lazy(() => import("./pages/SellerAdvancedSetup"));
 const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const OrderStatus = lazy(() => import("./pages/OrderStatus"));
@@ -61,6 +63,8 @@ function Router() {
         <Route path={"/seller/customers"} component={SellerCustomers} />
         <Route path={"/seller/scheduler"} component={SellerScheduler} />
         <Route path={"/seller/bulk-sms"} component={SellerBulkSms} />
+        <Route path={"/seller/permissions"} component={SellerPermissions} />
+        <Route path={"/seller/advanced-setup"} component={SellerAdvancedSetup} />
         <Route path={"/login"} component={Login} />
         <Route path={"/signup"} component={Signup} />
         <Route path={"/order/status"} component={OrderStatus} />

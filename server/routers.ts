@@ -108,6 +108,10 @@ export const appRouter = router({
           label: z.string().max(64).optional(),
         })).mutation(({ ctx, input }) => db.revokeDeviceLink(ctx.user.id, input.deviceLinkId, { password: input.password, label: input.label })),
         revokeRequirement: sellerProcedure.query(({ ctx }) => db.deviceRevokeRequirement(ctx.user.id)),
+        // Phase 16 — Permissions page. The last permission state each
+        // executor phone reported (or null when it never reported); the
+        // page shows Unknown for those and never guesses.
+        status: sellerProcedure.query(({ ctx }) => db.listDevicePermissionStates(ctx.user.id)),
       }),
       cards: router({
         list: sellerProcedure.query(({ ctx }) => db.listSellerStorefrontCards(ctx.user.id)),
@@ -211,6 +215,33 @@ export const appRouter = router({
       cancel: sellerProcedure.input(z.object({
         campaignId: z.number().int().positive(),
       })).mutation(({ ctx, input }) => db.cancelBulkSmsCampaign(ctx.user.id, input.campaignId)),
+    }),
+    // Phase 16 — Advanced Setup (Bingwa Auto APK port). One settings row
+    // per storefront; ranges and enums are checked again server-side in
+    // shared/sellerSettings.ts, so a browser-sent value can never store
+    // an out-of-range timeout or a bogus speed. See
+    // docs/phases/PHASE-16-PERMISSIONS-ADVANCED-SETUP.md for which
+    // settings the executor/server honour today and which are stored-only.
+    settings: router({
+      get: sellerProcedure.query(({ ctx }) => db.getSellerSettings(ctx.user.id)),
+      update: sellerProcedure.input(z.object({
+        ussdSim: z.enum(["AUTO", "SIM1", "SIM2"]).optional(),
+        ussdTimeoutSeconds: z.number().int().min(10).max(120).optional(),
+        senderFilter: z.string().max(200).optional(),
+        processPaybillSales: z.boolean().optional(),
+        delayAfterPaymentSeconds: z.number().int().min(0).max(300).optional(),
+        autoRetry: z.boolean().optional(),
+        autoRetryMax: z.number().int().min(0).max(5).optional(),
+        speedMode: z.enum(["SLOW", "NORMAL", "FAST", "ULTRA"]).optional(),
+        remoteControl: z.boolean().optional(),
+        cloudSync: z.boolean().optional(),
+        keepScreenOn: z.boolean().optional(),
+        autoSaveContacts: z.boolean().optional(),
+        resolveMaskedNumbers: z.boolean().optional(),
+        welcomeSms: z.boolean().optional(),
+        welcomeSmsText: z.string().max(500).optional(),
+        globalAutoConfirmationSms: z.boolean().optional(),
+      }).strict()).mutation(({ ctx, input }) => db.updateSellerSettings(ctx.user.id, input)),
     }),
   }),
   admin: router({

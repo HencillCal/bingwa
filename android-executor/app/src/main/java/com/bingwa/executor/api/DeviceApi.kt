@@ -142,6 +142,30 @@ class DeviceApi(context: Context) {
         }
     }
 
+    /**
+     * Phase 16 — Permissions. Reports which Android permissions and
+     * services are granted on this phone so the website Permissions page
+     * can show them. Values are true/false; a missing key means the phone
+     * could not tell and the server stores null (Unknown). Best-effort:
+     * callers swallow failures.
+     */
+    fun reportPermissions(permissions: Map<String, Boolean?>) {
+        val json = JSONObject()
+        for ((key, value) in permissions) {
+            json.put(key, value ?: JSONObject.NULL)
+        }
+        val payload = JSONObject().put("permissions", json)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/permissions-report")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw DeviceApiException("Permissions report failed with HTTP ${response.code}.")
+        }
+    }
+
     fun reportLine(phoneNumber: String, simLabel: String?) {
         val payload = JSONObject()
             .put("phoneNumber", phoneNumber)
@@ -384,6 +408,8 @@ data class DeviceStatus(
     /** Phase 13 — true when the seller asked for a contacts sync on the website. */
     val contactsSyncRequested: Boolean,
     val contactsLastSyncedAt: String?,
+    /** Phase 16 — the shop's Advanced Setup settings, null until the server reports them. */
+    val settings: SellerSettingsState?,
 ) {
     companion object {
         fun fromJson(json: JSONObject): DeviceStatus {
@@ -414,7 +440,32 @@ data class DeviceStatus(
                 ussdAccess = json.optJSONObject("ussdAccess")?.let(UssdAccessState::fromJson),
                 contactsSyncRequested = json.optBoolean("contactsSyncRequested", false),
                 contactsLastSyncedAt = json.optString("contactsLastSyncedAt").takeIf { it.isNotBlank() && it != "null" },
+                settings = json.optJSONObject("settings")?.let(SellerSettingsState::fromJson),
             )
         }
+    }
+}
+
+/**
+ * Phase 16 — Advanced Setup. The shop's settings as the server stores
+ * them; only the fields the executor applies are read here, the rest are
+ * carried so the app can show them. Missing fields fall back to the
+ * server defaults (40s timeout, NORMAL speed, no delay, screen off).
+ */
+data class SellerSettingsState(
+    val ussdSim: String,
+    val ussdTimeoutSeconds: Int,
+    val delayAfterPaymentSeconds: Int,
+    val speedMode: String,
+    val keepScreenOn: Boolean,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): SellerSettingsState = SellerSettingsState(
+            ussdSim = json.optString("ussdSim").takeIf { it.isNotBlank() } ?: "AUTO",
+            ussdTimeoutSeconds = json.optInt("ussdTimeoutSeconds", 40).coerceIn(10, 120),
+            delayAfterPaymentSeconds = json.optInt("delayAfterPaymentSeconds", 0).coerceIn(0, 300),
+            speedMode = json.optString("speedMode").takeIf { it.isNotBlank() } ?: "NORMAL",
+            keepScreenOn = json.optBoolean("keepScreenOn", false),
+        )
     }
 }

@@ -239,6 +239,13 @@ export const deviceLinks = mysqlTable("deviceLinks", {
   phoneNumber: varchar("phoneNumber", { length: 32 }),
   simLabel: varchar("simLabel", { length: 64 }),
   lastSeenAt: timestamp("lastSeenAt"),
+  // Phase 16 — last permission report from this phone (JSON object keyed
+  // by shared/sellerSettings.ts DEVICE_PERMISSION_KEYS, values true/false
+  // or null when the phone could not tell). Null until the executor
+  // reports; the web Permissions page shows "Unknown" until then and
+  // never guesses.
+  permissionState: text("permissionState"),
+  permissionStateUpdatedAt: timestamp("permissionStateUpdatedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -425,6 +432,39 @@ export const bulkSmsRecipients = mysqlTable("bulkSmsRecipients", {
   campaignPhoneUnique: uniqueIndex("bulk_sms_recipients_campaign_phone_unique").on(table.campaignId, table.phone),
 }));
 
+// Phase 16 — Permissions + Advanced Setup (Bingwa Auto APK port).
+//
+// One settings row per storefront. Defaults match the APK where the APK
+// states one (USSD timeout 40s, sender filter MPESA,Paybill) and match
+// current repo behaviour elsewhere (no delay after payment, NORMAL speed
+// = the previous 15s poll interval, auto-retry on with a cap of 5 so no
+// offer's own retry limit is lowered by default). See shared/
+// sellerSettings.ts and docs/phases/PHASE-16-PERMISSIONS-ADVANCED-SETUP.md
+// for which settings the executor/server honour today and which are
+// stored-only.
+export const sellerSettings = mysqlTable("sellerSettings", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull().unique(),
+  ussdSim: mysqlEnum("ussdSim", ["AUTO", "SIM1", "SIM2"]).default("AUTO").notNull(),
+  ussdTimeoutSeconds: int("ussdTimeoutSeconds").default(40).notNull(),
+  senderFilter: varchar("senderFilter", { length: 200 }).default("MPESA,Paybill").notNull(),
+  processPaybillSales: boolean("processPaybillSales").default(true).notNull(),
+  delayAfterPaymentSeconds: int("delayAfterPaymentSeconds").default(0).notNull(),
+  autoRetry: boolean("autoRetry").default(true).notNull(),
+  autoRetryMax: int("autoRetryMax").default(5).notNull(),
+  speedMode: mysqlEnum("speedMode", ["SLOW", "NORMAL", "FAST", "ULTRA"]).default("NORMAL").notNull(),
+  remoteControl: boolean("remoteControl").default(false).notNull(),
+  cloudSync: boolean("cloudSync").default(false).notNull(),
+  keepScreenOn: boolean("keepScreenOn").default(false).notNull(),
+  autoSaveContacts: boolean("autoSaveContacts").default(false).notNull(),
+  resolveMaskedNumbers: boolean("resolveMaskedNumbers").default(false).notNull(),
+  welcomeSms: boolean("welcomeSms").default(false).notNull(),
+  welcomeSmsText: varchar("welcomeSmsText", { length: 500 }).default("").notNull(),
+  globalAutoConfirmationSms: boolean("globalAutoConfirmationSms").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export const backgroundJobs = mysqlTable("backgroundJobs", {
   id: int("id").autoincrement().primaryKey(),
   kind: mysqlEnum("kind", ["PAYMENT_RECONCILIATION", "FULFILLMENT", "NOTIFICATION", "ORDER_REVIEW"]).notNull(),
@@ -552,6 +592,7 @@ export type Customer = typeof customers.$inferSelect;
 export type ScheduledSale = typeof scheduledSales.$inferSelect;
 export type BulkSmsCampaign = typeof bulkSmsCampaigns.$inferSelect;
 export type BulkSmsRecipient = typeof bulkSmsRecipients.$inferSelect;
+export type SellerSettingsRow = typeof sellerSettings.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

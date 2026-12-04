@@ -1,13 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
-import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones";
-import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
+import { matchesCustomerSearch, normalizeKenyanPhoneInput, resolveMaskedPhone } from "@shared/phones";
+import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
 import { computeSetupGuide, type SetupGuide } from "@shared/setupGuide";
@@ -565,9 +565,16 @@ export async function createCustomerOrderWithDb(db: Database, input: {
 
   // Phase 13: keep a customer row for the receiving phone. Best-effort —
   // a customer-sync failure must never break a checkout.
+  // Phase 18 — Auto-Save Contacts gates this automatic row: when the
+  // seller has it off, no customer is created here (the buyer still
+  // appears in Customers if they are synced from contacts or scheduled
+  // a sale — those are explicit seller actions, not auto-save).
   try {
     const orderRows = await db.select().from(orders).where(eq(orders.publicId, result.publicId)).limit(1);
-    if (orderRows[0] && orderRows[0].storefrontId !== null) await ensureCustomerWithDb(db, orderRows[0].storefrontId, receivingPhone, null, "order");
+    if (orderRows[0] && orderRows[0].storefrontId !== null) {
+      const settings = await getSellerSettingsForStorefrontWithDb(db, orderRows[0].storefrontId);
+      if (settings.autoSaveContacts) await ensureCustomerWithDb(db, orderRows[0].storefrontId, receivingPhone, null, "order");
+    }
   } catch (error) {
     console.error("[customers] ensure customer after order creation failed", error);
   }
@@ -686,8 +693,20 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
     try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing failed:", error instanceof Error ? error.message : error); }
     // Phase 13: a verified payment is a completed purchase for the customer.
     // Best-effort — recording must never break the callback.
+    // Phase 18: the purchase recording honours Auto-Save Contacts and
+    // Welcome SMS, and a verified payment queues the global
+    // auto-confirmation SMS (once per order, ever) — never on an
+    // unverified or failed payment.
     if (order && order.storefrontId !== null) {
-      try { await recordCustomerPurchaseWithDb(db, order.storefrontId, order.receivingPhone, order.totalKes); } catch (error) { console.error("[customers] record purchase after Daraja callback failed", error); }
+      try {
+        const settings = await getSellerSettingsForStorefrontWithDb(db, order.storefrontId);
+        await recordCustomerPurchaseWithDb(db, order.storefrontId, order.receivingPhone, order.totalKes, new Date(), {
+          autoSave: settings.autoSaveContacts,
+          welcomeSms: settings.welcomeSms,
+          welcomeSmsText: settings.welcomeSmsText,
+        });
+      } catch (error) { console.error("[customers] record purchase after Daraja callback failed", error); }
+      try { await queueOrderConfirmationSmsWithDb(db, order.storefrontId, payment.orderId); } catch (error) { console.error("[auto-sms] confirmation SMS queueing failed", error); }
     }
   }
   return { status: nextState, acknowledged: true, orderId: payment.orderId };
@@ -1281,6 +1300,7 @@ export async function listSellerTransactionsWithDb(
   storefrontId: number,
   input: TransactionListInput,
   now = new Date(),
+  opts: { resolveMasked?: boolean } = {},
 ): Promise<TransactionListResult> {
   const search = input.search?.trim() ?? "";
   const statusFilter = input.status ?? "ALL";
@@ -1308,7 +1328,19 @@ export async function listSellerTransactionsWithDb(
     items: itemsByOrder.get(order.id) ?? [],
     customerName: nameByPhone.get(order.receivingPhone) ?? nameByPhone.get(order.payingPhone) ?? null,
   }));
-  const searched = enriched.filter(order => matchesTransactionSearch(order, order.items, order.customerName, search));
+  // Phase 18 — a masked query (07123***456) is resolved against every
+  // phone on the page's orders FIRST: only an unambiguous match (exactly
+  // one phone fits the visible digits) may match, and only when the shop
+  // has "Resolve Masked Numbers" on. With resolution off, a masked query
+  // matches nothing.
+  const maskedPhone = search.includes("*")
+    ? (opts.resolveMasked
+      ? resolveMaskedPhone(search, [...new Set(enriched.flatMap(order => [order.payingPhone, order.receivingPhone]))].map(phone => ({ phone })))?.phone ?? null
+      : null)
+    : undefined;
+  const searched = enriched.filter(order => maskedPhone === undefined
+    ? matchesTransactionSearch(order, order.items, order.customerName, search)
+    : maskedPhone !== null && (order.payingPhone === maskedPhone || order.receivingPhone === maskedPhone));
   const counts: Record<"ALL" | TransactionStatusGroup, number> = { ALL: searched.length, PROCESSING: 0, SUCCESSFUL: 0, FAILED: 0 };
   for (const order of searched) {
     const group = transactionStatusGroup(order.status);
@@ -1333,7 +1365,8 @@ export async function listSellerTransactions(userId: number, input: TransactionL
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  return listSellerTransactionsWithDb(db, access.storefront.id, input);
+  const settings = await getSellerSettingsForStorefrontWithDb(db, access.storefront.id);
+  return listSellerTransactionsWithDb(db, access.storefront.id, input, new Date(), { resolveMasked: settings.resolveMaskedNumbers });
 }
 
 export type DashboardRecentTransaction = {
@@ -2084,20 +2117,44 @@ export async function ensureCustomerWithDb(
   };
 }
 
-/** Record one completed purchase against a customer. Only call for PAID/FULFILLED orders. */
+/** Record one completed purchase against a customer. Only call for PAID/FULFILLED orders.
+ *
+ * Phase 18 — Auto-Save Contacts gates creation: when `opts.autoSave` is
+ * false and the phone has no customer row yet, nothing is created and
+ * null is returned (an existing customer still gets its totals updated —
+ * the toggle stops auto-saving new people, it does not erase history).
+ * A blacklisted phone can never be newly created here: blacklisting
+ * requires a row to already exist, so a blacklisted number always takes
+ * the "existing customer" path and is never re-created or welcomed.
+ * When a customer IS newly created and the shop has Welcome SMS on with
+ * text set, one welcome SMS is queued (once per customer, ever — see
+ * queueWelcomeSmsWithDb). Best-effort: a welcome failure never breaks
+ * the purchase recording.
+ */
 export async function recordCustomerPurchaseWithDb(
   db: Database,
   storefrontId: number,
   phoneInput: string,
   amountKes: number,
   now = new Date(),
-): Promise<CustomerListItem> {
+  opts: { autoSave?: boolean; welcomeSms?: boolean; welcomeSmsText?: string } = {},
+): Promise<CustomerListItem | null> {
+  const phone = normalizeKenyanPhoneInput(phoneInput);
+  if (!phone) throw customerPhoneError();
+  const existingRows = await db.select().from(customers)
+    .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
+    .limit(1);
+  const wasNew = !existingRows[0];
+  if (wasNew && opts.autoSave === false) return null;
   const customer = await ensureCustomerWithDb(db, storefrontId, phoneInput, null, "order");
   const rows = await db.select().from(customers).where(eq(customers.id, customer.id)).limit(1);
   const row = rows[0] ?? customer;
   const totalPurchases = Number(row.totalPurchases ?? 0) + 1;
   const totalSpentKes = Number(row.totalSpentKes ?? 0) + Math.max(0, Math.trunc(amountKes));
   await db.update(customers).set({ totalPurchases, totalSpentKes, lastPurchaseAt: now }).where(eq(customers.id, row.id));
+  if (wasNew && opts.welcomeSms && opts.welcomeSmsText?.trim()) {
+    try { await queueWelcomeSmsWithDb(db, storefrontId, phone, opts.welcomeSmsText); } catch (error) { console.error("[customers] welcome SMS queueing failed", error); }
+  }
   return { ...row, totalPurchases, totalSpentKes, lastPurchaseAt: now };
 }
 
@@ -2105,14 +2162,26 @@ export async function listCustomersWithDb(
   db: Database,
   storefrontId: number,
   input: { search?: string; status?: CustomerStatus | "ALL" },
+  opts: { resolveMasked?: boolean } = {},
 ): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number> }> {
   const rows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
   const counts: Record<CustomerStatus | "ALL", number> = { ALL: rows.length, ACTIVE: 0, AUTO_OFF: 0, BLACKLISTED: 0 };
   for (const row of rows) counts[row.status as CustomerStatus] += 1;
   const search = input.search?.trim() ?? "";
+  // Phase 18 — a masked query (07123***456) is resolved against the
+  // whole customer list FIRST: only an unambiguous match (exactly one
+  // customer fits the visible digits) may match, and only when the shop
+  // has "Resolve Masked Numbers" on. A per-row check cannot do this —
+  // two customers can share a prefix and a suffix, and matching both
+  // would be a guess. With resolution off, a masked query matches nothing.
+  const maskedPhone = search.includes("*")
+    ? (opts.resolveMasked ? resolveMaskedPhone(search, rows)?.phone ?? null : null)
+    : undefined;
   const filtered = rows.filter(row =>
     (input.status === undefined || input.status === "ALL" || row.status === input.status) &&
-    matchesCustomerSearch(row, search),
+    (maskedPhone === undefined
+      ? matchesCustomerSearch(row, search)
+      : maskedPhone !== null && row.phone === maskedPhone),
   );
   filtered.sort((a, b) => {
     const aTime = a.lastPurchaseAt ? new Date(a.lastPurchaseAt).getTime() : 0;
@@ -2130,8 +2199,9 @@ export async function listCustomers(
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  const settings = await getSellerSettingsForStorefrontWithDb(db, access.storefront.id);
   const [list, storefrontRows] = await Promise.all([
-    listCustomersWithDb(db, access.storefront.id, input),
+    listCustomersWithDb(db, access.storefront.id, input, { resolveMasked: settings.resolveMaskedNumbers }),
     db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1),
   ]);
   const storefront = storefrontRows[0];
@@ -2236,6 +2306,14 @@ export async function syncDeviceContactsWithDb(
   contacts: { phone: string; name?: string | null }[],
   now = new Date(),
 ): Promise<ContactsSyncResult> {
+  // Phase 18 — Cloud Sync gates uploads: when the seller has it off, the
+  // phone must not upload contacts to the server at all, including a sync
+  // the seller asked for from the web Customers page — the upload IS the
+  // cloud sync. The executor also skips sending when it is off; this is
+  // the server-side backstop, so a stale or modified executor cannot
+  // upload past the switch.
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  if (!settings.cloudSync) throw new Error("Cloud sync is off for this shop — turn it on in Advanced Setup to sync contacts.");
   let created = 0;
   let updatedNames = 0;
   let skippedInvalid = 0;
@@ -2255,6 +2333,12 @@ export async function syncDeviceContactsWithDb(
     await ensureCustomerWithDb(db, storefrontId, phone, contact.name ?? null, "contacts");
     if (wasNew) created += 1;
     else if (hadNoName && contact.name?.trim()) updatedNames += 1;
+    // Phase 18 — Welcome SMS: a contact synced from the phone for the
+    // first time is a new customer. One welcome ever per customer; a
+    // failure to queue never breaks the sync.
+    if (wasNew && settings.welcomeSms && settings.welcomeSmsText.trim()) {
+      try { await queueWelcomeSmsWithDb(db, storefrontId, phone, settings.welcomeSmsText); } catch (error) { console.error("[customers] welcome SMS queueing failed", error); }
+    }
   }
   await db.update(storefronts).set({ contactsLastSyncedAt: now, contactsSyncRequestedAt: null }).where(eq(storefronts.id, storefrontId));
   return { created, updatedNames, skippedInvalid, totalReceived: contacts.length, lastSyncedAt: now };
@@ -2482,7 +2566,7 @@ export async function promoteDueScheduledSalesWithDb(
       // Phase 17: automation paused means the sale waits, exactly like
       // the subscription gate — it is not failed, nothing is dialled,
       // and it promotes when the seller resumes automation.
-      if (await isAutomationPausedWithDb(db, sale.storefrontId)) {
+      if (await isAutomationPausedEffectiveWithDb(db, sale.storefrontId)) {
         await db.update(scheduledSales).set({ blockedReason: "AUTOMATION_PAUSED", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
         result.blocked += 1;
         continue;
@@ -2941,7 +3025,7 @@ export async function nextBulkSmsBatchWithDb(
 ): Promise<BulkSmsBatch> {
   // Phase 17: automation paused from the Profile page means no batch —
   // the campaign stays QUEUED/RUNNING and resumes when the seller does.
-  if (await isAutomationPausedWithDb(db, storefrontId)) return { campaign: null, recipients: [] };
+  if (await isAutomationPausedEffectiveWithDb(db, storefrontId)) return { campaign: null, recipients: [] };
   const campaigns = await db.select().from(bulkSmsCampaigns)
     .where(and(eq(bulkSmsCampaigns.storefrontId, storefrontId), inArray(bulkSmsCampaigns.status, ["QUEUED", "RUNNING"])));
   campaigns.sort((a, b) => a.id - b.id);
@@ -3246,10 +3330,21 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
     });
     try { await queueDeviceFulfilmentForOrderWithDb(db, matchedOrderId); } catch (error) { console.error("[Fulfilment] Device queueing after C2B match failed:", error instanceof Error ? error.message : error); }
     // Phase 13: a matched C2B payment is a completed purchase for the customer.
+    // Phase 18: the purchase recording honours Auto-Save Contacts and
+    // Welcome SMS, and a verified payment queues the global
+    // auto-confirmation SMS (once per order, ever).
     const matchedOrderRows = await db.select().from(orders).where(eq(orders.id, matchedOrderId)).limit(1);
     const matchedOrder = matchedOrderRows[0];
     if (matchedOrder && matchedOrder.storefrontId !== null) {
-      try { await recordCustomerPurchaseWithDb(db, matchedOrder.storefrontId, matchedOrder.receivingPhone, matchedOrder.totalKes); } catch (error) { console.error("[customers] record purchase after C2B match failed", error); }
+      try {
+        const settings = await getSellerSettingsForStorefrontWithDb(db, matchedOrder.storefrontId);
+        await recordCustomerPurchaseWithDb(db, matchedOrder.storefrontId, matchedOrder.receivingPhone, matchedOrder.totalKes, new Date(), {
+          autoSave: settings.autoSaveContacts,
+          welcomeSms: settings.welcomeSms,
+          welcomeSmsText: settings.welcomeSmsText,
+        });
+      } catch (error) { console.error("[customers] record purchase after C2B match failed", error); }
+      try { await queueOrderConfirmationSmsWithDb(db, matchedOrder.storefrontId, matchedOrderId); } catch (error) { console.error("[auto-sms] confirmation SMS queueing failed", error); }
     }
   }
   return { status: matchState, acknowledged: true, orderId: matchedOrderId };
@@ -3345,7 +3440,9 @@ export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: numbe
   // all — the executor must not dial while the seller has paused it.
   // Checked before the subscription gate so a paused shop stays paused
   // even with an active plan; the caller surfaces AUTOMATION_PAUSED.
-  if (await isAutomationPausedWithDb(db, link.storefrontId)) {
+  // Phase 18 — the pause is only effective while Remote Control is on:
+  // with it off, the website cannot pause the phone.
+  if (await isAutomationPausedEffectiveWithDb(db, link.storefrontId)) {
     const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
     return { job: null, blockedReason: "AUTOMATION_PAUSED", ussdAccess };
   }
@@ -3499,6 +3596,13 @@ export async function getSellerSettingsForStorefrontWithDb(db: Database, storefr
   return sellerSettingsFromRow(storefrontId, (rows[0] as Record<string, unknown> | undefined) ?? null);
 }
 
+/** Settings for a storefront id (used by device endpoints, which authenticate by pairing token, not user). */
+export async function getSellerSettingsForStorefront(storefrontId: number): Promise<SellerSettings> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getSellerSettingsForStorefrontWithDb(db, storefrontId);
+}
+
 export async function getSellerSettings(userId: number): Promise<SellerSettings> {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -3542,6 +3646,13 @@ export function parseDevicePermissionState(raw: unknown): DevicePermissionState 
 export async function reportDevicePermissionsWithDb(db: Database, deviceLinkId: number, input: unknown): Promise<{ success: true }> {
   const validated = validateDevicePermissions(input);
   if (!validated.ok) throw new Error(validated.error);
+  // Phase 18 — Cloud Sync gates uploads: when the seller has it off, the
+  // phone must not upload its permission state. The executor also skips
+  // sending; this is the server-side backstop.
+  const linkRows = await db.select().from(deviceLinks).where(eq(deviceLinks.id, deviceLinkId)).limit(1);
+  if (!linkRows[0]) throw new Error("Device link was not found.");
+  const settings = await getSellerSettingsForStorefrontWithDb(db, linkRows[0].storefrontId);
+  if (!settings.cloudSync) throw new Error("Cloud sync is off for this shop — turn it on in Advanced Setup to upload permission reports.");
   const result = await db.update(deviceLinks).set({
     permissionState: JSON.stringify(validated.value),
     permissionStateUpdatedAt: new Date(),
@@ -3575,6 +3686,183 @@ export async function listDevicePermissionStates(userId: number) {
   if (!db) throw new Error("Database is not available");
   const access = await requireSellerStorefront(userId);
   return listDevicePermissionStatesWithDb(db, access.storefront.id);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 18 — Stored-only Advanced Setup features, made real (Bingwa Auto
+// APK port).
+//
+// Phase 16 stored seven settings with no machinery behind them. This
+// phase wires six of them up; only the sender filter stays stored-only
+// (see the note at the end of this section).
+//
+//   Remote Control — the website drives the phone remotely (pause from
+//     the Profile page, Advanced Setup settings pushed in device status).
+//     When the seller turns it OFF, the website cannot control the phone:
+//     the pause flag is ignored everywhere automation is handed out and
+//     device status reports automationPaused=false, so the executor keeps
+//     working on its own settings. Defaults to ON, which preserves the
+//     behaviour sellers already have.
+//   Cloud Sync — the phone's uploads to the server (contacts sync and
+//     permission reports). When OFF, the server rejects both uploads
+//     (and the executor skips sending). Defaults to ON, preserving
+//     current behaviour.
+//   Auto-Save Contacts — gates the automatic customer row at order
+//     creation and at purchase completion (recordCustomerPurchaseWithDb).
+//     Explicit seller actions (contacts sync, scheduling a sale) always
+//     create the row. Defaults to ON, preserving Phase 13 behaviour.
+//   Resolve Masked Numbers — a masked query (07123***456) in customer or
+//     transaction search resolves against the shop's customers by visible
+//     prefix AND suffix, only when exactly one customer matches.
+//   Welcome SMS — one SMS per new customer, ever, queued through the
+//     Phase 14 Bulk SMS machinery when a customer is first created by a
+//     completed purchase or a contacts sync.
+//   Global Auto-Confirmation SMS — one SMS per order, ever, queued after
+//     a VERIFIED payment (Daraja STK callback or C2B match), never on
+//     AWAITING_PAYMENT.
+//   Sender filter — STILL STORED-ONLY. Payments arrive as Daraja C2B
+//     callbacks, which carry no sender ID, and the executor does not
+//     observe SMS (no RECEIVE_SMS receiver, no SMS intake endpoint), so
+//     there is no sender to filter. Building an SMS payment-detection
+//     path would be a new payment-confirmation channel that cannot be
+//     verified here (no real SMS, Kotlin uncompiled); the filter stays
+//     labelled until that path exists.
+// ---------------------------------------------------------------------------
+
+export type AutoSmsKind = "WELCOME" | "CONFIRMATION";
+
+/** The APK's standard confirmation text (offers__4.json), with {bundle} filled in from the order. */
+export const CONFIRMATION_SMS_TEMPLATE = "Confirmed! You have received {bundle}. Thank you for choosing us.";
+
+/** Whether the website may control this shop's executor phone remotely. */
+export async function isRemoteControlEnabledWithDb(db: Database, storefrontId: number): Promise<boolean> {
+  return (await getSellerSettingsForStorefrontWithDb(db, storefrontId)).remoteControl;
+}
+
+/**
+ * Whether automation is effectively paused for this shop: the seller
+ * paused it (Phase 17) AND Remote Control is on. With Remote Control
+ * off, the website cannot pause the phone — the flag is ignored and the
+ * executor keeps working on local control.
+ */
+export async function isAutomationPausedEffectiveWithDb(db: Database, storefrontId: number): Promise<boolean> {
+  if (!(await isAutomationPausedWithDb(db, storefrontId))) return false;
+  return isRemoteControlEnabledWithDb(db, storefrontId);
+}
+
+/**
+ * Queue one automatic SMS through the Phase 14 Bulk SMS machinery: a
+ * QUEUED campaign with a single recipient, which the executor sends on
+ * its next idle poll (SIM Auto, no subscription gate — same as Bulk SMS;
+ * a paused shop's batch is withheld by nextBulkSmsBatchWithDb until it
+ * resumes). Idempotent per (storefront, kind, targetKey): a second call
+ * for the same target returns the existing campaign instead of queueing
+ * a duplicate. A blacklisted customer never receives an automatic SMS.
+ * Returns the campaign id, or null when nothing was queued.
+ */
+export async function queueAutoSmsWithDb(
+  db: Database,
+  storefrontId: number,
+  kind: AutoSmsKind,
+  targetKey: string,
+  phoneInput: string,
+  message: string,
+): Promise<{ queued: boolean; campaignId: number | null }> {
+  const phone = normalizeKenyanPhoneInput(phoneInput);
+  if (!phone) return { queued: false, campaignId: null };
+  const existing = await db.select().from(sellerAutoSms)
+    .where(and(
+      eq(sellerAutoSms.storefrontId, storefrontId),
+      eq(sellerAutoSms.kind, kind),
+      eq(sellerAutoSms.targetKey, targetKey),
+    ))
+    .limit(1);
+  if (existing[0]) return { queued: false, campaignId: Number(existing[0].campaignId) };
+  const customerRows = await db.select().from(customers)
+    .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
+    .limit(1);
+  if (customerRows[0]?.status === "BLACKLISTED") return { queued: false, campaignId: null };
+  const checked = validateBulkSmsMessage(message);
+  if (!checked.ok) return { queued: false, campaignId: null };
+  const insertedCampaign = await db.insert(bulkSmsCampaigns).values({
+    storefrontId,
+    message: checked.message,
+    templateKey: kind,
+    recipientFilter: "MANUAL",
+    recipientCount: 1,
+    blacklistedExcluded: 0,
+    simSlot: "AUTO",
+    status: "QUEUED",
+    sentCount: 0,
+    failedCount: 0,
+  });
+  const campaignId = Number(insertedCampaign[0].insertId);
+  try {
+    await db.insert(bulkSmsRecipients).values({
+      campaignId,
+      customerId: customerRows[0]?.id ?? null,
+      phone,
+      status: "PENDING",
+    });
+    await db.insert(sellerAutoSms).values({
+      storefrontId,
+      kind,
+      targetKey,
+      campaignId,
+      phone,
+    });
+  } catch (error) {
+    // A duplicate key means a concurrent caller queued the same SMS
+    // first — the unique index is the backstop, so treat it as done.
+    if (!isDuplicateKeyError(error)) throw error;
+    return { queued: false, campaignId };
+  }
+  return { queued: true, campaignId };
+}
+
+/** Queue the Welcome SMS for a customer — once per customer, ever. */
+export async function queueWelcomeSmsWithDb(
+  db: Database,
+  storefrontId: number,
+  phone: string,
+  text: string,
+): Promise<{ queued: boolean; campaignId: number | null }> {
+  const canonical = normalizeKenyanPhoneInput(phone);
+  if (!canonical) return { queued: false, campaignId: null };
+  return queueAutoSmsWithDb(db, storefrontId, "WELCOME", canonical, canonical, text);
+}
+
+/**
+ * Queue the global auto-confirmation SMS for an order — once per order,
+ * ever. Only call after a VERIFIED payment (Daraja STK callback or C2B
+ * match); the caller is responsible for that, this function only checks
+ * the shop's toggle. The message uses the offer's own confirmation
+ * template when the offer has one enabled, otherwise the APK's standard
+ * confirmation text, with {bundle} filled in from the order.
+ */
+export async function queueOrderConfirmationSmsWithDb(
+  db: Database,
+  storefrontId: number,
+  orderId: number,
+): Promise<{ queued: boolean; campaignId: number | null }> {
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  if (!settings.globalAutoConfirmationSms) return { queued: false, campaignId: null };
+  const orderRows = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.storefrontId, storefrontId))).limit(1);
+  const order = orderRows[0];
+  if (!order) return { queued: false, campaignId: null };
+  const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
+  const item = itemRows[0];
+  const bundleName = item?.productNameSnapshot?.trim() || "your bundle";
+  let template = CONFIRMATION_SMS_TEMPLATE;
+  if (item?.offerId) {
+    const offerRows = await db.select().from(sellerOffers).where(eq(sellerOffers.id, item.offerId)).limit(1);
+    const offer = offerRows[0];
+    if (offer?.confirmationSmsEnabled && offer.confirmationSmsTemplate?.trim()) {
+      template = offer.confirmationSmsTemplate;
+    }
+  }
+  const message = renderSmsTemplate(template, { bundle: bundleName });
+  return queueAutoSmsWithDb(db, storefrontId, "CONFIRMATION", `order:${orderId}`, order.receivingPhone, message);
 }
 
 // ---------------------------------------------------------------------------
@@ -3785,6 +4073,10 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
 export async function getDeviceStatus(deviceLinkId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  return getDeviceStatusWithDb(db, deviceLinkId);
+}
+
+export async function getDeviceStatusWithDb(db: Database, deviceLinkId: number) {
   const linkRows = await db.select().from(deviceLinks).where(eq(deviceLinks.id, deviceLinkId)).limit(1);
   const link = linkRows[0];
   if (!link) throw new Error("Device link was not found.");
@@ -3808,6 +4100,7 @@ export async function getDeviceStatus(deviceLinkId: number) {
       .limit(6),
   ]);
   const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
+  const settings = await getSellerSettingsForStorefrontWithDb(db, link.storefrontId);
   return {
     storefront: { name: storefront.name, slug: storefront.slug, status: storefront.status },
     device: { label: link.label, phoneNumber: link.phoneNumber, simLabel: link.simLabel, lastSeenAt: link.lastSeenAt },
@@ -3836,11 +4129,14 @@ export async function getDeviceStatus(deviceLinkId: number) {
     // Phase 17 — the executor shows "Automation paused" and stops
     // claiming jobs while the seller has paused automation from the
     // Profile page; sign-in alone never clears this.
-    automationPaused: Boolean(storefront.automationPaused),
+    // Phase 18 — only effective while Remote Control is on: with it off,
+    // the website cannot pause the phone, so the executor is told it is
+    // not paused.
+    automationPaused: Boolean(storefront.automationPaused) && settings.remoteControl,
     // Phase 16 — the executor reads its shop's Advanced Setup settings
     // from this status (USSD timeout, SIM, speed, delay after payment,
     // keep screen on) and applies them on the phone.
-    settings: await getSellerSettingsForStorefrontWithDb(db, link.storefrontId),
+    settings,
   };
 }
 

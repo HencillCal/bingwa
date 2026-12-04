@@ -11,7 +11,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -131,6 +131,8 @@ async function startServer() {
   // cannot check or grant them itself). The pairing token scopes the
   // report to the linked storefront; the Permissions page shows the last
   // reported state, or Unknown when the phone has never reported.
+  // Phase 18 — Cloud Sync gates this upload: when the seller has it off,
+  // the server answers 403 (the server function enforces it too).
   app.post("/api/device/permissions-report", async (req, res) => {
     const auth = await deviceAuthorization(req.headers.authorization);
     if (!auth) return res.status(401).json({ error: "Invalid device token." });
@@ -139,6 +141,8 @@ async function startServer() {
       return res.status(400).json({ error: "permissions must be an object." });
     }
     try {
+      const settings = await getSellerSettingsForStorefront(auth.storefront.id);
+      if (!settings.cloudSync) return res.status(403).json({ error: "Cloud sync is off for this shop — turn it on in Advanced Setup to upload permission reports." });
       return res.status(200).json(await reportDevicePermissions(auth.link.id, body.permissions));
     } catch (error) {
       console.error("[Device] Permissions report failed:", error instanceof Error ? error.message : "unknown error");
@@ -150,6 +154,7 @@ async function startServer() {
   // after the seller asks for a sync from the web Customers page. The
   // pairing token scopes the write to the linked storefront; only names
   // are stored, never any other contact detail.
+  // Phase 18 — Cloud Sync gates this upload (403 when off).
   app.post("/api/device/contacts-sync", async (req, res) => {
     const auth = await deviceAuthorization(req.headers.authorization);
     if (!auth) return res.status(401).json({ error: "Invalid device token." });
@@ -163,6 +168,8 @@ async function startServer() {
       };
     });
     try {
+      const settings = await getSellerSettingsForStorefront(auth.storefront.id);
+      if (!settings.cloudSync) return res.status(403).json({ error: "Cloud sync is off for this shop — turn it on in Advanced Setup to sync contacts." });
       const result = await syncDeviceContacts(auth.storefront.id, contacts);
       return res.status(200).json(result);
     } catch (error) {

@@ -153,6 +153,29 @@ class DeviceApi(context: Context) {
      * could not tell and the server stores null (Unknown). Best-effort:
      * callers swallow failures.
      */
+    /**
+     * Phase 23 — Settings sync, both ways. Saves the phone's Advanced
+     * Setup changes to the server (the same validation runs as for the
+     * website form) and returns the saved settings. The website reads
+     * the same row, so a change made here shows there immediately.
+     */
+    fun updateSettings(patch: JSONObject): SellerSettingsState {
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/settings")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(patch.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) {
+                val message = runCatching { JSONObject(response.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
+                throw DeviceApiException(message.ifBlank { "Settings could not be saved (HTTP ${response.code})." })
+            }
+            return SellerSettingsState.fromJson(JSONObject(response.body?.string().orEmpty()))
+        }
+    }
+
     fun reportPermissions(permissions: Map<String, Boolean?>) {
         val json = JSONObject()
         for ((key, value) in permissions) {

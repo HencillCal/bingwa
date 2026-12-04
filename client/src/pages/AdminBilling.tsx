@@ -5,6 +5,7 @@ import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SiteHeader } from "@/components/SiteHeader";
+import { BackButton } from "@/components/BackButton";
 import { Button } from "@/components/ui/button";
 
 const statusTone: Record<string, string> = {
@@ -14,7 +15,7 @@ const statusTone: Record<string, string> = {
 };
 
 function Shell({ children }: { children: ReactNode }) {
-  return <div className="min-h-screen bg-[#f6f7f6] text-[#1b2a26]"><SiteHeader /><main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10">{children}</main></div>;
+  return <div className="min-h-screen bg-[#f6f7f6] text-[#1b2a26]"><SiteHeader /><main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-10"><div className="mb-4"><BackButton fallback="/" /></div>{children}</main></div>;
 }
 
 export default function AdminBilling() {

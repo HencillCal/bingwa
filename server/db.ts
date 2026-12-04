@@ -3630,6 +3630,19 @@ export async function updateSellerSettings(userId: number, input: unknown): Prom
   return updateSellerSettingsWithDb(db, access.storefront.id, input);
 }
 
+// Phase 23 — the executor app edits the same settings the website edits
+// (Advanced Setup). The pairing token scopes the write to the linked
+// storefront, and the exact same server-side validation runs as for the
+// website form, so a bad value from the phone is rejected the same way.
+// A change made in the app shows on the website immediately (same row),
+// and a change on the website is picked up by the phone on its next
+// settings refresh — settings are settable from anywhere.
+export async function updateSellerSettingsForDevice(storefrontId: number, input: unknown): Promise<SellerSettings> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return updateSellerSettingsWithDb(db, storefrontId, input);
+}
+
 /** Parse a stored permissionState JSON blob; a corrupt blob is Unknown, never an error. */
 export function parseDevicePermissionState(raw: unknown): DevicePermissionState | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;

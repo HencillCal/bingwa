@@ -10,9 +10,13 @@ type SelectProps = {
   placeholder?: string;
   ariaLabel?: string;
   className?: string;
+  /** Phase 23 — some dropdowns are disabled while a save is in flight. */
+  disabled?: boolean;
+  /** Phase 23 — "sm" for compact rows (customer status, filters). */
+  size?: "md" | "sm";
 };
 
-export function Select({ value, onChange, options, placeholder = "Select", ariaLabel, className = "" }: SelectProps) {
+export function Select({ value, onChange, options, placeholder = "Select", ariaLabel, className = "", disabled = false, size = "md" }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -77,9 +81,10 @@ export function Select({ value, onChange, options, placeholder = "Select", ariaL
       aria-expanded={open}
       aria-controls={open ? listId : undefined}
       aria-label={ariaLabel}
-      onClick={() => setOpen(isOpen => !isOpen)}
+      onClick={() => { if (!disabled) setOpen(isOpen => !isOpen); }}
       onKeyDown={onKeyDown}
-      className={`flex h-11 w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 text-left text-sm outline-none transition ${open ? "border-[#16a34a] ring-2 ring-[#16a34a]/15" : "border-[#d7e3dc] hover:border-[#b9d6c4]"}`}
+      disabled={disabled}
+      className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 text-left outline-none transition ${size === "sm" ? "h-9 text-xs" : "h-11 text-sm"} ${disabled ? "cursor-not-allowed border-[#d7e3dc] bg-[#f4f8f5] text-[#8b9892]" : open ? "border-[#16a34a] ring-2 ring-[#16a34a]/15" : "border-[#d7e3dc] hover:border-[#b9d6c4]"}`}
     >
       <span className={`truncate ${selected ? "text-[#1b2a26]" : "text-[#a4afaa]"}`}>{selected?.label ?? placeholder}</span>
       <ChevronDown className={`size-4 shrink-0 transition-transform duration-150 ${open ? "rotate-180 text-[#16a34a]" : "text-[#7b8a85]"}`} />

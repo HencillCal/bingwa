@@ -2,6 +2,7 @@ import { useState } from "react";
 import { RefreshCw, ShieldCheck, Smartphone } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { SellerShell } from "@/components/SellerShell";
+import { Select } from "@/components/Select";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -116,14 +117,13 @@ export default function SellerPermissions() {
       <>
         <div className="flex flex-wrap items-center gap-3">
           {devices.length > 1 && (
-            <select
-              value={selected?.id ?? ""}
-              onChange={event => setSelectedId(Number(event.target.value))}
-              className="h-11 rounded-xl border border-[#d7e3dc] bg-white px-3 text-sm outline-none focus:border-[#0aa468]"
-              aria-label="Executor phone"
-            >
-              {devices.map(device => <option key={device.id} value={device.id}>{device.label}</option>)}
-            </select>
+            <Select
+              value={String(selected?.id ?? "")}
+              onChange={value => setSelectedId(Number(value))}
+              options={devices.map(device => ({ value: String(device.id), label: device.label }))}
+              ariaLabel="Executor phone"
+              className="w-56"
+            />
           )}
           <Button type="button" variant="outline" className="rounded-full" disabled={statusQuery.isFetching} onClick={() => statusQuery.refetch()}>
             <RefreshCw className="size-4" /> {statusQuery.isFetching ? "Refreshing…" : "Refresh"}

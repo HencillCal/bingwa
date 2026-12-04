@@ -177,6 +177,14 @@ class ExecutorService : Service() {
         pollsSinceSettingsRefresh += 1
         if (cachedSettings != null && pollsSinceSettingsRefresh < SETTINGS_REFRESH_EVERY_POLLS) return
         pollsSinceSettingsRefresh = 0
+        // Phase 23 — a change made on the phone itself wins over the
+        // server copy (Remote Control off must not block the seller's
+        // own phone from applying its own change).
+        settingsOverride?.let {
+            cachedSettings = it
+            settingsOverride = null
+            return
+        }
         runCatching { api.status() }.onSuccess { status ->
             // Phase 18 — Remote Control off means the website cannot
             // reconfigure this phone: keep the last settings the phone
@@ -277,6 +285,18 @@ class ExecutorService : Service() {
         private const val POLL_ERROR_MS = 30_000L
         private const val POLL_AUTH_MS = 60_000L
         private const val SETTINGS_REFRESH_EVERY_POLLS = 20
+
+        /**
+         * Phase 23 — a settings change made on the phone itself. The
+         * service normally takes settings from the server, and ignores
+         * the server's copy while Remote Control is off — but a change
+         * the seller made on this phone is not remote control, so
+         * MainActivity hands it over directly and the service applies
+         * it on the next refresh. One-shot: the server copy already
+         * holds the same values, so later refreshes converge.
+         */
+        @Volatile
+        var settingsOverride: SellerSettingsState? = null
 
         fun start(context: Context) {
             val intent = Intent(context, ExecutorService::class.java)

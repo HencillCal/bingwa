@@ -1,5 +1,6 @@
 package com.bingwa.executor.executor
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -15,6 +17,7 @@ import com.bingwa.executor.R
 import com.bingwa.executor.api.DeviceApi
 import com.bingwa.executor.api.DeviceApiAuthException
 import com.bingwa.executor.api.DeviceApiException
+import com.bingwa.executor.api.SellerSettingsState
 import com.bingwa.executor.sim.SimLines
 import com.bingwa.executor.sms.BulkSmsSender
 import com.bingwa.executor.ussd.UssdController
@@ -34,6 +37,14 @@ class ExecutorService : Service() {
     private lateinit var ussd: UssdController
     private lateinit var sms: BulkSmsSender
     private var wakeLock: PowerManager.WakeLock? = null
+    // Phase 16 — the shop's Advanced Setup settings, refreshed from
+    // GET /api/device/status every 20 polls (and never allowed to break
+    // the loop: a failed refresh keeps the last good settings, and no
+    // settings at all means the server defaults — 40s timeout, NORMAL
+    // speed, no delay). The poll interval follows the speed mode.
+    private var cachedSettings: SellerSettingsState? = null
+    private var pollsSinceSettingsRefresh = 0
+    private var lastReportedPermissions: Map<String, Boolean?>? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -60,14 +71,19 @@ class ExecutorService : Service() {
         while (true) {
             if (!api.isConfigured) {
                 updateNotification("Set the server URL and pairing token in the app.")
-                delay(POLL_IDLE_MS)
+                delay(pollIntervalMs())
                 continue
             }
             if (!ussd.isAccessibilityEnabled()) {
                 updateNotification("Accessibility service is off — enable it in Android Settings.")
-                delay(POLL_IDLE_MS)
+                delay(pollIntervalMs())
                 continue
             }
+            // Phase 16 — refresh Advanced Setup settings on schedule and
+            // report permission states when they change, without ever
+            // blocking the USSD loop on either.
+            maybeRefreshSettings()
+            maybeReportPermissions()
             try {
                 acquireWakeLock()
                 val response = api.nextJob()
@@ -77,7 +93,7 @@ class ExecutorService : Service() {
                 if (response.job == null && response.blockedReason == "SUBSCRIPTION_REQUIRED") {
                     releaseWakeLock()
                     updateNotification("Subscription required — USSD is paused until you subscribe or buy tokens.")
-                    delay(POLL_IDLE_MS)
+                    delay(pollIntervalMs())
                     continue
                 }
                 val job = response.job
@@ -86,11 +102,17 @@ class ExecutorService : Service() {
                     // queued bulk SMS, then wait for the next poll.
                     sendBulkSmsBatch()
                     releaseWakeLock()
-                    delay(POLL_IDLE_MS)
+                    delay(pollIntervalMs())
                     continue
                 }
                 updateNotification(getString(R.string.executing_text, job.orderReference))
-                val result = ussd.execute(job)
+                // Phase 16 — Advanced Setup: wait out the seller's delay
+                // after payment, then dial with their USSD timeout instead
+                // of the old hard-coded 45 seconds.
+                val delayAfterPaymentMs = (cachedSettings?.delayAfterPaymentSeconds ?: 0).coerceIn(0, 300) * 1_000L
+                if (delayAfterPaymentMs > 0) delay(delayAfterPaymentMs)
+                val timeoutMs = (cachedSettings?.ussdTimeoutSeconds ?: 40).coerceIn(10, 120) * 1_000L
+                val result = ussd.execute(job, timeoutMillis = timeoutMs)
                 val (status, receipt, message) = when (result) {
                     is UssdResult.Success -> Triple("DELIVERED", extractReceipt(result.message), result.message)
                     is UssdResult.Failure -> Triple("FAILED", null, result.message)
@@ -121,6 +143,51 @@ class ExecutorService : Service() {
 
     private fun extractReceipt(message: String): String? =
         Regex("\\b[A-Z0-9]{8,12}\\b").find(message)?.value
+
+    // ------------------------------------------------- Phase 16: settings + permissions
+    //
+    // Speed mode is the poll interval: SLOW 30s, NORMAL 15s (the previous
+    // hard-coded interval), FAST 8s, ULTRA 5s. Unknown values fall back to
+    // NORMAL so a bad stored value can never stall the executor.
+
+    private fun pollIntervalMs(): Long = when (cachedSettings?.speedMode) {
+        "SLOW" -> 30_000L
+        "FAST" -> 8_000L
+        "ULTRA" -> 5_000L
+        else -> POLL_IDLE_MS
+    }
+
+    private fun maybeRefreshSettings() {
+        pollsSinceSettingsRefresh += 1
+        if (cachedSettings != null && pollsSinceSettingsRefresh < SETTINGS_REFRESH_EVERY_POLLS) return
+        pollsSinceSettingsRefresh = 0
+        runCatching { api.status() }.onSuccess { cachedSettings = it.settings }
+    }
+
+    private fun collectPermissions(): Map<String, Boolean?> {
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return mapOf(
+            "accessibility" to ussd.isAccessibilityEnabled(),
+            "callPhone" to (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED),
+            "sendSms" to (checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED),
+            "readPhoneState" to (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED),
+            "readPhoneNumbers" to (
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                    checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
+                ),
+            "readContacts" to (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
+            "batteryUnrestricted" to powerManager.isIgnoringBatteryOptimizations(packageName),
+            "notifications" to notificationManager.areNotificationsEnabled(),
+        )
+    }
+
+    /** Reports permission states only when something changed since the last report. */
+    private fun maybeReportPermissions() {
+        val current = runCatching { collectPermissions() }.getOrNull() ?: return
+        if (current == lastReportedPermissions) return
+        runCatching { api.reportPermissions(current) }.onSuccess { lastReportedPermissions = current }
+    }
 
     /**
      * Phase 14 — Bulk SMS. Fetch one queued batch (at most 20 recipients)
@@ -184,6 +251,7 @@ class ExecutorService : Service() {
         private const val POLL_IDLE_MS = 15_000L
         private const val POLL_ERROR_MS = 30_000L
         private const val POLL_AUTH_MS = 60_000L
+        private const val SETTINGS_REFRESH_EVERY_POLLS = 20
 
         fun start(context: Context) {
             val intent = Intent(context, ExecutorService::class.java)

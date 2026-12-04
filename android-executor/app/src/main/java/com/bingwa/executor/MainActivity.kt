@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -36,6 +37,7 @@ import com.bingwa.executor.api.DeviceApiAuthException
 import com.bingwa.executor.api.DeviceContact
 import com.bingwa.executor.api.DeviceStatus
 import com.bingwa.executor.api.SellerPlan
+import com.bingwa.executor.api.SellerSettingsState
 import com.bingwa.executor.app.Ui
 import com.bingwa.executor.executor.ExecutorService
 import com.bingwa.executor.sim.PhoneNumbers
@@ -1896,6 +1898,13 @@ class MainActivity : Activity() {
                 status = it
                 statusError = null
                 tokenRejected = false
+                // Phase 16 — Permissions + Advanced Setup. The phone reports
+                // its own permission states so the website Permissions page
+                // can show them, and applies the shop's Advanced Setup
+                // settings (keep screen on, USSD SIM default). The report
+                // is best-effort: a failed report never blocks the UI.
+                applySellerSettings(it.settings)
+                reportPermissionsNow()
                 // Phase 13 — the seller asked for a contacts sync on the
                 // website. Run it once for this request; the server clears
                 // the flag when the sync lands.
@@ -2125,6 +2134,55 @@ class MainActivity : Activity() {
         val missing = mutableListOf(Manifest.permission.READ_PHONE_STATE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) missing += Manifest.permission.READ_PHONE_NUMBERS
         requestPermissions(missing.toTypedArray(), REQUEST_PERMISSIONS)
+    }
+
+    // ------------------------------------------------- Phase 16: permissions + settings
+    //
+    // The website Permissions page cannot check Android permissions itself,
+    // so this phone reports its own states to the server (POST
+    // /api/device/permissions-report) every time it checks in. The report
+    // is best-effort: a failed report never blocks the UI or the executor.
+
+    private fun collectPermissions(): Map<String, Boolean?> = mapOf(
+        "accessibility" to ussd.isAccessibilityEnabled(),
+        "callPhone" to (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED),
+        "sendSms" to hasSmsPermission(),
+        "readPhoneState" to lines.hasPhonePermission(),
+        "readPhoneNumbers" to (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+                checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
+            ),
+        "readContacts" to hasContactsPermission(),
+        "batteryUnrestricted" to isIgnoringBatteryOptimizations(),
+        "notifications" to notificationsAllowed(),
+    )
+
+    private fun reportPermissionsNow() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching { api.reportPermissions(collectPermissions()) }
+            }
+        }
+    }
+
+    /** Applies the shop's Advanced Setup settings that this screen owns. */
+    private fun applySellerSettings(settings: SellerSettingsState?) {
+        if (settings == null) return
+        if (settings.keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        // The shop's USSD SIM is the default line when the seller has not
+        // picked one in the app yet; an in-app pick always wins afterwards.
+        if (lines.selectedSlot < 0) {
+            val slot = when (settings.ussdSim) {
+                "SIM1" -> 0
+                "SIM2" -> 1
+                else -> -1
+            }
+            if (slot >= 0) lines.list().firstOrNull { it.slotIndex == slot }?.let { lines.select(it) }
+        }
     }
 
     // ---------------------------------------------------------------- contacts sync (Phase 13)

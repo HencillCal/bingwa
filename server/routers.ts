@@ -77,6 +77,13 @@ export const appRouter = router({
     dashboardOverview: sellerProcedure.input(z.object({
       timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
     }).optional()).query(({ ctx, input }) => db.getSellerDashboardOverview(ctx.user.id, input ?? {})),
+    // Phase 22 — Executor download on the dashboard + update notice. The
+    // latest published build (from the server env, same source as
+    // /api/executor/version) plus each linked phone's last reported
+    // version, so the dashboard can show "Update available" per phone.
+    executor: router({
+      status: sellerProcedure.query(({ ctx }) => db.getSellerExecutorStatus(ctx.user.id)),
+    }),
     catalogue: router({
       list: sellerProcedure.query(({ ctx }) => db.listSellerCatalogue(ctx.user.id)),
       create: sellerProcedure.input(sellerPackageInput).mutation(({ ctx, input }) => db.createSellerPackage(ctx.user.id, input)),

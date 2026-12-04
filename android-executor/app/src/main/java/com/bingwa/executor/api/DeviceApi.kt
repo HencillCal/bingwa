@@ -35,8 +35,12 @@ class DeviceApi(context: Context) {
     }
 
     fun nextJob(): NextJobResponse {
+        // Phase 22 — report the version this phone runs on every poll, so
+        // the seller dashboard can show "Update available" when the phone
+        // is behind the published build. The server ignores a missing or
+        // malformed version, so this never breaks job claiming.
         val request = Request.Builder()
-            .url("$baseUrl/api/device/next-job")
+            .url("$baseUrl/api/device/next-job?appVersionCode=${BuildConfig.VERSION_CODE}&appVersionName=${BuildConfig.VERSION_NAME}")
             .header("Authorization", "Bearer $token")
             .get()
             .build()

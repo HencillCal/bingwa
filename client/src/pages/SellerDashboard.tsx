@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { format } from "date-fns";
-import { ArrowRight, Coins, CreditCard, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet, X } from "lucide-react";
+import { ArrowRight, Coins, CreditCard, Download, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -46,6 +46,7 @@ export default function SellerDashboard() {
   };
   const [overviewTimeFilter, setOverviewTimeFilter] = useState<TransactionTimeFilter>("LAST_7_DAYS");
   const overviewQuery = trpc.seller.dashboardOverview.useQuery({ timeFilter: overviewTimeFilter }, { enabled: isSeller });
+  const executorQuery = trpc.seller.executor.status.useQuery(undefined, { enabled: isSeller });
 
   if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in to your seller dashboard" body="Manage your till, USSD plans, executor phone and shop from one place." action="Sign in" onAction={() => { window.location.href = "/login"; }} secondary={{ label: "Create an account", href: "/signup" }} />;
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before opening your dashboard." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
@@ -127,6 +128,39 @@ export default function SellerDashboard() {
           </p>
         </div>
         <Link href="/seller/subscription" className="inline-flex items-center gap-2 rounded-full border border-[#b9d6c4] px-4 py-2 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Buy a plan <ArrowRight className="size-4" /></Link>
+      </div>
+    </section>
+
+    {/* Phase 22 — Executor app download + update notice. The download lives
+        on the dashboard (where sellers work), not only on the home page.
+        The latest published build comes from the server; each paired phone
+        reports the version it runs on every job poll, so the card shows
+        "Update available" per phone when it is behind. A phone that never
+        reported (0.4.0 and older) shows "Unknown" — never guessed. */}
+    <section className={`mt-4 rounded-3xl border p-6 shadow-sm ${executorQuery.data && executorQuery.data.devices.some(d => d.appVersionCode !== null && d.appVersionCode < executorQuery.data.latest.versionCode) ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]"><Smartphone className="size-4" /> Executor app</p>
+          <p className="mt-2 text-lg font-bold">
+            {executorQuery.data
+              ? executorQuery.data.devices.some(d => d.appVersionCode !== null && d.appVersionCode < executorQuery.data.latest.versionCode)
+                ? `Update available — latest is v${executorQuery.data.latest.versionName}`
+                : `Executor v${executorQuery.data.latest.versionName} — latest`
+              : "Loading executor…"}
+          </p>
+          <p className="mt-1 text-sm text-[#66736f]">
+            {executorQuery.data
+              ? executorQuery.data.devices.length === 0
+                ? "No executor phone paired yet — download the app, install it on your phone and pair it to start automation."
+                : executorQuery.data.devices.map(d => d.appVersionCode === null
+                  ? `${d.label}: version unknown — open the executor app so it can report its version.`
+                  : d.appVersionCode < executorQuery.data.latest.versionCode
+                    ? `${d.label} runs v${d.appVersionName ?? d.appVersionCode} — download the update below.`
+                    : `${d.label} is up to date (v${d.appVersionName ?? d.appVersionCode}).`).join(" ")
+              : ""}
+          </p>
+        </div>
+        <a href="/api/executor/apk" download className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58]"><Download className="size-4" /> Download executor</a>
       </div>
     </section>
 

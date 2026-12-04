@@ -1,12 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerMemberships, sellerOffers, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
 import { matchesCustomerSearch, normalizeKenyanPhoneInput } from "@shared/phones";
+import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -2288,6 +2289,469 @@ export async function promoteDueScheduledSales(
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   return promoteDueScheduledSalesWithDb(db, now, deps);
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 14 — Bulk SMS (Bingwa Auto APK port).
+//
+// A campaign is one message queued for many customers. The server only
+// queues recipients and records per-recipient outcomes; the actual send
+// happens on the executor phone via Android SmsManager (see
+// nextBulkSmsBatchWithDb / reportBulkSmsRecipientWithDb and
+// android-executor BulkSmsSender). The executor polls
+// GET /api/device/next-bulk-sms for the next batch (20 recipients) and
+// reports each outcome to POST /api/device/bulk-sms-report.
+//
+// Deliberate decisions (see docs/phases/PHASE-14-BULK-SMS.md):
+// - No server-side SMS provider. Africa's Talking keys are commented out
+//   in .env.example and there are no credentials to verify, so the
+//   executor phone — already sideloaded, like the USSD automation — sends.
+// - No USSD token is debited for an SMS and no subscription is required
+//   to send one. Tokens are 1 per USSD execution (Phase 12); SMS is
+//   charged by the carrier, and the APK gates Quick Dial/automation on
+//   a subscription, not Bulk SMS.
+// - A BLACKLISTED customer is never a recipient. They are excluded at
+//   creation and the exclusion is counted on the campaign, so the seller
+//   can see it. AUTO_OFF customers are still sent to unless the seller
+//   picks "Active Only" — AUTO_OFF pauses automation for a customer,
+//   not messages from their seller.
+// ---------------------------------------------------------------------------
+
+export type BulkSmsRecipientFilter = "ALL" | "ACTIVE_ONLY" | "FILTERED" | "MANUAL";
+export type BulkSmsSimSlot = "AUTO" | "SIM1" | "SIM2";
+export type BulkSmsCampaignStatus = "DRAFT" | "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type BulkSmsRecipientStatus = "PENDING" | "SENT" | "FAILED" | "SKIPPED";
+
+const BULK_SMS_FILTERS: BulkSmsRecipientFilter[] = ["ALL", "ACTIVE_ONLY", "FILTERED", "MANUAL"];
+const BULK_SMS_SIM_SLOTS: BulkSmsSimSlot[] = ["AUTO", "SIM1", "SIM2"];
+
+export type BulkSmsRecipientInput = { customerId: number | null; phone: string; name: string | null };
+
+export type BulkSmsResolution = {
+  recipients: BulkSmsRecipientInput[];
+  totalCustomers: number;
+  blacklistedExcluded: number;
+  skippedInvalid: number;
+};
+
+export type BulkSmsCampaignListItem = {
+  id: number;
+  message: string;
+  templateKey: string | null;
+  recipientFilter: BulkSmsRecipientFilter;
+  recipientCount: number;
+  blacklistedExcluded: number;
+  simSlot: BulkSmsSimSlot;
+  status: BulkSmsCampaignStatus;
+  sentCount: number;
+  failedCount: number;
+  pendingCount: number;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type BulkSmsRecipientItem = {
+  id: number;
+  customerId: number | null;
+  phone: string;
+  name: string | null;
+  status: BulkSmsRecipientStatus;
+  error: string | null;
+  sentAt: Date | null;
+};
+
+export type BulkSmsCampaignDetail = BulkSmsCampaignListItem & { recipients: BulkSmsRecipientItem[] };
+
+export type BulkSmsBatch = {
+  campaign: { id: number; message: string; simSlot: BulkSmsSimSlot } | null;
+  recipients: { id: number; phone: string }[];
+};
+
+export type BulkSmsCreateInput = {
+  message: string;
+  templateKey?: string | null;
+  recipientFilter: BulkSmsRecipientFilter;
+  search?: string;
+  status?: CustomerStatus | "ALL";
+  manualCustomerIds?: number[];
+  manualPhones?: string[];
+  simSlot: BulkSmsSimSlot;
+};
+
+/** Resolve a recipient filter to a deduped recipient list. Never includes a BLACKLISTED customer. */
+export async function resolveBulkSmsRecipientsWithDb(
+  db: Database,
+  storefrontId: number,
+  input: {
+    recipientFilter: BulkSmsRecipientFilter;
+    search?: string;
+    status?: CustomerStatus | "ALL";
+    manualCustomerIds?: number[];
+    manualPhones?: string[];
+  },
+): Promise<BulkSmsResolution> {
+  if (!BULK_SMS_FILTERS.includes(input.recipientFilter)) throw new Error("Invalid recipient filter.");
+  const rows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+  const byId = new Map<number, (typeof rows)[number]>();
+  const byPhone = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) {
+    byId.set(row.id, row);
+    byPhone.set(row.phone, row);
+  }
+  const blacklisted = rows.filter(row => row.status === "BLACKLISTED");
+  const recipients: BulkSmsRecipientInput[] = [];
+  const seenPhones = new Set<string>();
+  const excludedPhones = new Set<string>();
+  let blacklistedExcluded = 0;
+  let skippedInvalid = 0;
+  // Skip a blacklisted customer, counting their phone once.
+  const noteBlacklisted = (phone: string) => {
+    if (!excludedPhones.has(phone)) {
+      excludedPhones.add(phone);
+      blacklistedExcluded += 1;
+    }
+  };
+  const add = (row: { id: number; phone: string; name: string | null; status: CustomerStatus }) => {
+    if (row.status === "BLACKLISTED") {
+      noteBlacklisted(row.phone);
+      return;
+    }
+    if (seenPhones.has(row.phone)) return;
+    seenPhones.add(row.phone);
+    recipients.push({ customerId: row.id, phone: row.phone, name: row.name });
+  };
+  if (input.recipientFilter === "ALL") {
+    for (const row of rows) add(row);
+  } else if (input.recipientFilter === "ACTIVE_ONLY") {
+    // Every blacklisted customer is excluded, even though only ACTIVE
+    // rows are added — count them from the full customer list.
+    for (const row of blacklisted) noteBlacklisted(row.phone);
+    for (const row of rows) if (row.status === "ACTIVE") add(row);
+  } else if (input.recipientFilter === "FILTERED") {
+    const { customers: filtered } = await listCustomersWithDb(db, storefrontId, {
+      search: input.search,
+      status: input.status ?? "ALL",
+    });
+    for (const row of filtered) add(row);
+  } else {
+    for (const customerId of input.manualCustomerIds ?? []) {
+      const row = byId.get(customerId);
+      if (row) add(row);
+    }
+    for (const rawPhone of input.manualPhones ?? []) {
+      const phone = normalizeKenyanPhoneInput(rawPhone);
+      if (!phone) {
+        skippedInvalid += 1;
+        continue;
+      }
+      const row = byPhone.get(phone);
+      if (row) {
+        add(row);
+        continue;
+      }
+      if (seenPhones.has(phone)) continue;
+      seenPhones.add(phone);
+      recipients.push({ customerId: null, phone, name: null });
+    }
+  }
+  if (recipients.length > MAX_BULK_SMS_RECIPIENTS) {
+    throw new Error(`Too many recipients: ${recipients.length.toLocaleString()} (maximum ${MAX_BULK_SMS_RECIPIENTS.toLocaleString()} per campaign). Narrow the filter or split the send.`);
+  }
+  return { recipients, totalCustomers: rows.length, blacklistedExcluded, skippedInvalid };
+}
+
+/** Preview what a filter resolves to, without creating a campaign. */
+export async function previewBulkSmsRecipientsWithDb(
+  db: Database,
+  storefrontId: number,
+  input: {
+    recipientFilter: BulkSmsRecipientFilter;
+    search?: string;
+    status?: CustomerStatus | "ALL";
+    manualCustomerIds?: number[];
+    manualPhones?: string[];
+  },
+): Promise<BulkSmsResolution & { sample: BulkSmsRecipientInput[] }> {
+  const resolved = await resolveBulkSmsRecipientsWithDb(db, storefrontId, input);
+  return { ...resolved, sample: resolved.recipients.slice(0, 5) };
+}
+
+export async function previewBulkSmsRecipients(
+  userId: number,
+  input: {
+    recipientFilter: BulkSmsRecipientFilter;
+    search?: string;
+    status?: CustomerStatus | "ALL";
+    manualCustomerIds?: number[];
+    manualPhones?: string[];
+  },
+): Promise<BulkSmsResolution & { sample: BulkSmsRecipientInput[] }> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return previewBulkSmsRecipientsWithDb(db, access.storefront.id, input);
+}
+
+function toBulkSmsCampaignListItem(
+  row: typeof bulkSmsCampaigns.$inferSelect,
+  pendingCount: number,
+): BulkSmsCampaignListItem {
+  return {
+    id: row.id,
+    message: row.message,
+    templateKey: row.templateKey,
+    recipientFilter: row.recipientFilter as BulkSmsRecipientFilter,
+    recipientCount: row.recipientCount,
+    blacklistedExcluded: row.blacklistedExcluded,
+    simSlot: row.simSlot as BulkSmsSimSlot,
+    status: row.status as BulkSmsCampaignStatus,
+    sentCount: row.sentCount,
+    failedCount: row.failedCount,
+    pendingCount,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export async function getBulkSmsCampaignWithDb(
+  db: Database,
+  storefrontId: number,
+  campaignId: number,
+): Promise<BulkSmsCampaignDetail> {
+  const rows = await db.select().from(bulkSmsCampaigns)
+    .where(and(eq(bulkSmsCampaigns.id, campaignId), eq(bulkSmsCampaigns.storefrontId, storefrontId)))
+    .limit(1);
+  const campaign = rows[0];
+  if (!campaign) throw new Error("Bulk SMS campaign not found.");
+  const recipientRows = await db.select().from(bulkSmsRecipients).where(eq(bulkSmsRecipients.campaignId, campaign.id));
+  recipientRows.sort((a, b) => a.id - b.id);
+  const customerRows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+  const names = new Map(customerRows.map(row => [row.id, row.name] as const));
+  const pendingCount = recipientRows.filter(row => row.status === "PENDING").length;
+  return {
+    ...toBulkSmsCampaignListItem(campaign, pendingCount),
+    recipients: recipientRows.map(row => ({
+      id: row.id,
+      customerId: row.customerId,
+      phone: row.phone,
+      name: row.customerId !== null ? names.get(row.customerId) ?? null : null,
+      status: row.status as BulkSmsRecipientStatus,
+      error: row.error,
+      sentAt: row.sentAt,
+    })),
+  };
+}
+
+export async function createBulkSmsCampaignWithDb(
+  db: Database,
+  storefrontId: number,
+  input: BulkSmsCreateInput,
+): Promise<BulkSmsCampaignDetail> {
+  const checked = validateBulkSmsMessage(input.message);
+  if (!checked.ok) throw new Error(checked.error);
+  if (input.templateKey && !smsTemplateByKey(input.templateKey)) throw new Error("Unknown SMS template.");
+  if (!BULK_SMS_SIM_SLOTS.includes(input.simSlot)) throw new Error("Invalid SIM choice.");
+  const resolved = await resolveBulkSmsRecipientsWithDb(db, storefrontId, input);
+  if (resolved.recipients.length === 0) {
+    throw new Error(
+      resolved.blacklistedExcluded > 0
+        ? `No recipients: every matching customer is blacklisted (${resolved.blacklistedExcluded} excluded).`
+        : "No recipients match this filter. Pick a different filter or add customers first.",
+    );
+  }
+  const inserted = await db.insert(bulkSmsCampaigns).values({
+    storefrontId,
+    message: checked.message,
+    templateKey: input.templateKey ?? null,
+    recipientFilter: input.recipientFilter,
+    recipientCount: resolved.recipients.length,
+    blacklistedExcluded: resolved.blacklistedExcluded,
+    simSlot: input.simSlot,
+    status: "QUEUED",
+    sentCount: 0,
+    failedCount: 0,
+  });
+  const campaignId = Number(inserted[0].insertId);
+  await db.insert(bulkSmsRecipients).values(
+    resolved.recipients.map(recipient => ({
+      campaignId,
+      customerId: recipient.customerId,
+      phone: recipient.phone,
+      status: "PENDING" as const,
+    })),
+  );
+  return getBulkSmsCampaignWithDb(db, storefrontId, campaignId);
+}
+
+export async function createBulkSmsCampaign(userId: number, input: BulkSmsCreateInput): Promise<BulkSmsCampaignDetail> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return createBulkSmsCampaignWithDb(db, access.storefront.id, input);
+}
+
+export async function listBulkSmsCampaignsWithDb(db: Database, storefrontId: number): Promise<BulkSmsCampaignListItem[]> {
+  const rows = await db.select().from(bulkSmsCampaigns).where(eq(bulkSmsCampaigns.storefrontId, storefrontId));
+  rows.sort((a, b) => b.id - a.id);
+  const recipientRows = rows.length === 0 ? [] : await db.select().from(bulkSmsRecipients)
+    .where(inArray(bulkSmsRecipients.campaignId, rows.map(row => row.id)));
+  const pendingByCampaign = new Map<number, number>();
+  for (const row of recipientRows) {
+    if (row.status === "PENDING") pendingByCampaign.set(row.campaignId, (pendingByCampaign.get(row.campaignId) ?? 0) + 1);
+  }
+  return rows.map(row => toBulkSmsCampaignListItem(row, pendingByCampaign.get(row.id) ?? 0));
+}
+
+export async function listBulkSmsCampaigns(userId: number): Promise<BulkSmsCampaignListItem[]> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return listBulkSmsCampaignsWithDb(db, access.storefront.id);
+}
+
+export async function getBulkSmsCampaign(userId: number, campaignId: number): Promise<BulkSmsCampaignDetail> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getBulkSmsCampaignWithDb(db, access.storefront.id, campaignId);
+}
+
+export async function cancelBulkSmsCampaignWithDb(
+  db: Database,
+  storefrontId: number,
+  campaignId: number,
+): Promise<BulkSmsCampaignDetail> {
+  const rows = await db.select().from(bulkSmsCampaigns)
+    .where(and(eq(bulkSmsCampaigns.id, campaignId), eq(bulkSmsCampaigns.storefrontId, storefrontId)))
+    .limit(1);
+  const campaign = rows[0];
+  if (!campaign) throw new Error("Bulk SMS campaign not found.");
+  if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+    throw new Error(`Campaign is already ${campaign.status.toLowerCase()}.`);
+  }
+  await db.update(bulkSmsCampaigns).set({ status: "CANCELLED" }).where(eq(bulkSmsCampaigns.id, campaign.id));
+  await db.update(bulkSmsRecipients).set({ status: "SKIPPED" })
+    .where(and(eq(bulkSmsRecipients.campaignId, campaign.id), eq(bulkSmsRecipients.status, "PENDING")));
+  return getBulkSmsCampaignWithDb(db, storefrontId, campaign.id);
+}
+
+export async function cancelBulkSmsCampaign(userId: number, campaignId: number): Promise<BulkSmsCampaignDetail> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return cancelBulkSmsCampaignWithDb(db, access.storefront.id, campaignId);
+}
+
+/**
+ * The executor's work queue: the next batch (at most BULK_SMS_BATCH_SIZE
+ * recipients) of the oldest QUEUED/RUNNING campaign. A QUEUED campaign
+ * becomes RUNNING when its first batch is handed out. When a RUNNING
+ * campaign has no PENDING recipients left it becomes COMPLETED here, so
+ * a campaign whose last report arrived just before the final check still
+ * closes. Returns an empty batch when nothing is queued.
+ */
+export async function nextBulkSmsBatchWithDb(
+  db: Database,
+  storefrontId: number,
+  limit = BULK_SMS_BATCH_SIZE,
+): Promise<BulkSmsBatch> {
+  const campaigns = await db.select().from(bulkSmsCampaigns)
+    .where(and(eq(bulkSmsCampaigns.storefrontId, storefrontId), inArray(bulkSmsCampaigns.status, ["QUEUED", "RUNNING"])));
+  campaigns.sort((a, b) => a.id - b.id);
+  const campaign = campaigns[0];
+  if (!campaign) return { campaign: null, recipients: [] };
+  const pending = await db.select().from(bulkSmsRecipients)
+    .where(and(eq(bulkSmsRecipients.campaignId, campaign.id), eq(bulkSmsRecipients.status, "PENDING")))
+    .limit(limit);
+  if (pending.length === 0) {
+    if (campaign.status === "RUNNING") {
+      await db.update(bulkSmsCampaigns).set({ status: "COMPLETED" }).where(eq(bulkSmsCampaigns.id, campaign.id));
+    } else {
+      // A QUEUED campaign with no recipients (e.g. cancelled recipients
+      // were all skipped before sending started) closes the same way.
+      await db.update(bulkSmsCampaigns).set({ status: "COMPLETED" }).where(eq(bulkSmsCampaigns.id, campaign.id));
+    }
+    return { campaign: null, recipients: [] };
+  }
+  if (campaign.status === "QUEUED") {
+    await db.update(bulkSmsCampaigns).set({ status: "RUNNING" }).where(eq(bulkSmsCampaigns.id, campaign.id));
+  }
+  return {
+    campaign: { id: campaign.id, message: campaign.message, simSlot: campaign.simSlot as BulkSmsSimSlot },
+    recipients: pending.map(row => ({ id: row.id, phone: row.phone })),
+  };
+}
+
+async function storefrontIdForDeviceLink(db: Database, deviceLinkId: number): Promise<number> {
+  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.id, deviceLinkId)).limit(1);
+  if (!rows[0]) throw new Error("Device link was not found.");
+  return rows[0].storefrontId;
+}
+
+export async function nextBulkSmsBatch(deviceLinkId: number, limit = BULK_SMS_BATCH_SIZE): Promise<BulkSmsBatch> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const storefrontId = await storefrontIdForDeviceLink(db, deviceLinkId);
+  return nextBulkSmsBatchWithDb(db, storefrontId, limit);
+}
+
+/**
+ * Record one recipient outcome from the executor. Idempotent: reporting
+ * the same phone twice returns the existing outcome and never double
+ * counts — the executor retries a report when its network drops, so a
+ * duplicate report is expected, not an error. "SENT" means the message
+ * was handed to the carrier on the phone (SmsManager accepted it), not
+ * that the customer received it; delivery receipts are not collected.
+ */
+export async function reportBulkSmsRecipientWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { campaignId: number; phone: string; status: "SENT" | "FAILED"; error?: string | null },
+  now = new Date(),
+): Promise<{ campaign: BulkSmsCampaignDetail; recipient: BulkSmsRecipientItem; duplicate: boolean }> {
+  const phone = normalizeKenyanPhoneInput(input.phone);
+  if (!phone) throw new Error("Enter a valid Kenyan mobile number (e.g. 0712345678).");
+  if (input.status !== "SENT" && input.status !== "FAILED") throw new Error("Invalid SMS outcome.");
+  const campaignRows = await db.select().from(bulkSmsCampaigns)
+    .where(and(eq(bulkSmsCampaigns.id, input.campaignId), eq(bulkSmsCampaigns.storefrontId, storefrontId)))
+    .limit(1);
+  const campaign = campaignRows[0];
+  if (!campaign) throw new Error("Bulk SMS campaign not found.");
+  const recipientRows = await db.select().from(bulkSmsRecipients)
+    .where(and(eq(bulkSmsRecipients.campaignId, campaign.id), eq(bulkSmsRecipients.phone, phone)))
+    .limit(1);
+  const recipient = recipientRows[0];
+  if (!recipient) throw new Error("Recipient not found for this campaign.");
+  const detail = await getBulkSmsCampaignWithDb(db, storefrontId, campaign.id);
+  const current = detail.recipients.find(row => row.id === recipient.id);
+  if (!current) throw new Error("Recipient not found for this campaign.");
+  if (recipient.status !== "PENDING") return { campaign: detail, recipient: current, duplicate: true };
+  await db.update(bulkSmsRecipients).set({
+    status: input.status,
+    error: input.status === "FAILED" ? (input.error?.trim().slice(0, 255) || "Send failed.") : null,
+    sentAt: input.status === "SENT" ? now : null,
+  }).where(eq(bulkSmsRecipients.id, recipient.id));
+  const sentCount = Number(campaign.sentCount ?? 0) + (input.status === "SENT" ? 1 : 0);
+  const failedCount = Number(campaign.failedCount ?? 0) + (input.status === "FAILED" ? 1 : 0);
+  await db.update(bulkSmsCampaigns).set({ sentCount, failedCount }).where(eq(bulkSmsCampaigns.id, campaign.id));
+  const remaining = await db.select().from(bulkSmsRecipients)
+    .where(and(eq(bulkSmsRecipients.campaignId, campaign.id), eq(bulkSmsRecipients.status, "PENDING")))
+    .limit(1);
+  if (remaining.length === 0 && (campaign.status === "RUNNING" || campaign.status === "QUEUED")) {
+    await db.update(bulkSmsCampaigns).set({ status: "COMPLETED" }).where(eq(bulkSmsCampaigns.id, campaign.id));
+  }
+  return { campaign: await getBulkSmsCampaignWithDb(db, storefrontId, campaign.id), recipient: { ...current, status: input.status, error: input.status === "FAILED" ? (input.error?.trim().slice(0, 255) || "Send failed.") : null, sentAt: input.status === "SENT" ? now : null }, duplicate: false };
+}
+
+export async function reportBulkSmsRecipient(
+  deviceLinkId: number,
+  input: { campaignId: number; phone: string; status: "SENT" | "FAILED"; error?: string | null },
+): Promise<{ campaign: BulkSmsCampaignDetail; recipient: BulkSmsRecipientItem; duplicate: boolean }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const storefrontId = await storefrontIdForDeviceLink(db, deviceLinkId);
+  return reportBulkSmsRecipientWithDb(db, storefrontId, input);
 }
 
 export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; status: "draft" | "open" | "paused" }) {

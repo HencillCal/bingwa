@@ -30,6 +30,10 @@ class SimLines(private val context: Context) {
     fun hasPhonePermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
 
+    /** The subscription id for a SIM slot (0 = SIM 1, 1 = SIM 2), or null when no SIM is in that slot. */
+    fun subscriptionIdForSlot(slotIndex: Int): Int? =
+        list().firstOrNull { it.slotIndex == slotIndex }?.subscriptionId
+
     @Suppress("MissingPermission")
     fun list(): List<SimLine> {
         if (!hasPhonePermission()) return emptyList()

@@ -162,6 +162,36 @@ export const appRouter = router({
       // are idempotent via the scheduled-sale-<id> order key.
       promoteDue: sellerProcedure.mutation(() => db.promoteDueScheduledSales()),
     }),
+    // Phase 14 — Bulk SMS (Bingwa Auto APK port). Sending happens on the
+    // executor phone via SmsManager; the server queues recipients and
+    // records outcomes. No USSD token is debited and no subscription is
+    // required to send — see docs/phases/PHASE-14-BULK-SMS.md.
+    bulkSms: router({
+      previewRecipients: sellerProcedure.input(z.object({
+        recipientFilter: z.enum(["ALL", "ACTIVE_ONLY", "FILTERED", "MANUAL"]),
+        search: z.string().trim().max(120).optional(),
+        status: z.enum(["ALL", "ACTIVE", "AUTO_OFF", "BLACKLISTED"]).optional(),
+        manualCustomerIds: z.array(z.number().int().positive()).max(2000).optional(),
+        manualPhones: z.array(z.string().trim().min(9).max(16)).max(2000).optional(),
+      })).query(({ ctx, input }) => db.previewBulkSmsRecipients(ctx.user.id, input)),
+      create: sellerProcedure.input(z.object({
+        message: z.string().min(1).max(2000),
+        templateKey: z.enum(["data", "minutes", "sms", "follow_up", "thank_you"]).nullable().optional(),
+        recipientFilter: z.enum(["ALL", "ACTIVE_ONLY", "FILTERED", "MANUAL"]),
+        search: z.string().trim().max(120).optional(),
+        status: z.enum(["ALL", "ACTIVE", "AUTO_OFF", "BLACKLISTED"]).optional(),
+        manualCustomerIds: z.array(z.number().int().positive()).max(2000).optional(),
+        manualPhones: z.array(z.string().trim().min(9).max(16)).max(2000).optional(),
+        simSlot: z.enum(["AUTO", "SIM1", "SIM2"]),
+      })).mutation(({ ctx, input }) => db.createBulkSmsCampaign(ctx.user.id, input)),
+      list: sellerProcedure.query(({ ctx }) => db.listBulkSmsCampaigns(ctx.user.id)),
+      get: sellerProcedure.input(z.object({
+        campaignId: z.number().int().positive(),
+      })).query(({ ctx, input }) => db.getBulkSmsCampaign(ctx.user.id, input.campaignId)),
+      cancel: sellerProcedure.input(z.object({
+        campaignId: z.number().int().positive(),
+      })).mutation(({ ctx, input }) => db.cancelBulkSmsCampaign(ctx.user.id, input.campaignId)),
+    }),
   }),
   admin: router({
     daraja: router({

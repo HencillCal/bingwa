@@ -36,7 +36,7 @@ CREATE TABLE `signatureSteps` (
 	`stepIndex` int NOT NULL,
 	`selectedOption` varchar(64) DEFAULT '' NOT NULL,
 	`expectedLabel` varchar(160) DEFAULT '' NOT NULL,
-	`fullScreenText` text DEFAULT '' NOT NULL,
+	`fullScreenText` text NOT NULL,
 	CONSTRAINT `signatureSteps_id` PRIMARY KEY(`id`),
 	CONSTRAINT `signatureSteps_signatureId_offerSignatures_id_fk` FOREIGN KEY (`signatureId`) REFERENCES `offerSignatures` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION
 );

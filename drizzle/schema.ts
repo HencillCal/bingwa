@@ -159,7 +159,7 @@ export const signatureSteps = mysqlTable("signatureSteps", {
   stepIndex: int("stepIndex").notNull(),
   selectedOption: varchar("selectedOption", { length: 64 }).default("").notNull(),
   expectedLabel: varchar("expectedLabel", { length: 160 }).default("").notNull(),
-  fullScreenText: text("fullScreenText").default("").notNull(),
+  fullScreenText: text("fullScreenText").notNull(),
 });
 
 // Phase 12 — Buying Tokens / Subscriptions (Bingwa Auto APK port).

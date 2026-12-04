@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import {
+  CalendarClock,
   ClipboardCheck,
   CreditCard,
   Coins,
@@ -36,6 +37,8 @@ const sections: { label: string; items: NavItem[] }[] = [
       { href: "/seller/dashboard", label: "Overview", icon: LayoutDashboard },
       { href: "/seller/subscription", label: "Subscription", icon: Coins },
       { href: "/seller/orders", label: "Orders", icon: ReceiptText },
+      { href: "/seller/customers", label: "Customers", icon: UserRoundPlus },
+      { href: "/seller/scheduler", label: "Job Scheduler", icon: CalendarClock },
       { href: "/seller/billing", label: "Billing", icon: Wallet },
       { href: "/seller/shop", label: "Packages", icon: Store },
       { href: "/seller/plans", label: "Data plans", icon: Layers },

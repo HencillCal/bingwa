@@ -439,6 +439,30 @@ export const bulkSmsRecipients = mysqlTable("bulkSmsRecipients", {
   campaignPhoneUnique: uniqueIndex("bulk_sms_recipients_campaign_phone_unique").on(table.campaignId, table.phone),
 }));
 
+// Phase 18 — Stored-only Advanced Setup features, made real (Bingwa Auto
+// APK port).
+//
+// One row per automatic SMS the server queues on a shop's behalf: a Welcome
+// SMS is queued once per customer ever (targetKey = the customer's canonical
+// phone); a global auto-confirmation SMS is queued once per order ever
+// (targetKey = `order:<id>`). The unique index is the idempotency backstop —
+// a duplicate Daraja callback can never queue the same SMS twice. The
+// campaignId points at the Bulk SMS campaign the executor sends, so these
+// messages travel the same Phase 14 path (same SIM choice, same queue, same
+// "SENT means handed to the carrier" semantics) and are visible in the
+// seller's Bulk SMS history.
+export const sellerAutoSms = mysqlTable("sellerAutoSms", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  kind: mysqlEnum("kind", ["WELCOME", "CONFIRMATION"]).notNull(),
+  targetKey: varchar("targetKey", { length: 64 }).notNull(),
+  campaignId: int("campaignId").notNull(),
+  phone: varchar("phone", { length: 16 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  storefrontKindTargetUnique: uniqueIndex("seller_auto_sms_storefront_kind_target_unique").on(table.storefrontId, table.kind, table.targetKey),
+}));
+
 // Phase 16 — Permissions + Advanced Setup (Bingwa Auto APK port).
 //
 // One settings row per storefront. Defaults match the APK where the APK

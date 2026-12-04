@@ -3667,6 +3667,89 @@ export async function reportDevicePermissions(deviceLinkId: number, input: unkno
   return reportDevicePermissionsWithDb(db, deviceLinkId, input);
 }
 
+// ---------------------------------------------------------------------------
+// Phase 22 — Executor download on the dashboard + update notice (Bingwa Auto
+// APK port).
+//
+// The executor reports the version it runs (BuildConfig.VERSION_NAME /
+// VERSION_CODE) on every GET /api/device/next-job poll. The server stores
+// it on the device link so the seller dashboard can compare each phone
+// against the published build and show "Update available" when a phone is
+// behind. This is poll metadata like lastSeenAt, not an upload: it is
+// recorded even when Cloud Sync is off, because the phone still needs
+// update alerts to function. A version is a pair — both parts must be
+// sane or neither is stored. The row is rewritten only when the version
+// actually changed, so a poll every 15s does not touch the database.
+// Phones on 0.4.0 and older never report, so their version stays null
+// and the dashboard shows "Unknown" instead of guessing.
+// ---------------------------------------------------------------------------
+
+export function getExecutorBuildInfo(): { versionName: string; versionCode: number } {
+  const versionCode = Number.parseInt(process.env.EXECUTOR_VERSION_CODE ?? "", 10);
+  return {
+    versionName: (process.env.EXECUTOR_VERSION_NAME ?? "").trim() || "0.2.9",
+    versionCode: Number.isSafeInteger(versionCode) && versionCode > 0 ? versionCode : 11,
+  };
+}
+
+export async function reportDeviceAppVersionWithDb(
+  db: Database,
+  deviceLinkId: number,
+  input: { versionName?: unknown; versionCode?: unknown },
+): Promise<{ changed: boolean }> {
+  const versionName = typeof input.versionName === "string" ? input.versionName.trim() : "";
+  const versionCode = typeof input.versionCode === "number" ? input.versionCode
+    : typeof input.versionCode === "string" ? Number.parseInt(input.versionCode, 10) : NaN;
+  if (!versionName || versionName.length > 32 || !Number.isSafeInteger(versionCode) || versionCode < 1 || versionCode > 999999) {
+    throw new Error("A valid executor version (name up to 32 characters, positive version code) is required.");
+  }
+  const linkRows = await db.select().from(deviceLinks).where(eq(deviceLinks.id, deviceLinkId)).limit(1);
+  if (!linkRows[0]) throw new Error("Device link was not found.");
+  if (linkRows[0].appVersionName === versionName && linkRows[0].appVersionCode === versionCode) {
+    return { changed: false };
+  }
+  const result = await db.update(deviceLinks).set({
+    appVersionName: versionName,
+    appVersionCode: versionCode,
+    appVersionUpdatedAt: new Date(),
+  }).where(eq(deviceLinks.id, deviceLinkId));
+  if (affectedRowCount(result) !== 1) throw new Error("Device link was not found.");
+  return { changed: true };
+}
+
+export async function reportDeviceAppVersion(
+  deviceLinkId: number,
+  input: { versionName?: unknown; versionCode?: unknown },
+): Promise<{ changed: boolean }> {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return reportDeviceAppVersionWithDb(db, deviceLinkId, input);
+}
+
+export async function getSellerExecutorStatusWithDb(db: Database, storefrontId: number) {
+  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  return {
+    latest: getExecutorBuildInfo(),
+    devices: rows.map(row => ({
+      id: row.id,
+      label: row.label,
+      status: row.status,
+      phoneNumber: row.phoneNumber ?? null,
+      lastSeenAt: row.lastSeenAt ?? null,
+      appVersionName: row.appVersionName ?? null,
+      appVersionCode: row.appVersionCode ?? null,
+      appVersionUpdatedAt: row.appVersionUpdatedAt ?? null,
+    })),
+  };
+}
+
+export async function getSellerExecutorStatus(userId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getSellerExecutorStatusWithDb(db, access.storefront.id);
+}
+
 export async function listDevicePermissionStatesWithDb(db: Database, storefrontId: number) {
   const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
   return rows.map(row => ({

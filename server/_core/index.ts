@@ -12,7 +12,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -90,6 +90,14 @@ async function startServer() {
   app.get("/api/device/next-job", async (req, res) => {
     const auth = await deviceAuthorization(req.headers.authorization);
     if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    // Phase 22 — the executor reports the version it runs on every poll.
+    // Best-effort only: a missing or malformed version must never break
+    // job claiming, so failures here are swallowed.
+    try {
+      const versionName = typeof req.query.appVersionName === "string" ? req.query.appVersionName : "";
+      const versionCode = typeof req.query.appVersionCode === "string" ? req.query.appVersionCode : "";
+      if (versionName && versionCode) await reportDeviceAppVersion(auth.link.id, { versionName, versionCode });
+    } catch { /* version reporting never blocks the poll */ }
     try {
       const result = await claimNextDeviceJob(auth.link.id);
       return res.status(200).json({ storefront: { slug: auth.storefront.slug, name: auth.storefront.name }, job: result.job, blockedReason: result.blockedReason, ussdAccess: result.ussdAccess });

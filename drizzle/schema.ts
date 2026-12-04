@@ -253,6 +253,13 @@ export const deviceLinks = mysqlTable("deviceLinks", {
   // never guesses.
   permissionState: text("permissionState"),
   permissionStateUpdatedAt: timestamp("permissionStateUpdatedAt"),
+  // Phase 22 — the executor version the phone last reported when it polled
+  // for jobs (GET /api/device/next-job). Null until the phone reports;
+  // 0.4.0 and older never report, so their version stays unknown and the
+  // dashboard shows "Unknown" instead of guessing.
+  appVersionName: varchar("appVersionName", { length: 32 }),
+  appVersionCode: int("appVersionCode"),
+  appVersionUpdatedAt: timestamp("appVersionUpdatedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

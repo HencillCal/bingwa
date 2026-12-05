@@ -6,8 +6,6 @@ import {
 import {
   c2bCallbacks,
   customers,
-  ledgerEntries,
-  ledgerPostings,
   orderItems,
   orders,
   storefronts,
@@ -342,8 +340,6 @@ function baseSeed(): [unknown, Row[]][] {
     [orders, []],
     [orderItems, []],
     [c2bCallbacks, []],
-    [ledgerPostings, []],
-    [ledgerEntries, []],
   ];
 }
 
@@ -399,32 +395,6 @@ async function seedCallbacks(db: any) {
     { id: 5, transId: "T5", transAmount: 10, businessShortCode: "999999", msisdn: "+254700000000", matchState: "UNMATCHED", rawPayload: "{}", createdAt: new Date("2026-12-04T05:00:00.000Z") },
     // Old unmatched payment, outside Last 7 days.
     { id: 6, transId: "T6", transAmount: 10, businessShortCode: "400200", msisdn: "+254700000000", matchState: "UNMATCHED", rawPayload: "{}", createdAt: new Date("2026-11-20T05:00:00.000Z") },
-  );
-}
-
-async function seedLedger(db: any) {
-  const postings = db._tables.get(ledgerPostings) as Row[];
-  const entries = db._tables.get(ledgerEntries) as Row[];
-  // Commission charges: 5% of 120 = 6 (today), 5% of 500 = 25 (yesterday),
-  // token usage 5 (today). A reversal of the yesterday commission.
-  postings.push(
-    { id: 1, publicId: "LP-1", sourceType: "order-charge", sourceReference: "ORD-1", storefrontId: 1, memo: "Commission", createdAt: new Date("2026-12-04T06:00:00.000Z") },
-    { id: 2, publicId: "LP-2", sourceType: "order-charge", sourceReference: "ORD-5", storefrontId: 1, memo: "Commission", createdAt: new Date("2026-12-03T10:00:00.000Z") },
-    { id: 3, publicId: "LP-3", sourceType: "order-charge", sourceReference: "ORD-2", storefrontId: 1, memo: "Token usage", createdAt: new Date("2026-12-04T05:00:00.000Z") },
-    { id: 4, publicId: "LP-4", sourceType: "order-charge-reversal", sourceReference: "ORD-5", storefrontId: 1, memo: "Reversal", createdAt: new Date("2026-12-03T11:00:00.000Z") },
-    { id: 5, publicId: "LP-5", sourceType: "order-charge", sourceReference: "ORD-99", storefrontId: 2, memo: "Commission", createdAt: new Date("2026-12-04T06:30:00.000Z") },
-  );
-  entries.push(
-    { id: 1, postingId: 1, accountCode: "AR.SELLER.1", direction: "DEBIT", amountKes: 6, createdAt: new Date() },
-    { id: 2, postingId: 1, accountCode: "REVENUE.COMMISSION", direction: "CREDIT", amountKes: 6, createdAt: new Date() },
-    { id: 3, postingId: 2, accountCode: "AR.SELLER.1", direction: "DEBIT", amountKes: 25, createdAt: new Date() },
-    { id: 4, postingId: 2, accountCode: "REVENUE.COMMISSION", direction: "CREDIT", amountKes: 25, createdAt: new Date() },
-    { id: 5, postingId: 3, accountCode: "LIABILITY.TOKENS.1", direction: "DEBIT", amountKes: 5, createdAt: new Date() },
-    { id: 6, postingId: 3, accountCode: "REVENUE.TOKENS", direction: "CREDIT", amountKes: 5, createdAt: new Date() },
-    { id: 7, postingId: 4, accountCode: "AR.SELLER.1", direction: "CREDIT", amountKes: 25, createdAt: new Date() },
-    { id: 8, postingId: 4, accountCode: "REVENUE.COMMISSION", direction: "DEBIT", amountKes: 25, createdAt: new Date() },
-    { id: 9, postingId: 5, accountCode: "AR.SELLER.2", direction: "DEBIT", amountKes: 499, createdAt: new Date() },
-    { id: 10, postingId: 5, accountCode: "REVENUE.COMMISSION", direction: "CREDIT", amountKes: 499, createdAt: new Date() },
   );
 }
 
@@ -509,7 +479,6 @@ describe("dashboard overview (Phase 15)", () => {
     const db = createFakeDb(baseSeed());
     await seedOrders(db);
     await seedCallbacks(db);
-    await seedLedger(db);
     const overview = await getSellerDashboardOverviewWithDb(db, 1, {}, NOW);
     expect(overview.timeFilter).toBe("LAST_7_DAYS");
     // Successful: ORD-1, ORD-2, ORD-5, ORD-7, ORD-10 (ORD-8 is 8 days old).
@@ -539,16 +508,11 @@ describe("dashboard overview (Phase 15)", () => {
     expect(overview.hasC2bShortcode).toBe(false);
   });
 
-  it("nets platform fees from the ledger, removing reversed charges", async () => {
+  it("does not expose platform fees or commission billing", async () => {
     const db = createFakeDb(baseSeed());
     await seedOrders(db);
-    await seedLedger(db);
     const overview = await getSellerDashboardOverviewWithDb(db, 1, {}, NOW);
-    // Commission: 6 (today) + 25 (yesterday) − 25 (reversal) = 6.
-    // Token usage: 5. The other shop's 499 is never counted.
-    expect(overview.platformFees).toEqual({ commissionKes: 6, tokenUsageKes: 5, totalKes: 11 });
-    const today = await getSellerDashboardOverviewWithDb(db, 1, { timeFilter: "TODAY" }, NOW);
-    expect(today.platformFees).toEqual({ commissionKes: 6, tokenUsageKes: 5, totalKes: 11 });
+    expect(overview).not.toHaveProperty("platformFees");
   });
 
   it("builds the 7-day weekly chart with zero-filled days", async () => {

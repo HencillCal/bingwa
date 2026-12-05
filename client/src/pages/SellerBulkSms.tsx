@@ -43,7 +43,7 @@ const recipientTone: Record<string, string> = {
 
 export default function SellerBulkSms() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [templateKey, setTemplateKey] = useState<SmsTemplateKey | "">("");
   const [message, setMessage] = useState("");
   const [filter, setFilter] = useState<RecipientFilter>("ALL");

@@ -41,7 +41,7 @@ export default function OrderStatus() {
               <StatusCard label="Payment" value={order.payment?.state || "INITIATED"} />
               <StatusCard label="Fulfilment" value={order.fulfillmentStatus} />
             </div>
-            <div className="mt-6 flex items-start gap-3 rounded-2xl bg-[#fdf7e7] p-4 text-sm leading-6 text-[#8a6d1f]"><Clock3 className="mt-0.5 size-4 shrink-0" /> Payment initiation is not proof of payment. Live Daraja callbacks and fulfilment updates arrive in later phases.</div>
+            <div className="mt-6 flex items-start gap-3 rounded-2xl bg-[#fdf7e7] p-4 text-sm leading-6 text-[#8a6d1f]"><Clock3 className="mt-0.5 size-4 shrink-0" /> You will pay using M-Pesa. Your package is sent after payment is confirmed.</div>
             <div className="mt-6 flex items-center gap-2 text-xs text-[#5c6b63]"><ShieldCheck className="size-4 text-[#16a34a]" /> Public lookup — no account required.</div>
           </section>
         )}

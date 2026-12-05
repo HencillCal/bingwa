@@ -1,27 +1,23 @@
 import { useState } from "react";
-import { CheckCircle2, ChevronDown, CircleHelp, ClipboardCheck, MessageCircle, Phone } from "lucide-react";
+import { CheckCircle2, ChevronDown, CircleHelp, ClipboardCheck, Mail, MessageCircle, Phone } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SellerShell } from "@/components/SellerShell";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
+import { BINGWA_SUPPORT_EMAIL, BINGWA_SUPPORT_EMAIL_URL, BINGWA_SUPPORT_PHONE, BINGWA_WHATSAPP_URL } from "@/lib/support";
 
-// Phase 17 — Support & Help (Bingwa Auto APK port). Every answer below
-// is written from what the repo actually does (see the phase docs in
-// docs/phases/); nothing here describes a feature that does not exist.
-// Support contact is the APK's own WhatsApp number, verified in
-// ~/workspace/bingwa-work/apk-analysis.md: wa.me/254702064973. There is
-// no backend ticketing system in this repo, so "Report a problem" opens
-// the same WhatsApp chat with a pre-filled message instead of inventing
-// one.
+// Support contacts are the Bingwa team's published phone, WhatsApp and
+// email. There is no in-app ticket queue, so the buttons open WhatsApp,
+// the phone dialler or email directly.
 
-const WHATSAPP_URL = "https://wa.me/254702064973";
+const WHATSAPP_URL = BINGWA_WHATSAPP_URL;
 const REPORT_PROBLEM_URL = `${WHATSAPP_URL}?text=${encodeURIComponent("Hi Bingwa support, I need help with my shop: ")}`;
 
 const FAQS: { question: string; answer: string; href?: string; linkLabel?: string }[] = [
   {
     question: "How do I buy a plan or tokens?",
-    answer: "Open Subscription and pick a plan — Daily KES 20, Weekly KES 120, Monthly KES 400 — or a token pack: 150 tokens for KES 30, 300 for KES 50, 600 for KES 100. You pay with an M-Pesa STK Push to your phone, and the plan or tokens activate only after Daraja confirms the payment on the server. A browser-sent price is never trusted.",
+    answer: "Open Subscription and pick a plan — Daily KES 20, Weekly KES 120, Monthly KES 400 — or a token pack: 150 tokens for KES 30, 300 for KES 50, 600 for KES 100. You will pay using M-Pesa.",
     href: "/seller/subscription", linkLabel: "Open Subscription",
   },
   {
@@ -41,7 +37,7 @@ const FAQS: { question: string; answer: string; href?: string; linkLabel?: strin
   },
   {
     question: "A scheduled sale says EXECUTED — was the bundle delivered?",
-    answer: "No. EXECUTED means the payment request was sent to the customer (an M-Pesa STK Push), not that the bundle was delivered. Only a verified payment marks the order PAID, and only then is fulfilment queued.",
+    answer: "No. EXECUTED means the customer was asked to pay using M-Pesa, not that the bundle was delivered. The bundle is prepared after payment is confirmed.",
     href: "/seller/scheduler", linkLabel: "Open Job Scheduler",
   },
   {
@@ -51,13 +47,13 @@ const FAQS: { question: string; answer: string; href?: string; linkLabel?: strin
   },
   {
     question: "What does “Unmatched” mean on the dashboard?",
-    answer: "A till payment arrived with no matching order — wrong amount, unknown phone, or a payment that came in before you set your C2B shortcode. Set the shortcode on the Till page so Daraja can match payments to orders.",
+    answer: "An M-Pesa payment arrived with no matching order — wrong amount, unknown phone, or a payment number that is not set correctly. Check your payment number on the Till page.",
     href: "/seller/till", linkLabel: "Open Till & payments",
   },
   {
-    question: "What are platform fees — is that my commission?",
-    answer: "No. Platform fees are what your shop owes the platform (5% of sales, or KES 5 per delivered order, depending on your billing mode) — never earnings. The Bingwa Auto app's “commission” was seller earnings; this repo tracks the opposite direction, so the dashboard labels it honestly.",
-    href: "/seller/billing", linkLabel: "Open Billing",
+    question: "How does Bingwa earn?",
+    answer: "Bingwa earns from subscription plans and token packs. There is no separate Billing page and no commission charge on your sales.",
+    href: "/seller/subscription", linkLabel: "Open Subscription",
   },
   {
     question: "Why does each permission matter?",
@@ -71,14 +67,14 @@ const FAQS: { question: string; answer: string; href?: string; linkLabel?: strin
   },
   {
     question: "What does “Saved — not yet active in this build” mean in Advanced Setup?",
-    answer: "The sender filter, Remote Control, Cloud Sync, Auto-Save Contacts, Resolve Masked Numbers, Welcome SMS and the global auto-confirmation SMS are stored, but the features behind them are not built yet. The badge is there so a saved setting is never mistaken for a working one.",
+    answer: "Only the sender filter still carries that badge. Everything else in Advanced Setup works now — customer numbers are saved automatically after purchases, and Resolve Masked Numbers, Welcome SMS, the global auto-confirmation SMS, Remote Control and Cloud Sync all do what their descriptions say.",
     href: "/seller/advanced-setup", linkLabel: "Open Advanced Setup",
   },
 ];
 
 export default function SellerSupport() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const setupGuideQuery = trpc.seller.profile.setupGuide.useQuery(undefined, { enabled: isSeller });
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 
@@ -144,7 +140,7 @@ export default function SellerSupport() {
       <div className="grid content-start gap-6">
         <section className="rounded-3xl border border-[#dfe9e2] bg-[#f2f8f4] p-6 shadow-sm sm:p-8">
           <h2 className="inline-flex items-center gap-2 text-lg font-bold"><MessageCircle className="size-5 text-[#0aa468]" /> Talk to us</h2>
-          <p className="mt-2 text-sm leading-6 text-[#53635d]">The Bingwa team answers on WhatsApp. Tell us your shop name and what went wrong — a screenshot of the page helps.</p>
+          <p className="mt-2 text-sm leading-6 text-[#53635d]">Call or WhatsApp {BINGWA_SUPPORT_PHONE}, or email {BINGWA_SUPPORT_EMAIL}. Tell us your shop name and what went wrong — a screenshot of the page helps.</p>
           <div className="mt-5 grid gap-3">
             <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0aa468] px-5 py-3 text-sm font-bold text-white hover:bg-[#087e58]">
               <MessageCircle className="size-4" /> Chat on WhatsApp
@@ -152,8 +148,14 @@ export default function SellerSupport() {
             <a href={REPORT_PROBLEM_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
               <Phone className="size-4" /> Report a problem
             </a>
+            <a href={`tel:${BINGWA_SUPPORT_PHONE}`} className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
+              <Phone className="size-4" /> Call {BINGWA_SUPPORT_PHONE}
+            </a>
+            <a href={BINGWA_SUPPORT_EMAIL_URL} className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
+              <Mail className="size-4" /> Email {BINGWA_SUPPORT_EMAIL}
+            </a>
           </div>
-          <p className="mt-4 text-xs leading-5 text-[#7b8a85]">WhatsApp opens in its own app. “Report a problem” starts the same chat with a pre-filled message — there is no in-app ticket queue yet.</p>
+          <p className="mt-4 text-xs leading-5 text-[#7b8a85]">WhatsApp opens in its own app. “Report a problem” starts the same chat with a pre-filled message.</p>
         </section>
       </div>
     </div>

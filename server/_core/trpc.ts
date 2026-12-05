@@ -31,7 +31,7 @@ export const protectedProcedure = t.procedure.use(requireUser);
 const requireSeller = t.middleware(async opts => {
   const { ctx, next } = opts;
 
-  if (!ctx.user || ctx.user.role !== "seller") {
+  if (!ctx.user || (ctx.user.role !== "seller" && ctx.user.role !== "admin")) {
     throw new TRPCError({ code: "FORBIDDEN", message: "An approved seller account is required." });
   }
 

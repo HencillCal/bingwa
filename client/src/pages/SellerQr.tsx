@@ -10,7 +10,7 @@ import { trpc } from "@/lib/trpc";
 
 export default function SellerQr() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState<"idle" | "done" | "failed">("idle");

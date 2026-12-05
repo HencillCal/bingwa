@@ -27,7 +27,7 @@ function toLocalInputValue(date: Date) {
 
 export default function SellerScheduler() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [tab, setTab] = useState<Tab>("pending");
   const [formOpen, setFormOpen] = useState(false);
   const [phone, setPhone] = useState("");

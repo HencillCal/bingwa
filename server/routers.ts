@@ -20,6 +20,28 @@ const checkoutInput = z.object({
   idempotencyKey: z.string().trim().min(16).max(96),
 }).strict();
 
+const deviceSecurityConfirmationInput = z.object({
+  password: z.string().min(1).max(200).optional(),
+  emailCode: z.string().trim().regex(/^\d{6}$/).optional(),
+  passkey: z.object({
+    credentialId: z.string().min(1).max(512),
+    challenge: z.string().min(1).max(256),
+    clientDataJSON: z.string().min(1).max(4096),
+    authenticatorData: z.string().min(1).max(4096),
+    signature: z.string().min(1).max(4096),
+  }).strict().optional(),
+}).strict().refine(
+  value => [value.password, value.emailCode, value.passkey].filter(Boolean).length === 1,
+  "Confirm with exactly one of passkey, password or email code.",
+);
+
+function passkeyContext(ctx: { req: any }) {
+  const forwardedProto = String(ctx.req.headers?.["x-forwarded-proto"] || "").split(",")[0].trim();
+  const protocol = forwardedProto || ctx.req.protocol || "https";
+  const host = String(ctx.req.headers?.host || ctx.req.get?.("host") || "");
+  return { origin: `${protocol}://${host}`, rpId: host.split(":")[0] };
+}
+
 export const appRouter = router({
   system: systemRouter,
   auth: router({
@@ -57,6 +79,18 @@ export const appRouter = router({
         currentPassword: z.string().max(200).optional(),
         newPassword: z.string().min(8).max(200),
       })).mutation(({ ctx, input }) => db.setAccountPassword(ctx.user.id, input.currentPassword ?? "", input.newPassword)),
+      requestEmailCode: sellerProcedure.mutation(({ ctx }) => db.requestDeviceSecurityEmailCode(ctx.user.id)),
+      passkeyRegistrationOptions: sellerProcedure.mutation(({ ctx }) => db.beginPasskeyRegistration(ctx.user.id, passkeyContext(ctx))),
+      finishPasskeyRegistration: sellerProcedure.input(z.object({
+        credentialId: z.string().min(1).max(512),
+        publicKey: z.string().min(1).max(4096),
+        algorithm: z.number().int(),
+        transports: z.array(z.string().max(32)).max(10).optional(),
+        challenge: z.string().min(1).max(256),
+        clientDataJSON: z.string().min(1).max(4096),
+        confirmation: deviceSecurityConfirmationInput,
+      }).strict()).mutation(({ ctx, input }) => db.finishPasskeyRegistration(ctx.user.id, input, passkeyContext(ctx))),
+      passkeyAuthenticationOptions: sellerProcedure.mutation(({ ctx }) => db.beginPasskeyAuthentication(ctx.user.id, passkeyContext(ctx))),
     }),
     myApplication: protectedProcedure.query(({ ctx }) => db.getSellerApplicationForUser(ctx.user.id)),
     submitApplication: protectedProcedure.input(sellerApplicationInput).mutation(async ({ ctx, input }) => {
@@ -72,8 +106,7 @@ export const appRouter = router({
     // Success/Failed/Unmatched counts, airtime used, weekly chart data
     // and recent transactions for a time period; see
     // docs/phases/PHASE-15-TRANSACTIONS-DASHBOARD.md for what each
-    // figure means — in particular "Platform fees" is a fee the seller
-    // owes, never earnings, and there is no airtime-balance source.
+    // figure means. There is no airtime-balance source.
     dashboardOverview: sellerProcedure.input(z.object({
       timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
     }).optional()).query(({ ctx, input }) => db.getSellerDashboardOverview(ctx.user.id, input ?? {})),
@@ -109,12 +142,16 @@ export const appRouter = router({
       devices: router({
         list: sellerProcedure.query(({ ctx }) => db.listDeviceLinks(ctx.user.id)),
         create: sellerProcedure.input(z.object({ label: z.string().trim().min(2).max(64) })).mutation(({ ctx, input }) => db.createDeviceLink(ctx.user.id, input.label)),
+        reveal: sellerProcedure.input(z.object({
+          deviceLinkId: z.number().int().positive(),
+          confirmation: deviceSecurityConfirmationInput,
+        }).strict()).mutation(({ ctx, input }) => db.revealDeviceLinkToken(ctx.user.id, input.deviceLinkId, input.confirmation, passkeyContext(ctx))),
         revoke: sellerProcedure.input(z.object({
           deviceLinkId: z.number().int().positive(),
-          password: z.string().max(200).optional(),
-          label: z.string().max(64).optional(),
-        })).mutation(({ ctx, input }) => db.revokeDeviceLink(ctx.user.id, input.deviceLinkId, { password: input.password, label: input.label })),
-        revokeRequirement: sellerProcedure.query(({ ctx }) => db.deviceRevokeRequirement(ctx.user.id)),
+          confirmation: deviceSecurityConfirmationInput,
+        }).strict()).mutation(({ ctx, input }) => db.revokeDeviceLink(ctx.user.id, input.deviceLinkId, input.confirmation, passkeyContext(ctx))),
+        revokeRequirement: sellerProcedure.query(({ ctx }) => db.deviceSecurityStatus(ctx.user.id)),
+        securityStatus: sellerProcedure.query(({ ctx }) => db.deviceSecurityStatus(ctx.user.id)),
         // Phase 16 — Permissions page. The last permission state each
         // executor phone reported (or null when it never reported); the
         // page shows Unknown for those and never guesses.
@@ -141,11 +178,6 @@ export const appRouter = router({
         page: z.number().int().min(1).max(1000).optional(),
         pageSize: z.number().int().min(1).max(50).optional(),
       }).optional()).query(({ ctx, input }) => db.listSellerTransactions(ctx.user.id, input ?? {})),
-    }),
-    billing: router({
-      overview: sellerProcedure.query(({ ctx }) => db.getSellerBillingSummary(ctx.user.id)),
-      setMode: sellerProcedure.input(z.object({ mode: z.enum(["REVENUE_SHARE", "TOKENS"]) })).mutation(({ ctx, input }) => db.setSellerBillingMode(ctx.user.id, input.mode)),
-      statement: sellerProcedure.input(z.object({ publicId: z.string().trim().min(4).max(48) })).query(({ ctx, input }) => db.getSellerSettlement(ctx.user.id, input.publicId)),
     }),
     // Phase 12 — Buying Tokens / Subscriptions. The browser sends only a
     // plan code and a phone number; the price is looked up server-side
@@ -267,7 +299,7 @@ export const appRouter = router({
     daraja: router({
       registerC2b: adminProcedure.mutation(async () => {
         const config = getDarajaConfig();
-        if (!config) throw new Error("Daraja sandbox credentials are not configured.");
+        if (!config) throw new Error("M-Pesa payment is not configured.");
         const base = process.env.APP_BASE_URL ?? `http://localhost:${process.env.PORT || 3000}`;
         return registerDarajaC2bUrls({
           config,
@@ -303,20 +335,6 @@ export const appRouter = router({
         reference: z.string().trim().min(8).max(48),
         providerReference: z.string().trim().min(4).max(128),
       })).query(({ input }) => db.lookupFulfillment(input.reference, input.providerReference)),
-    }),
-    billing: router({
-      overview: adminProcedure.query(() => db.getAdminBillingOverview()),
-      closeWeek: adminProcedure.input(z.object({ storefrontId: z.number().int().positive() })).mutation(({ input }) => db.adminCloseBillingWeek(input.storefrontId)),
-      markPaid: adminProcedure.input(z.object({ settlementPublicId: z.string().trim().min(4).max(48) })).mutation(({ ctx, input }) => db.adminMarkSettlementPaid(input.settlementPublicId, ctx.user.id)),
-      topUp: adminProcedure.input(z.object({
-        storefrontId: z.number().int().positive(),
-        amountKes: z.number().int().min(1).max(1_000_000),
-        reference: z.string().trim().min(4).max(96),
-      })).mutation(({ ctx, input }) => db.adminRecordTokenTopUp({ ...input, actorUserId: ctx.user.id })),
-      reverseCharge: adminProcedure.input(z.object({
-        orderPublicId: z.string().trim().min(4).max(48),
-        reason: z.string().trim().min(4).max(200),
-      })).mutation(({ ctx, input }) => db.adminReverseOrderCharge({ ...input, actorUserId: ctx.user.id })),
     }),
   }),
 });

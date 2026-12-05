@@ -15,7 +15,7 @@ const statusOptions = [
 
 export default function SellerTill() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const storefrontMutation = trpc.seller.storefront.update.useMutation({ onSuccess: () => dashboardQuery.refetch() });
   const [storeName, setStoreName] = useState("");
@@ -39,7 +39,7 @@ export default function SellerTill() {
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before setting a till number." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
   if (dashboardQuery.error) return <SellerAccessShell title="Seller access is not active" body={dashboardQuery.error.message} action="Review onboarding" onAction={() => { window.location.href = "/seller"; }} />;
 
-  return <SellerShell title="Till & payments" subtitle="This is the M-Pesa till your customers pay into. Daraja secrets stay on the server — you only enter the public till number and shortcode.">
+  return <SellerShell title="Till & payments" subtitle="This is the M-Pesa till your customers pay into.">
     <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
       <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
         <form className="grid gap-4" onSubmit={event => {
@@ -49,7 +49,7 @@ export default function SellerTill() {
         }}>
           <Field label="Shop name" value={storeName} onChange={setStoreName} placeholder="Mwangaza Data" />
           <Field label="M-Pesa till number" value={tillNumber} onChange={setTillNumber} placeholder="123456" hint="The Buy Goods till number customers pay into." />
-          <Field label="Daraja C2B shortcode (optional)" optional value={c2bShortcode} onChange={setC2bShortcode} placeholder="Same as till, if C2B registered" hint="Used to match incoming M-Pesa confirmations to orders. Leave blank if you have not registered C2B." />
+          <Field label="M-Pesa payment number (optional)" optional value={c2bShortcode} onChange={setC2bShortcode} placeholder="Same as till" hint="Leave blank if customers pay to the till number above." />
           <Field label="Support phone" value={supportPhone} onChange={setSupportPhone} placeholder="0712 345 678" hint="Shown to customers if they need help." />
           <div className="grid gap-2 text-sm font-semibold text-[#31524a]">
             <span>Shop status</span>
@@ -66,11 +66,11 @@ export default function SellerTill() {
         <h2 className="text-lg font-bold">How payment works</h2>
         <ol className="mt-4 grid gap-3 text-sm leading-6 text-[#53635d]">
           <li>1. Customer picks a plan and pays the exact price to your till.</li>
-          <li>2. Daraja sends the confirmation to this server, not to the browser.</li>
-          <li>3. The server matches the amount and reference, then queues a USSD job.</li>
+          <li>2. The customer pays using M-Pesa.</li>
+          <li>3. After payment is confirmed, the order is prepared automatically.</li>
           <li>4. Your paired executor phone dials the plan's USSD code.</li>
         </ol>
-        <p className="mt-4 text-xs text-[#7b8983]">A payment is never marked complete from a browser response — only a verified Daraja confirmation counts.</p>
+        <p className="mt-4 text-xs text-[#7b8983]">A payment is complete only after M-Pesa confirms it.</p>
       </section>
     </div>
   </SellerShell>;

@@ -208,3 +208,12 @@ None of these has been done. Merge PRs one at a time in order (#1, then #2 … #
 - [ ] Phase 12 — security, performance, accessibility, automated testing and production readiness.
 
 Advance only after the current phase is completed and the user explicitly says `CONTINUE TO NEXT PHASE`.
+
+## Phase 24 — Support, customers, token earning, pairing security, admin panel (2026-12-05)
+
+- [x] Customer-facing payment copy simplified to “You will pay using M-Pesa”; Bingwa support is +254769365617 and info@hencill.com.
+- [x] Purchasing customer paying/receiving numbers save automatically, including historical purchasers when Customers opens.
+- [x] Seller/Admin Billing pages, routes, APIs and delivered-order platform-fee accrual removed. Bingwa earns from subscription plans and token packs; historical ledger tables remain for records.
+- [x] New executor pairing keys are encrypted at rest and can be shown again only after passkey, password or email-code confirmation. Revoking requires the same confirmation; revoked phones disappear within 72 hours. Older hash-only keys cannot be recovered.
+- [x] `/admin` Admin panel is linked for admins, seller applications to accept are first with a pending count, and an admin with an active shop can also use the seller workspace.
+- [ ] Configure SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) before email codes can send. Password and passkey confirmation do not depend on SMTP.

@@ -26,7 +26,7 @@ const statusTone: Record<CustomerStatus, string> = {
 
 export default function SellerCustomers() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export default function SellerCustomers() {
     updateMutation.mutate({ customerId, status: next });
   };
 
-  return <SellerShell title="Customers" subtitle="Everyone who has bought from your shop, built automatically from orders. Blacklisted customers are excluded from scheduled sales.">
+  return <SellerShell title="Customers" subtitle="Every customer number is saved automatically when they purchase a plan. Blacklisted customers are excluded from scheduled sales.">
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <Link href="/seller/scheduler" className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e]">
         <CalendarClock className="size-4" /> Schedule a sale
@@ -132,7 +132,7 @@ export default function SellerCustomers() {
           ? <div className="px-5 py-12 text-center">
             <UsersRound className="mx-auto size-8 text-[#b6c2bc]" />
             <p className="mt-3 text-sm font-semibold text-[#3f544d]">No customers yet</p>
-            <p className="mx-auto mt-1 max-w-sm text-sm text-[#8a9791]">Customers appear here automatically once an order is paid, or use “Backfill from orders” to build the list from past orders.</p>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-[#8a9791]">Customer numbers appear here automatically when they purchase a plan.</p>
           </div>
           : <ul className="divide-y divide-[#f0f3f1]">
             {customers.map(customer => (

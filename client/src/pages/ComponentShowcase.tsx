@@ -1132,7 +1132,7 @@ export default function ComponentsShowcase() {
                       <DropdownMenuLabel>My Account</DropdownMenuLabel>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem>Profile</DropdownMenuItem>
-                      <DropdownMenuItem>Billing</DropdownMenuItem>
+                      <DropdownMenuItem>Settings</DropdownMenuItem>
                       <DropdownMenuItem>Team</DropdownMenuItem>
                       <DropdownMenuItem>Subscription</DropdownMenuItem>
                     </DropdownMenuContent>
@@ -1144,7 +1144,7 @@ export default function ComponentsShowcase() {
                     </ContextMenuTrigger>
                     <ContextMenuContent>
                       <ContextMenuItem>Profile</ContextMenuItem>
-                      <ContextMenuItem>Billing</ContextMenuItem>
+                      <ContextMenuItem>Settings</ContextMenuItem>
                       <ContextMenuItem>Team</ContextMenuItem>
                       <ContextMenuItem>Subscription</ContextMenuItem>
                     </ContextMenuContent>

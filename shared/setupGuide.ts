@@ -87,8 +87,8 @@ export function computeSetupGuide(input: SetupGuideInput): SetupGuide {
     },
     {
       key: "c2b-shortcode",
-      title: "Set your C2B shortcode",
-      body: "Daraja uses this to confirm till payments and match them to orders. Without it, payments arrive as Unmatched.",
+      title: "Set your M-Pesa payment number",
+      body: "This helps match M-Pesa payments to orders. Without it, some payments may arrive as Unmatched.",
       status: input.c2bShortcodeSet ? "done" : "todo",
       href: "/seller/till",
     },

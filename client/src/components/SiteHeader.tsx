@@ -20,7 +20,6 @@ import {
   Store,
   UserRound,
   UserRoundPlus,
-  Wallet,
   X,
 } from "lucide-react";
 import { useAuth } from "@/_core/hooks/useAuth";
@@ -45,7 +44,6 @@ const sections: { label: string; items: NavItem[] }[] = [
       { href: "/seller/bulk-sms", label: "Bulk SMS", icon: MessageSquareText },
       { href: "/seller/permissions", label: "Permissions", icon: ShieldCheck },
       { href: "/seller/advanced-setup", label: "Advanced Setup", icon: SlidersHorizontal },
-      { href: "/seller/billing", label: "Billing", icon: Wallet },
       { href: "/seller/shop", label: "Packages", icon: Store },
       { href: "/seller/plans", label: "Data plans", icon: Layers },
       { href: "/seller/till", label: "Till & payments", icon: CreditCard },
@@ -92,6 +90,10 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  const visibleSections = auth.user?.role === "admin"
+    ? [sections[0], { label: "Admin", items: [{ href: "/admin", label: "Admin panel", icon: ShieldCheck }] }, ...sections.slice(1)]
+    : sections;
+
   const isActive = (href: string) => href === "/" || href === "/seller" || href === "/seller/dashboard"
     ? location === href
     : location === href || location.startsWith(`${href}/`);
@@ -137,7 +139,7 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
       </div>}
 
       <div className="flex-1 overflow-y-auto px-3 py-4">
-        {sections.map((section, index) => <Fragment key={section.label}>
+        {visibleSections.map((section, index) => <Fragment key={section.label}>
           <p className={`px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#a4afaa] ${index === 0 ? "" : "pt-5"}`}>{section.label}</p>
           <nav className="grid gap-0.5">
             {section.items.map(item => {

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Check, Clock, Database, Download, Grid3x3, Landmark, MoreVertical, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Smartphone, Tag, Upload, X } from "lucide-react";
+import { Check, Clock, Database, Download, Grid3x3, Landmark, MoreVertical, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Smartphone, Tag, Trash2, Upload, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -59,6 +59,10 @@ export default function SellerPlans() {
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const createMutation = trpc.seller.catalogue.create.useMutation({ onSuccess: () => { catalogueQuery.refetch(); closeForm(); } });
   const updateMutation = trpc.seller.catalogue.update.useMutation({ onSuccess: () => catalogueQuery.refetch() });
+  const deleteMutation = trpc.seller.catalogue.delete.useMutation({
+    onSuccess: () => { catalogueQuery.refetch(); setSelectedIds([]); setConfirmDelete(null); setMenuFor(null); },
+  });
+  const openShopMutation = trpc.seller.storefront.update.useMutation({ onSuccess: () => dashboardQuery.refetch() });
 
   // Phase 11 — Import/Export Offers + Signatures (Bingwa Auto APK port).
   const [catalogueMenuOpen, setCatalogueMenuOpen] = useState(false);
@@ -129,10 +133,18 @@ export default function SellerPlans() {
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; label: string } | null>(null);
 
   const catalogue = (catalogueQuery.data ?? []) as unknown as CatalogueRow[];
   const categories = useMemo(() => ["All", ...Array.from(new Set(catalogue.map(row => row.product.category)))], [catalogue]);
   const visible = categoryFilter === "All" ? catalogue : catalogue.filter(row => row.product.category === categoryFilter);
+  const visibleIds = visible.map(row => row.product.id);
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.includes(id));
+  const toggleSelected = (id: number) => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
+  const toggleSelectAllVisible = () => setSelectedIds(current => allVisibleSelected
+    ? current.filter(id => !visibleIds.includes(id))
+    : Array.from(new Set([...current, ...visibleIds])));
 
   if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in to manage data plans" body="Create USSD fulfilment plans and pair the phone that executes them." action="Sign in" onAction={() => { window.location.href = "/login"; }} secondary={{ label: "Create an account", href: "/signup" }} />;
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before managing data plans." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
@@ -260,6 +272,27 @@ export default function SellerPlans() {
       </div>
     </div>}
 
+    {dashboardQuery.data?.storefront && dashboardQuery.data.storefront.status !== "open" && <section className="mb-5 rounded-3xl border border-[#f0d9a8] bg-[#fffaf0] p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-bold text-[#80651f]">Your shop is {dashboardQuery.data.storefront.status} — customers cannot see your plans yet</h2>
+          <p className="mt-1 text-sm text-[#66736f]">You have {catalogue.filter(row => row.offer.available).length} enabled plan(s). Open the shop to show them on your public shop page.</p>
+        </div>
+        <Button type="button" disabled={openShopMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => {
+          const shop = dashboardQuery.data!.storefront;
+          openShopMutation.mutate({
+            name: shop.name,
+            supportPhone: shop.supportPhone || "+254769365617",
+            contactEmail: shop.contactEmail || "",
+            tillNumber: shop.tillNumber || "",
+            c2bShortcode: shop.c2bShortcode || "",
+            status: "open",
+          });
+        }}>{openShopMutation.isPending ? "Opening…" : "Open shop"}</Button>
+      </div>
+      {openShopMutation.error && <p className="mt-2 text-xs font-semibold text-[#b14e38]">{openShopMutation.error.message}</p>}
+    </section>}
+
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">
         {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#0aa468] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category}</button>)}
@@ -267,11 +300,27 @@ export default function SellerPlans() {
       <Link href="/seller/devices" className="inline-flex items-center gap-2 rounded-full border border-[#cfe0d4] bg-white px-4 py-2 text-sm font-semibold text-[#0d6b5d] hover:bg-[#eef7f1]"><Smartphone className="size-4" /> Executor phones</Link>
     </div>
 
+    {visible.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#dfe9e2] bg-white px-4 py-3 shadow-sm">
+      <label className="inline-flex items-center gap-2 text-sm font-semibold text-[#31524a]">
+        <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} className="size-4 accent-[#0aa468]" />
+        Select all {categoryFilter === "All" ? "plans" : `${categoryFilter} plans`} ({visible.length})
+      </label>
+      <span className="text-sm text-[#66736f]">{selectedIds.length} selected</span>
+      {selectedIds.length > 0 && <>
+        <Button type="button" variant="outline" className="rounded-full border-[#d8b4a5] text-[#b14e38]" onClick={() => setConfirmDelete({ ids: selectedIds, label: `${selectedIds.length} selected plan(s)` })}>
+          <Trash2 className="size-4" /> Delete selected
+        </Button>
+        <Button type="button" variant="outline" className="rounded-full" onClick={() => setSelectedIds([])}>Clear selection</Button>
+      </>}
+    </div>}
+
       <section className="mt-5 grid gap-4">
         {visible.length === 0 && <p className="rounded-3xl border border-dashed border-[#bfd4c8] bg-white p-10 text-center text-sm text-[#66736f]">No plans in this category yet. Add your first plan.</p>}
         {visible.map(row => <article key={row.product.id} className="relative rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3">
-            <div>
+            <div className="flex items-start gap-3">
+              <input type="checkbox" aria-label={`Select ${row.product.name}`} checked={selectedIds.includes(row.product.id)} onChange={() => toggleSelected(row.product.id)} className="mt-1 size-4 shrink-0 accent-[#0aa468]" />
+              <div>
               <h2 className="text-lg font-bold">{row.product.name}</h2>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#0b9563]">
                 {row.product.category}
@@ -285,12 +334,14 @@ export default function SellerPlans() {
                 {row.hasSignature && <span className="rounded-full bg-[#e2f4e9] px-2 py-0.5 font-semibold text-[#0b7a52]">Signature verified</span>}
                 {row.offer.confirmationSmsEnabled && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Confirmation SMS{row.offer.confirmationSmsSimSlot ? ` · ${row.offer.confirmationSmsSimSlot.replace("SIM", "SIM ")}` : ""}</span>}
               </p>}
+              </div>
             </div>
             <div className="relative">
               <button type="button" aria-label="Plan actions" onClick={() => setMenuFor(menuFor === row.product.id ? null : row.product.id)} className="rounded-full p-2 hover:bg-[#eef4f0]"><MoreVertical className="size-4" /></button>
-              {menuFor === row.product.id && <div className="absolute right-0 z-10 mt-1 w-40 rounded-2xl border border-[#dfe9e2] bg-white p-1 shadow-lg">
+              {menuFor === row.product.id && <div className="absolute right-0 z-10 mt-1 w-44 rounded-2xl border border-[#dfe9e2] bg-white p-1 shadow-lg">
                 <button type="button" onClick={() => openEdit(row)} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Pencil className="size-4" /> Edit plan</button>
                 <button type="button" onClick={() => togglePlan(row, { available: !row.offer.available })} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]">{row.offer.available ? <X className="size-4" /> : <Check className="size-4" />}{row.offer.available ? "Disable plan" : "Enable plan"}</button>
+                <button type="button" onClick={() => { setMenuFor(null); setConfirmDelete({ ids: [row.product.id], label: row.product.name }); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#b14e38] hover:bg-[#fdf1ec]"><Trash2 className="size-4" /> Delete plan</button>
               </div>}
             </div>
           </div>
@@ -311,6 +362,20 @@ export default function SellerPlans() {
           <p className="mt-4 text-xs text-[#8a9791]">Last updated: {new Date(row.offer.updatedAt).toLocaleString()}</p>
         </article>)}
     </section>
+
+    {confirmDelete && <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={() => setConfirmDelete(null)}>
+      <div onClick={event => event.stopPropagation()} className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
+        <h2 className="text-xl font-bold">Delete {confirmDelete.label}?</h2>
+        <p className="mt-3 text-sm leading-6 text-[#53635d]">This permanently deletes {confirmDelete.ids.length === 1 ? "this plan" : `these ${confirmDelete.ids.length} plans`} from your shop. Scheduled sales for deleted plans are also removed. Past order history is kept.</p>
+        {deleteMutation.error && <p className="mt-3 text-sm font-semibold text-[#b14e38]">{deleteMutation.error.message}</p>}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button type="button" disabled={deleteMutation.isPending} className="rounded-full bg-[#b14e38] text-white hover:bg-[#943f2d]" onClick={() => deleteMutation.mutate({ productIds: confirmDelete.ids })}>
+            <Trash2 className="size-4" /> {deleteMutation.isPending ? "Deleting…" : `Delete ${confirmDelete.ids.length === 1 ? "plan" : `${confirmDelete.ids.length} plans`}`}
+          </Button>
+          <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmDelete(null)}>Cancel</Button>
+        </div>
+      </div>
+    </div>}
 
     {draft && <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={closeForm}>
       <form onSubmit={submitPlan} onClick={event => event.stopPropagation()} className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">

@@ -68,7 +68,7 @@ describe("seller application validation", () => {
     expect(canReviewSellerApplication("pending", "rejected")).toBe(true);
     expect(canReviewSellerApplication("approved", "suspended")).toBe(true);
     expect(canReviewSellerApplication("suspended", "approved")).toBe(true);
-    expect(canReviewSellerApplication("rejected", "approved")).toBe(false);
+    expect(canReviewSellerApplication("rejected", "approved")).toBe(true);
     expect(canReviewSellerApplication("pending", "suspended")).toBe(false);
   });
 });

@@ -1574,6 +1574,42 @@ export async function updateSellerPackage(userId: number, input: {
   return { success: true } as const;
 }
 
+export async function deleteSellerPackages(userId: number, productIds: number[]) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const uniqueProductIds = Array.from(new Set(productIds)).filter(id => Number.isInteger(id) && id > 0);
+  if (uniqueProductIds.length === 0) throw new Error("Select at least one plan to delete.");
+  if (uniqueProductIds.length > 500) throw new Error("Delete at most 500 plans at a time.");
+  const owned = await db.select({ product: catalogueProducts, offer: sellerOffers })
+    .from(catalogueProducts)
+    .innerJoin(sellerOffers, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(
+      inArray(catalogueProducts.id, uniqueProductIds),
+      eq(catalogueProducts.ownerStorefrontId, access.storefront.id),
+      eq(sellerOffers.storefrontId, access.storefront.id),
+    ));
+  if (owned.length !== uniqueProductIds.length) {
+    throw new Error("One or more selected plans do not belong to your shop. Nothing was deleted.");
+  }
+  const offerIds = owned.map(row => row.offer.id);
+  await db.transaction(async tx => {
+    // Keep order history snapshots; remove future work that points at the
+    // deleted plans and clear fallback links from surviving plans.
+    await tx.update(sellerOffers).set({ alternativeOfferId: null })
+      .where(and(eq(sellerOffers.storefrontId, access.storefront.id), inArray(sellerOffers.alternativeOfferId, offerIds)));
+    await tx.delete(scheduledSales)
+      .where(and(eq(scheduledSales.storefrontId, access.storefront.id), inArray(scheduledSales.sellerOfferId, offerIds)));
+    await tx.delete(offerSchedules).where(inArray(offerSchedules.sellerOfferId, offerIds));
+    await tx.delete(offerSignatures).where(inArray(offerSignatures.sellerOfferId, offerIds));
+    await tx.delete(sellerOffers)
+      .where(and(eq(sellerOffers.storefrontId, access.storefront.id), inArray(sellerOffers.id, offerIds)));
+    await tx.delete(catalogueProducts)
+      .where(and(eq(catalogueProducts.ownerStorefrontId, access.storefront.id), inArray(catalogueProducts.id, uniqueProductIds)));
+  });
+  return { success: true, deleted: uniqueProductIds.length } as const;
+}
+
 // ---------------------------------------------------------------------------
 // Phase 11 — Offer + signature import/export (Bingwa Auto APK port).
 //
@@ -3073,9 +3109,6 @@ export async function reviewSellerApplication(input: {
     const applicantRows = await tx.select().from(users).where(eq(users.id, application.userId)).limit(1);
     const applicant = applicantRows[0];
     if (!applicant) throw new Error("Seller applicant account not found.");
-    if (input.decision === "approved" && applicant.role === "admin") {
-      throw new Error("Administrator accounts cannot be converted into seller accounts.");
-    }
 
     await tx.update(sellerApplications).set({
       status: input.decision,
@@ -3099,23 +3132,25 @@ export async function reviewSellerApplication(input: {
           status: "draft",
         });
         storefrontId = Number(insertResult[0].insertId);
-      } else {
+      } else if (existingStorefront[0].slug === application.requestedSlug) {
         const storefront = existingStorefront[0];
-        if (storefront.slug !== application.requestedSlug) {
-          throw new Error("The approved application does not match the seller's existing storefront slug.");
-        }
         await tx.update(storefronts).set({
           name: application.storeName,
           supportPhone: application.supportPhone,
         }).where(eq(storefronts.id, storefront.id));
       }
+      // If the applicant already owns a shop under another slug, approving
+      // a later/rejected application keeps that existing shop instead of
+      // failing or silently renaming it.
       await tx.insert(sellerMemberships).values({
         userId: application.userId,
         storefrontId,
         membershipRole: "owner",
         status: "active",
       }).onDuplicateKeyUpdate({ set: { status: "active", membershipRole: "owner" } });
-      await tx.update(users).set({ role: "seller" }).where(eq(users.id, application.userId));
+      if (applicant.role !== "admin") {
+        await tx.update(users).set({ role: "seller" }).where(eq(users.id, application.userId));
+      }
     }
 
     if (input.decision === "suspended") {

@@ -37,7 +37,7 @@ export type SellerApplicationDecision = "approved" | "rejected" | "suspended";
 export const sellerApplicationTransitions: Record<SellerApplicationStatus, readonly SellerApplicationDecision[]> = {
   pending: ["approved", "rejected"],
   approved: ["suspended"],
-  rejected: [],
+  rejected: ["approved"],
   suspended: ["approved"],
 };
 

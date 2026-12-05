@@ -31,6 +31,9 @@ const Login = lazy(() => import("./pages/Login"));
 const Signup = lazy(() => import("./pages/Signup"));
 const OrderStatus = lazy(() => import("./pages/OrderStatus"));
 const PublicStorefront = lazy(() => import("./pages/PublicStorefront"));
+const PrivacyPolicy = lazy(() => import("./pages/Legal").then(m => ({ default: m.PrivacyPolicy })));
+const TermsOfService = lazy(() => import("./pages/Legal").then(m => ({ default: m.TermsOfService })));
+const RefundPolicy = lazy(() => import("./pages/Legal").then(m => ({ default: m.RefundPolicy })));
 
 function PageLoading() {
   return <div className="grid min-h-[60vh] place-items-center bg-[#f7f9f7]">
@@ -47,6 +50,9 @@ function Router() {
     <Suspense fallback={<PageLoading />}>
       <Switch>
         <Route path={"/"} component={Home} />
+        <Route path={"/privacy"} component={PrivacyPolicy} />
+        <Route path={"/terms"} component={TermsOfService} />
+        <Route path={"/refund"} component={RefundPolicy} />
         <Route path={"/account/orders"} component={AccountOrders} />
         <Route path={"/seller"} component={SellerOnboarding} />
         <Route path={"/seller/dashboard"} component={SellerDashboard} />

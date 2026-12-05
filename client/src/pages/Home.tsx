@@ -151,6 +151,7 @@ export default function Home() {
         <div className="mx-auto flex max-w-6xl flex-col gap-2 text-xs text-[#8a9791] sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 Bingwa Commerce. Built for independent mobile sellers.</p>
           <p>Prices in KES · You will pay using M-Pesa · <a className="font-semibold text-[#0d6b5d] hover:underline" href={BINGWA_WHATSAPP_URL} target="_blank" rel="noreferrer">{BINGWA_SUPPORT_PHONE}</a> · <a className="font-semibold text-[#0d6b5d] hover:underline" href={BINGWA_SUPPORT_EMAIL_URL}>{BINGWA_SUPPORT_EMAIL}</a></p>
+          <p><Link href="/privacy" className="font-semibold text-[#0d6b5d] hover:underline">Privacy Policy</Link> · <Link href="/terms" className="font-semibold text-[#0d6b5d] hover:underline">Terms of Service</Link> · <Link href="/refund" className="font-semibold text-[#0d6b5d] hover:underline">Refund Policy</Link></p>
         </div>
       </footer>
     </div>

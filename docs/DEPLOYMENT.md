@@ -48,7 +48,7 @@ unzip -p ../apks/bingwa-executor.apk classes.dex | grep -a -c 'https://bingwa.ji
 
 On the host, replace `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME` / `EXECUTOR_VERSION_CODE` in `.env`, and restart `bingwa`. Phones only see the update when the published `versionCode` is higher than the installed one; a phone that was pointed at another address keeps that override in its preferences, so check **Profile → Platform address** on such devices.
 
-The shop shell (`android-webapp`, `apks/bingwa-web.apk`) takes the same flag. With a compiled address it hides its address bar and opens the site directly; without one it keeps the bar for pointing the phone at a dev server. It is published to customers at `/api/apps/bingwa.apk` (served from `apks/bingwa-web.apk`, download name `bingwa.apk`), which is what the home page's **Download app** button links to — copy the new build to the host's `apks/` folder and the link follows.
+The shop shell (`android-webapp`, `apks/bingwa-web.apk`) takes the same flag. With a compiled address it hides its address bar and opens the site directly; without one it keeps the bar for pointing the phone at a dev server. Its website download was removed 2026-12-05 (Phase 23 follow-up): the executor app already opens the shop, so the separate shop-app download was redundant. The `android-webapp` source and `apks/bingwa-web.apk` still exist if it is ever wanted back.
 
 ## Logs and state
 

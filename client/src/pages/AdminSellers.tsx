@@ -85,7 +85,7 @@ export default function AdminSellers() {
   const sellersQuery = trpc.admin.sellers.useQuery(undefined, { enabled: isAdmin });
   const applicationsQuery = trpc.admin.sellerApplications.useQuery(undefined, { enabled: isAdmin });
   const updateMutation = trpc.admin.updateSellerAccount.useMutation({ onSuccess: () => sellersQuery.refetch() });
-  const decideMutation = trpc.admin.decideSellerApplication.useMutation({ onSuccess: () => applicationsQuery.refetch() });
+  const decideMutation = trpc.admin.decideSellerApplication.useMutation({ onSuccess: () => { applicationsQuery.refetch(); sellersQuery.refetch(); } });
 
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -102,11 +102,12 @@ export default function AdminSellers() {
       .some(value => (value ?? "").toLowerCase().includes(term)));
   }, [sellers, search]);
 
+  const pendingApplications = applications.filter(({ application }) => application.status === "pending").length;
   const openShops = sellers.filter(seller => seller.shopStatus === "open").length;
   const suspended = sellers.filter(seller => seller.membershipStatus === "suspended").length;
 
-  if (!auth.isAuthenticated) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#0d6b5d]" /><h1 className="mt-5 text-3xl font-semibold">Owner sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">This directory lists every seller account. Sign in with the email listed in <code className="rounded bg-[#f4f8f5] px-1.5 py-0.5 font-mono text-xs">OWNER_EMAILS</code> — on a deployment you own, that is the account you created yourself.</p><div className="mt-7 flex flex-wrap gap-2"><Button type="button" onClick={() => { window.location.href = "/login"; }} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><LogIn className="size-4" /> Sign in with email</Button>{googleSignInAvailable() && <Button type="button" variant="outline" onClick={() => startGoogleLogin()} className="rounded-full border-[#cfe0d6] text-[#0d6b5d] hover:bg-[#eef7f1]">Continue with Google</Button>}</div></div></main></div>;
-  if (!isAdmin) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#e3c7bf] bg-[#fff7f4] p-8"><ShieldCheck className="size-6 text-[#9b503d]" /><h1 className="mt-5 text-3xl font-semibold">Admin access required</h1><p className="mt-3 text-sm leading-6 text-[#9b503d]">Your account is signed in, but its role is not admin. Add this account's email to <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">OWNER_EMAILS</code> on the server and sign in again.</p></div></main></div>;
+  if (!auth.isAuthenticated) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#d9e5df] bg-white p-8 shadow-sm"><LogIn className="size-6 text-[#0d6b5d]" /><h1 className="mt-5 text-3xl font-semibold">Admin sign-in required</h1><p className="mt-3 text-sm leading-6 text-[#66736f]">Sign in with the Bingwa owner/admin account to accept seller applications and manage seller accounts.</p><div className="mt-7 flex flex-wrap gap-2"><Button type="button" onClick={() => { window.location.href = "/login"; }} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><LogIn className="size-4" /> Sign in with email</Button>{googleSignInAvailable() && <Button type="button" variant="outline" onClick={() => startGoogleLogin()} className="rounded-full border-[#cfe0d6] text-[#0d6b5d] hover:bg-[#eef7f1]">Continue with Google</Button>}</div></div></main></div>;
+  if (!isAdmin) return <div className="min-h-screen bg-[#f7f8f5] text-[#172321]"><SiteHeader /><main className="mx-auto max-w-2xl px-5 py-16 sm:px-8"><div className="rounded-3xl border border-[#e3c7bf] bg-[#fff7f4] p-8"><ShieldCheck className="size-6 text-[#9b503d]" /><h1 className="mt-5 text-3xl font-semibold">Admin access required</h1><p className="mt-3 text-sm leading-6 text-[#9b503d]">Your account is signed in, but it is not an admin account. Sign in with the Bingwa owner account to open the admin panel.</p></div></main></div>;
 
   const startEdit = (seller: SellerRow) => {
     setSavedId(null);
@@ -154,18 +155,33 @@ export default function AdminSellers() {
     <div className="mb-4"><BackButton fallback="/" /></div>
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
       <div>
-        <div className="inline-flex items-center gap-2 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]"><ShieldCheck className="size-3.5 text-[#0d6b5d]" /> Owner console</div>
-        <h1 className="mt-3 text-4xl font-semibold tracking-[-0.05em]">Seller accounts</h1>
-        <p className="mt-3 max-w-2xl text-sm leading-6 text-[#66736f]">Every account created on this platform, with the shop it owns. Changes are applied server-side and are visible to the seller immediately.</p>
+        <div className="inline-flex items-center gap-2 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]"><ShieldCheck className="size-3.5 text-[#0d6b5d]" /> Admin panel</div>
+        <h1 className="mt-3 text-4xl font-semibold tracking-[-0.05em]">Admin panel</h1>
+        <p className="mt-3 max-w-2xl text-sm leading-6 text-[#66736f]">Accept seller applications here, then manage every seller account and shop. Changes are applied server-side and are visible to the seller immediately.</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <a href="/admin/billing" className="rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#0d6b5d] shadow-sm hover:bg-[#eef7f1]">Billing &amp; settlements</a>
+        <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">To accept</span><strong className="ml-3 text-[#0d6b5d]">{pendingApplications}</strong></div>
         <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">Accounts</span><strong className="ml-3 text-[#0d6b5d]">{sellers.length}</strong></div>
         <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">Open shops</span><strong className="ml-3 text-[#0d6b5d]">{openShops}</strong></div>
         <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">Suspended</span><strong className="ml-3 text-[#9b503d]">{suspended}</strong></div>
       </div>
     </div>
 
+    <section className="mt-8">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-[-0.03em]">Seller applications to accept</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66736f]">Approve or reject sellers who submitted onboarding details. Direct sign-ups are managed in Seller accounts below.</p>
+        </div>
+        <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">Waiting</span><strong className="ml-3 text-[#0d6b5d]">{pendingApplications}</strong></div>
+      </div>
+      {applicationsQuery.error ? <div className="mt-5 rounded-2xl border border-[#e3c7bf] bg-[#fff7f4] p-5 text-sm text-[#9b503d]">{applicationsQuery.error.message}</div>
+        : applications.length === 0 ? <div className="mt-5 rounded-3xl border border-dashed border-[#bfd4c8] bg-white px-6 py-12 text-center"><Store className="mx-auto size-8 text-[#9ab6a8]" /><h3 className="mt-3 text-lg font-semibold">No seller applications</h3><p className="mt-2 text-sm text-[#66736f]">Applications submitted through seller onboarding appear here.</p></div>
+          : <div className="mt-5 space-y-4">{applications.map(({ application, applicant }) => <article key={application.id} className="rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm"><div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start"><div><div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-2 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]"><Clock3 className="size-3.5" /> {application.status}</span><span className="text-xs text-[#8a9892]">Application #{application.id}</span></div><h3 className="mt-4 text-xl font-semibold">{application.storeName}</h3><p className="mt-1 text-sm text-[#66736f]">/{application.requestedSlug} · {application.supportPhone}</p><p className="mt-3 text-sm text-[#53635d]">Applicant: {applicant?.name || applicant?.email || `User ${application.userId}`}</p>{application.notes && <p className="mt-3 max-w-2xl rounded-xl bg-[#f7f8f5] p-3 text-sm leading-6 text-[#66736f]">{application.notes}</p>}</div><div className="flex flex-wrap gap-2">{application.status !== "approved" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "approved" })} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Check className="size-4" /> Approve</Button>}{application.status !== "rejected" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "rejected" })} variant="outline" className="rounded-full border-[#e3c7bf] text-[#9b503d] hover:bg-[#fff7f4]"><X className="size-4" /> Reject</Button>}{application.status === "approved" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "suspended" })} variant="outline" className="rounded-full border-[#d7e3dc] text-[#80651f] hover:bg-[#fff7df]"><PauseCircle className="size-4" /> Suspend</Button>}{application.status === "suspended" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "approved" })} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Check className="size-4" /> Reactivate</Button>}</div></div></article>)}</div>}
+      {decideMutation.error && <p className="mt-4 text-sm text-[#b14e38]">{decideMutation.error.message}</p>}
+    </section>
+
+    <h2 className="mt-12 text-2xl font-semibold tracking-[-0.03em]">Seller accounts</h2>
     <section className="mt-8 rounded-3xl border border-[#dfe7e2] bg-white p-4 shadow-sm sm:p-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
@@ -231,18 +247,5 @@ export default function AdminSellers() {
           </article>;
         })}</div>}
 
-    <section className="mt-12">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
-        <div>
-          <h2 className="text-2xl font-semibold tracking-[-0.03em]">Seller applications</h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-[#66736f]">Approval queue for sellers who submitted onboarding details. Sign-ups that create an account directly are managed above.</p>
-        </div>
-        <div className="rounded-2xl bg-white px-4 py-3 text-sm shadow-sm"><span className="text-[#66736f]">Applications</span><strong className="ml-3 text-[#0d6b5d]">{applications.length}</strong></div>
-      </div>
-      {applicationsQuery.error ? <div className="mt-5 rounded-2xl border border-[#e3c7bf] bg-[#fff7f4] p-5 text-sm text-[#9b503d]">{applicationsQuery.error.message}</div>
-        : applications.length === 0 ? <div className="mt-5 rounded-3xl border border-dashed border-[#bfd4c8] bg-white px-6 py-12 text-center"><Store className="mx-auto size-8 text-[#9ab6a8]" /><h3 className="mt-3 text-lg font-semibold">No seller applications</h3><p className="mt-2 text-sm text-[#66736f]">Applications submitted through seller onboarding appear here.</p></div>
-          : <div className="mt-5 space-y-4">{applications.map(({ application, applicant }) => <article key={application.id} className="rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm"><div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start"><div><div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-2 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]"><Clock3 className="size-3.5" /> {application.status}</span><span className="text-xs text-[#8a9892]">Application #{application.id}</span></div><h3 className="mt-4 text-xl font-semibold">{application.storeName}</h3><p className="mt-1 text-sm text-[#66736f]">/{application.requestedSlug} · {application.supportPhone}</p><p className="mt-3 text-sm text-[#53635d]">Applicant: {applicant?.name || applicant?.email || `User ${application.userId}`}</p>{application.notes && <p className="mt-3 max-w-2xl rounded-xl bg-[#f7f8f5] p-3 text-sm leading-6 text-[#66736f]">{application.notes}</p>}</div><div className="flex flex-wrap gap-2">{application.status !== "approved" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "approved" })} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Check className="size-4" /> Approve</Button>}{application.status !== "rejected" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "rejected" })} variant="outline" className="rounded-full border-[#e3c7bf] text-[#9b503d] hover:bg-[#fff7f4]"><X className="size-4" /> Reject</Button>}{application.status === "approved" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "suspended" })} variant="outline" className="rounded-full border-[#d7e3dc] text-[#80651f] hover:bg-[#fff7df]"><PauseCircle className="size-4" /> Suspend</Button>}{application.status === "suspended" && <Button disabled={decideMutation.isPending} onClick={() => decideMutation.mutate({ applicationId: application.id, decision: "approved" })} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Check className="size-4" /> Reactivate</Button>}</div></div></article>)}</div>}
-      {decideMutation.error && <p className="mt-4 text-sm text-[#b14e38]">{decideMutation.error.message}</p>}
-    </section>
   </main></div>;
 }

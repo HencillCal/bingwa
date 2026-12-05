@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { BINGWA_SUPPORT_EMAIL, BINGWA_SUPPORT_EMAIL_URL, BINGWA_SUPPORT_PHONE, BINGWA_WHATSAPP_URL } from "@/lib/support";
 
 const steps = [
   { icon: UserRoundPlus, title: "Create your account", body: "One form sets up your shop, your till and the number that gets order alerts.", href: "/signup", action: "Create account" },
@@ -149,7 +150,7 @@ export default function Home() {
       <footer className="border-t border-[#e7ebe8] bg-white px-4 py-6 sm:px-6">
         <div className="mx-auto flex max-w-6xl flex-col gap-2 text-xs text-[#8a9791] sm:flex-row sm:items-center sm:justify-between">
           <p>© 2026 Bingwa Commerce. Built for independent mobile sellers.</p>
-          <p>Prices in KES · M-Pesa till payments</p>
+          <p>Prices in KES · You will pay using M-Pesa · <a className="font-semibold text-[#0d6b5d] hover:underline" href={BINGWA_WHATSAPP_URL} target="_blank" rel="noreferrer">{BINGWA_SUPPORT_PHONE}</a> · <a className="font-semibold text-[#0d6b5d] hover:underline" href={BINGWA_SUPPORT_EMAIL_URL}>{BINGWA_SUPPORT_EMAIL}</a></p>
         </div>
       </footer>
     </div>

@@ -17,7 +17,7 @@ const statusTone: Record<string, string> = {
 
 export default function SellerSubscription() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [phone, setPhone] = useState("");
   const [selectedPlan, setSelectedPlan] = useState<PlanCode | null>(null);
   const [pendingPurchaseId, setPendingPurchaseId] = useState<number | null>(null);
@@ -147,11 +147,11 @@ export default function SellerSubscription() {
         </p>}
         <ol className="mt-5 grid gap-2 text-sm text-[#66736f] sm:grid-cols-4">
           <li><span className="font-bold text-[#1b2a26]">1 · Tap Buy</span><br />Pick a plan or token pack.</li>
-          <li><span className="font-bold text-[#1b2a26]">2 · STK prompt</span><br />M-Pesa asks you to confirm on your phone.</li>
+          <li><span className="font-bold text-[#1b2a26]">2 · Pay</span><br />You will pay using M-Pesa.</li>
           <li><span className="font-bold text-[#1b2a26]">3 · Confirm</span><br />Enter your M-Pesa PIN.</li>
           <li><span className="font-bold text-[#1b2a26]">4 · Activates instantly</span><br />Safaricom confirms and your plan starts.</li>
         </ol>
-        <p className="mt-4 flex items-center gap-2 text-xs text-[#8a9791]"><InfinityIcon className="size-4" /> USSD tokens here are not the same as the platform-billing token credit on your Billing page — that credit pays Bingwa's commission, these tokens pay for USSD executions.</p>
+        <p className="mt-4 flex items-center gap-2 text-xs text-[#8a9791]"><InfinityIcon className="size-4" /> Bingwa earns from these subscription plans and token packs. There is no commission and no separate Billing page.</p>
       </section>
 
       <section className="mt-6 overflow-hidden rounded-2xl border border-[#e7ebe8] bg-white shadow-sm">

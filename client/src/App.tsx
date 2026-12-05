@@ -12,7 +12,6 @@ import Home from "./pages/Home";
 const AccountOrders = lazy(() => import("./pages/AccountOrders"));
 const SellerOnboarding = lazy(() => import("./pages/SellerOnboarding"));
 const AdminSellers = lazy(() => import("./pages/AdminSellers"));
-const AdminBilling = lazy(() => import("./pages/AdminBilling"));
 const SellerDashboard = lazy(() => import("./pages/SellerDashboard"));
 const SellerTill = lazy(() => import("./pages/SellerTill"));
 const SellerPlans = lazy(() => import("./pages/SellerPlans"));
@@ -21,7 +20,6 @@ const SellerShop = lazy(() => import("./pages/SellerShop"));
 const SellerProfile = lazy(() => import("./pages/SellerProfile"));
 const SellerOrders = lazy(() => import("./pages/SellerOrders"));
 const SellerQr = lazy(() => import("./pages/SellerQr"));
-const SellerBilling = lazy(() => import("./pages/SellerBilling"));
 const SellerSubscription = lazy(() => import("./pages/SellerSubscription"));
 const SellerCustomers = lazy(() => import("./pages/SellerCustomers"));
 const SellerScheduler = lazy(() => import("./pages/SellerScheduler"));
@@ -59,7 +57,6 @@ function Router() {
         <Route path={"/seller/profile"} component={SellerProfile} />
         <Route path={"/seller/orders"} component={SellerOrders} />
         <Route path={"/seller/qr"} component={SellerQr} />
-        <Route path={"/seller/billing"} component={SellerBilling} />
         <Route path={"/seller/subscription"} component={SellerSubscription} />
         <Route path={"/seller/customers"} component={SellerCustomers} />
         <Route path={"/seller/scheduler"} component={SellerScheduler} />
@@ -71,8 +68,8 @@ function Router() {
         <Route path={"/signup"} component={Signup} />
         <Route path={"/order/status"} component={OrderStatus} />
         <Route path={"/store/:slug"} component={PublicStorefront} />
+        <Route path={"/admin"} component={AdminSellers} />
         <Route path={"/admin/sellers"} component={AdminSellers} />
-        <Route path={"/admin/billing"} component={AdminBilling} />
         <Route path={"/404"} component={NotFound} />
         {/* Final fallback route */}
         <Route component={NotFound} />

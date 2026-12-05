@@ -426,7 +426,7 @@ describe("stored-only list (Phase 18)", () => {
   });
 });
 
-describe("auto-save contacts (Phase 18)", () => {
+describe("automatic customer saving", () => {
   const purchaseOpts = { autoSave: true, welcomeSms: false, welcomeSmsText: "" };
 
   it("creates the customer and records totals when a purchase completes", async () => {
@@ -440,15 +440,15 @@ describe("auto-save contacts (Phase 18)", () => {
     expect(rows.some(row => row.phone === "+254733333333")).toBe(true);
   });
 
-  it("creates nothing for a new phone when auto-save is off", async () => {
+  it("still creates a new customer even if an old caller passes autoSave false", async () => {
     const db = createFakeDb(baseSeed());
     const customer = await recordCustomerPurchaseWithDb(db, 1, "+254733333333", 100, new Date(), { ...purchaseOpts, autoSave: false });
-    expect(customer).toBeNull();
+    expect(customer).not.toBeNull();
     const rows = db._tables.get(customers) as Row[];
-    expect(rows.some(row => row.phone === "+254733333333")).toBe(false);
+    expect(rows.some(row => row.phone === "+254733333333")).toBe(true);
   });
 
-  it("still updates totals for an existing customer when auto-save is off", async () => {
+  it("updates totals for an existing customer", async () => {
     const db = createFakeDb(baseSeed());
     const customer = await recordCustomerPurchaseWithDb(db, 1, "+254712345678", 50, new Date(), { ...purchaseOpts, autoSave: false });
     expect(customer).not.toBeNull();
@@ -457,7 +457,7 @@ describe("auto-save contacts (Phase 18)", () => {
     expect(customer!.totalSpentKes).toBe(50);
   });
 
-  it("does not create a customer at order creation when auto-save is off", async () => {
+  it("creates paying and receiving customers at order creation even if the old setting was off", async () => {
     const db = createFakeDb(baseSeed());
     await updateSellerSettingsWithDb(db, 1, { autoSaveContacts: false });
     const created = await createCustomerOrderWithDb(db, {
@@ -466,10 +466,11 @@ describe("auto-save contacts (Phase 18)", () => {
     });
     expect(created.reference).toMatch(/^MB-/);
     const rows = db._tables.get(customers) as Row[];
-    expect(rows.some(row => row.phone === "+254722222222")).toBe(false);
+    expect(rows.some(row => row.phone === "+254711111111")).toBe(true);
+    expect(rows.some(row => row.phone === "+254722222222")).toBe(true);
   });
 
-  it("creates the customer at order creation when auto-save is on (the default)", async () => {
+  it("creates the customer at order creation by default", async () => {
     const db = createFakeDb(baseSeed());
     const created = await createCustomerOrderWithDb(db, {
       storefrontSlug: "test-shop", offerId: 1, quantity: 1,

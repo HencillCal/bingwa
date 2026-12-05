@@ -54,7 +54,7 @@ type ImportSummary = {
 
 export default function SellerPlans() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const createMutation = trpc.seller.catalogue.create.useMutation({ onSuccess: () => { catalogueQuery.refetch(); closeForm(); } });

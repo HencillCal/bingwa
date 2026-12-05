@@ -90,7 +90,7 @@ function formatWhen(value: string | Date | null): string {
 
 export default function SellerPermissions() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const statusQuery = trpc.seller.storefront.devices.status.useQuery(undefined, { enabled: isSeller });
   const [selectedId, setSelectedId] = useState<number | null>(null);
 

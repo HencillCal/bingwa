@@ -1,7 +1,7 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, ledgerEntries, ledgerPostings, offerSchedules, offerSignatures, orderItems, orders, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
@@ -31,9 +31,10 @@ import { createPhase9Runner, DevelopmentNotificationSink, WorkerScheduler } from
 import type { BackgroundJob, JobError, JobKind, JobStore } from "./workers";
 import { LedgerPostingInput } from "./accounting";
 import { createLedgerPostingWithDb, isDuplicateKeyError } from "./ledger";
-import { BillingService } from "./billing";
-import { createBillingStore } from "./billingStore";
 import { hashPassword, verifyPassword } from "./auth/password";
+import { decryptDeviceToken, encryptDeviceToken, hashPasskeyChallenge, hashVerificationCode, verificationCodeMatches } from "./deviceSecurity";
+import { emailCodesConfigured, sendEmail } from "./mailer";
+import { validatePasskeyPublicKey, verifyPasskeyAssertion, verifyPasskeyClientData } from "./passkey";
 
 let _db: ReturnType<typeof drizzle> | null = null;
 
@@ -59,44 +60,6 @@ export async function createLedgerPosting(input: LedgerPostingInput) {
 
 export { createLedgerPostingWithDb };
 
-async function billingService() {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  return new BillingService(createBillingStore(db));
-}
-
-export async function accrueOrderCharge(publicId: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const rows = await db.select().from(orders).where(eq(orders.publicId, publicId)).limit(1);
-  const order = rows[0];
-  if (!order || order.storefrontId === null) throw new Error("ORDER_CHARGE_STOREFRONT_UNKNOWN");
-  return new BillingService(createBillingStore(db)).accrueOrderCharge({ orderPublicId: order.publicId, storefrontId: order.storefrontId, sellingPriceKes: order.totalKes });
-}
-
-export async function getSellerBillingSummary(userId: number) {
-  const access = await requireSellerStorefront(userId);
-  const service = await billingService();
-  const [summary, rules] = await Promise.all([service.summary(access.storefront.id), service.getRules()]);
-  return {
-    storefront: { id: access.storefront.id, name: access.storefront.name, slug: access.storefront.slug },
-    rules,
-    ...summary,
-  };
-}
-
-export async function setSellerBillingMode(userId: number, mode: "REVENUE_SHARE" | "TOKENS") {
-  const access = await requireSellerStorefront(userId);
-  const service = await billingService();
-  return service.setMode(access.storefront.id, mode, { actorUserId: userId });
-}
-
-export async function getSellerSettlement(userId: number, publicId: string) {
-  const access = await requireSellerStorefront(userId);
-  const service = await billingService();
-  return service.getSettlement(access.storefront.id, publicId);
-}
-
 // ---------------------------------------------------------------------------
 // Phase 12 — Buying Tokens / Subscriptions (Bingwa Auto APK port).
 //
@@ -105,8 +68,8 @@ export async function getSellerSettlement(userId: number, publicId: string) {
 // never from the APK's airtime-transfer flow, which has no Daraja callback
 // for the server to verify (see docs/phases/PHASE-12-TOKEN-BUYING.md).
 // Prices come from shared/ussdPlans.ts (server-side price authority).
-// These "USSD tokens" are unrelated to platform-billing token credit
-// (server/billing.ts: KES 5/order, admin top-up); the balances never mix.
+// Bingwa earns from these subscription plans and token packs. There is
+// no commission, weekly statement or separate Billing page.
 
 export type UssdAccess = {
   canUseUssd: boolean;
@@ -147,7 +110,7 @@ export async function getUssdSubscriptionStatusWithDb(db: Database, storefrontId
       status: purchase.status,
       phone: maskPhone(purchase.phone),
       receipt: purchase.receipt,
-      resultDescription: purchase.resultDescription,
+      resultDescription: purchase.status === "FAILED" ? "The M-Pesa payment did not go through." : null,
       createdAt: purchase.createdAt,
       paidAt: purchase.paidAt,
     })),
@@ -191,14 +154,14 @@ export async function buyUssdPlanWithDb(
   const reference = `ussd-${purchaseId}`;
   const stkPush: UssdStkPush = deps.stkPush ?? (async args => {
     const config = getDarajaConfig();
-    if (!config) throw new Error("Daraja credentials are not configured.");
+    if (!config) throw new Error("M-Pesa payment is not available yet.");
     return initiateDarajaStkPush({ config, amountKes: args.amountKes, payingPhone: args.payingPhone, reference: args.reference });
   });
   let response: Awaited<ReturnType<UssdStkPush>>;
   try {
     response = await stkPush({ amountKes: plan.amountKes, payingPhone, reference });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "STK Push could not be sent.";
+    const message = error instanceof Error ? error.message : "M-Pesa payment could not be started.";
     await db.update(ussdPurchases).set({ status: "FAILED", resultDescription: message.slice(0, 255) }).where(eq(ussdPurchases.id, purchaseId));
     return { purchaseId, status: "FAILED" as const, checkoutRequestId: null, message };
   }
@@ -213,7 +176,7 @@ export async function buyUssdPlanWithDb(
     purchaseId,
     status: accepted ? "PENDING" as const : "FAILED" as const,
     checkoutRequestId: response.checkoutRequestId,
-    message: response.customerMessage ?? response.responseDescription ?? (accepted ? "Confirm the M-Pesa prompt on your phone." : "Daraja did not accept the payment request."),
+    message: accepted ? "You will pay using M-Pesa. Confirm on your phone." : "M-Pesa payment could not be started.",
   };
 }
 
@@ -249,7 +212,7 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
     && callbackPhone === purchase.phone;
   if (!verifiedSuccess) {
     const reason = callback.resultCode === 0
-      ? "Daraja callback did not match this purchase (amount, phone or receipt); nothing was activated."
+      ? "The M-Pesa payment did not match this purchase; nothing was activated."
       : callback.resultDescription;
     await db.update(ussdPurchases).set({ status: "FAILED", resultDescription: reason.slice(0, 255), darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId }).where(eq(ussdPurchases.id, purchase.id));
     return { status: "FAILED" as const, acknowledged: true, purchaseId: purchase.id };
@@ -324,59 +287,6 @@ export async function debitUssdTokenForAttemptWithDb(db: Database, storefrontId:
     if (isDuplicateKeyError(error)) return { reused: true as const, tokensDebited: 1 as const, balanceAfter: Math.max(0, access.tokenBalance - 1), chargedVia: "TOKENS" as const };
     throw error;
   }
-}
-
-export async function getAdminBillingOverview() {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const store = createBillingStore(db);
-  const service = new BillingService(store);
-  const [accounts, statementRows, storefrontRows, reconciliation, rules] = await Promise.all([
-    store.listAllAccounts(),
-    store.listAllSettlements(),
-    db.select({ id: storefronts.id, name: storefronts.name, slug: storefronts.slug }).from(storefronts),
-    service.reconcile(),
-    service.getRules(),
-  ]);
-  const storefrontOf = (id: number) => storefrontRows.find(row => row.id === id) ?? null;
-  return {
-    rules,
-    accounts: accounts.map(account => ({ ...account, storefront: storefrontOf(account.storefrontId) })),
-    settlements: statementRows
-      .map(({ settlement, lines }) => ({ ...settlement, lineCount: lines.length, storefront: storefrontOf(settlement.storefrontId) }))
-      .sort((left, right) => right.issuedAt.getTime() - left.issuedAt.getTime()),
-    reconciliation,
-  };
-}
-
-async function requireStorefrontRow(storefrontId: number) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const rows = await db.select({ id: storefronts.id, name: storefronts.name, slug: storefronts.slug }).from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1);
-  if (!rows[0]) throw new Error("Storefront not found.");
-  return rows[0];
-}
-
-export async function adminCloseBillingWeek(storefrontId: number) {
-  await requireStorefrontRow(storefrontId);
-  const service = await billingService();
-  return service.closeWeek({ storefrontId });
-}
-
-export async function adminMarkSettlementPaid(settlementPublicId: string, actorUserId: number) {
-  const service = await billingService();
-  return service.markSettlementPaid({ settlementPublicId, paidByUserId: actorUserId });
-}
-
-export async function adminRecordTokenTopUp(input: { storefrontId: number; amountKes: number; reference: string; actorUserId: number }) {
-  await requireStorefrontRow(input.storefrontId);
-  const service = await billingService();
-  return service.recordTokenTopUp(input);
-}
-
-export async function adminReverseOrderCharge(input: { orderPublicId: string; reason: string; actorUserId: number }) {
-  const service = await billingService();
-  return service.reverseOrderCharge(input);
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {
@@ -563,17 +473,17 @@ export async function createCustomerOrderWithDb(db: Database, input: {
     result = { publicId: existing[0].publicId, reused: true };
   }
 
-  // Phase 13: keep a customer row for the receiving phone. Best-effort —
-  // a customer-sync failure must never break a checkout.
-  // Phase 18 — Auto-Save Contacts gates this automatic row: when the
-  // seller has it off, no customer is created here (the buyer still
-  // appears in Customers if they are synced from contacts or scheduled
-  // a sale — those are explicit seller actions, not auto-save).
+  // Every purchase saves the customer's number automatically. Save both
+  // the paying number and the receiving number when they differ, so the
+  // buyer is never missing from Customers. Best-effort: a customer-sync
+  // failure must never break a checkout.
   try {
     const orderRows = await db.select().from(orders).where(eq(orders.publicId, result.publicId)).limit(1);
     if (orderRows[0] && orderRows[0].storefrontId !== null) {
-      const settings = await getSellerSettingsForStorefrontWithDb(db, orderRows[0].storefrontId);
-      if (settings.autoSaveContacts) await ensureCustomerWithDb(db, orderRows[0].storefrontId, receivingPhone, null, "order");
+      await ensureCustomerWithDb(db, orderRows[0].storefrontId, receivingPhone, null, "order");
+      if (payingPhone !== receivingPhone) {
+        await ensureCustomerWithDb(db, orderRows[0].storefrontId, payingPhone, null, "order");
+      }
     }
   } catch (error) {
     console.error("[customers] ensure customer after order creation failed", error);
@@ -617,7 +527,7 @@ export async function getPublicOrderStatusWithDb(db: Database, publicId: string)
     payment: payments[0] ? {
       state: payments[0].state,
       amountKes: payments[0].amountKes,
-      resultDescription: payments[0].resultDescription,
+      resultDescription: payments[0].state === "FAILED" ? "The M-Pesa payment did not go through." : null,
     } : null,
     createdAt: order.createdAt,
   };
@@ -637,7 +547,7 @@ export async function initiateDarajaPayment(publicId: string) {
 
   const config = getDarajaConfig();
   if (!config) {
-    return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "Daraja credentials are not configured; no payment request was sent." };
+    return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "You will pay using M-Pesa, but payment is not available yet." };
   }
 
   const response = await initiateDarajaStkPush({ config, amountKes: order.totalKes, payingPhone: order.payingPhone, reference: order.publicId });
@@ -649,7 +559,7 @@ export async function initiateDarajaPayment(publicId: string) {
     resultCode: response.responseCode,
     resultDescription: response.responseDescription ?? response.customerMessage,
   }).where(eq(paymentTransactions.id, payment.id));
-  return { reference: order.publicId, status: accepted ? "PENDING" as const : "FAILED" as const, checkoutRequestId: response.checkoutRequestId, message: response.customerMessage ?? response.responseDescription ?? "Daraja request processed." };
+  return { reference: order.publicId, status: accepted ? "PENDING" as const : "FAILED" as const, checkoutRequestId: response.checkoutRequestId, message: accepted ? "You will pay using M-Pesa. Confirm on your phone." : "M-Pesa payment could not be started." };
 }
 
 export async function applyDarajaCallback(callback: DarajaCallback) {
@@ -693,15 +603,15 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
     try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing failed:", error instanceof Error ? error.message : error); }
     // Phase 13: a verified payment is a completed purchase for the customer.
     // Best-effort — recording must never break the callback.
-    // Phase 18: the purchase recording honours Auto-Save Contacts and
-    // Welcome SMS, and a verified payment queues the global
+    // Customer numbers are always saved automatically. Welcome SMS and
+    // the global
     // auto-confirmation SMS (once per order, ever) — never on an
     // unverified or failed payment.
     if (order && order.storefrontId !== null) {
       try {
         const settings = await getSellerSettingsForStorefrontWithDb(db, order.storefrontId);
         await recordCustomerPurchaseWithDb(db, order.storefrontId, order.receivingPhone, order.totalKes, new Date(), {
-          autoSave: settings.autoSaveContacts,
+          autoSave: true,
           welcomeSms: settings.welcomeSms,
           welcomeSmsText: settings.welcomeSmsText,
         });
@@ -724,7 +634,7 @@ export async function markStaleDarajaPaymentsWithDb(db: Database, timeoutMinutes
   if (stale.length === 0) return { updated: 0 };
   await db.transaction(async tx => {
     for (const payment of stale) {
-      await tx.update(paymentTransactions).set({ state: "UNKNOWN", resultDescription: "Daraja callback timed out; manual reconciliation required." }).where(eq(paymentTransactions.id, payment.id));
+      await tx.update(paymentTransactions).set({ state: "UNKNOWN", resultDescription: "M-Pesa confirmation timed out; manual review required." }).where(eq(paymentTransactions.id, payment.id));
       await tx.update(orders).set({ status: "MANUAL_REVIEW" }).where(eq(orders.id, payment.orderId));
     }
   });
@@ -923,18 +833,7 @@ export async function dispatchFulfillmentWithDb(db: Database, publicId: string, 
     attempt = rows[0];
     await tx.update(orders).set({ status: states.orderStatus, fulfillmentStatus: states.fulfillmentStatus }).where(eq(orders.id, order.id));
   });
-  if (outcome.status === "DELIVERED") await accrueDeliveredOrder(order.publicId);
   return { reference: order.publicId, attempt, reused: false };
-}
-
-async function accrueDeliveredOrder(publicId: string) {
-  try {
-    return await accrueOrderCharge(publicId);
-  } catch (error) {
-    // A fulfilled order must stay fulfilled; accounting failures surface in the admin reconciliation report.
-    console.error("[Billing] order charge could not be posted", publicId, error);
-    return null;
-  }
 }
 
 export async function lookupFulfillment(publicId: string, providerReference: string) {
@@ -1260,8 +1159,8 @@ export async function listSellerOrders(userId: number, limit = 50) {
 // docs/phases/PHASE-15-TRANSACTIONS-DASHBOARD.md for the status mapping,
 // the Nairobi day boundaries, and what is deliberately NOT shown here:
 // there is no server source for an airtime balance (omitted, not
-// invented), and the repo's "commission" is a platform fee the seller
-// owes — never relabelled as earnings. Status is filtered in JS, not in
+// invented). Bingwa earns from subscriptions and tokens, with no
+// commission or Billing page. Status is filtered in JS, not in
 // SQL: the counts chips need the window+search set before the status
 // filter is applied, and the storefront+time-window fetch is already
 // tenant-scoped server-side (the same pattern as Phase 13's
@@ -1386,7 +1285,6 @@ export type DashboardOverview = {
   period: { from: string; to: string };
   counts: { successful: number; failed: number; processing: number; unmatched: number; ambiguous: number; total: number };
   airtimeUsedKes: number;
-  platformFees: { commissionKes: number; tokenUsageKes: number; totalKes: number };
   hasC2bShortcode: boolean;
   weekly: { date: string; label: string; successfulCount: number; successfulAmountKes: number; totalCount: number }[];
   recentTransactions: DashboardRecentTransaction[];
@@ -1413,39 +1311,13 @@ export async function getSellerDashboardOverviewWithDb(
     db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1),
   ]);
   const shortcode = storefrontRows[0]?.c2bShortcode ?? null;
-  const [callbackRows, postingRows] = await Promise.all([
-    shortcode
-      ? db.select().from(c2bCallbacks).where(and(
-        eq(c2bCallbacks.businessShortCode, shortcode),
-        gte(c2bCallbacks.createdAt, from),
-        lt(c2bCallbacks.createdAt, to),
-      ))
-      : Promise.resolve([]),
-    db.select().from(ledgerPostings).where(and(
-      inArray(ledgerPostings.sourceType, ["order-charge", "order-charge-reversal"]),
-      eq(ledgerPostings.storefrontId, storefrontId),
-      gte(ledgerPostings.createdAt, from),
-      lt(ledgerPostings.createdAt, to),
-    )),
-  ]);
-  const entryRows = postingRows.length > 0
-    ? await db.select().from(ledgerEntries).where(inArray(ledgerEntries.postingId, postingRows.map(row => row.id)))
+  const callbackRows = shortcode
+    ? await db.select().from(c2bCallbacks).where(and(
+      eq(c2bCallbacks.businessShortCode, shortcode),
+      gte(c2bCallbacks.createdAt, from),
+      lt(c2bCallbacks.createdAt, to),
+    ))
     : [];
-  // Platform fees are the platform's own ledger, not a recomputation from
-  // today's rules: an order-charge CREDITs REVENUE.COMMISSION (or
-  // REVENUE.TOKENS); a reversal DEBITs the same account, so netting
-  // CREDIT minus DEBIT removes refunded orders' fees. The weekly
-  // settlement (seller.billing.overview) stays the authoritative record.
-  let commissionKes = 0;
-  let tokenUsageKes = 0;
-  for (const entry of entryRows) {
-    if (entry.accountCode !== "REVENUE.COMMISSION" && entry.accountCode !== "REVENUE.TOKENS") continue;
-    const signed = entry.direction === "CREDIT" ? Number(entry.amountKes) : -Number(entry.amountKes);
-    if (entry.accountCode === "REVENUE.COMMISSION") commissionKes += signed;
-    else tokenUsageKes += signed;
-  }
-  commissionKes = Math.max(0, commissionKes);
-  tokenUsageKes = Math.max(0, tokenUsageKes);
 
   const counts = { successful: 0, failed: 0, processing: 0, unmatched: 0, ambiguous: 0, total: orderRows.length };
   let airtimeUsedKes = 0;
@@ -1522,7 +1394,6 @@ export async function getSellerDashboardOverviewWithDb(
     // server source for an airtime balance at all, so no balance card is
     // shown anywhere — see the phase doc.
     airtimeUsedKes,
-    platformFees: { commissionKes, tokenUsageKes, totalKes: commissionKes + tokenUsageKes },
     hasC2bShortcode: Boolean(shortcode),
     weekly,
     recentTransactions,
@@ -2119,10 +1990,9 @@ export async function ensureCustomerWithDb(
 
 /** Record one completed purchase against a customer. Only call for PAID/FULFILLED orders.
  *
- * Phase 18 — Auto-Save Contacts gates creation: when `opts.autoSave` is
- * false and the phone has no customer row yet, nothing is created and
- * null is returned (an existing customer still gets its totals updated —
- * the toggle stops auto-saving new people, it does not erase history).
+ * Customer numbers from purchases are always saved automatically;
+ * `opts.autoSave` is accepted only for older callers and no longer gates
+ * creation.
  * A blacklisted phone can never be newly created here: blacklisting
  * requires a row to already exist, so a blacklisted number always takes
  * the "existing customer" path and is never re-created or welcomed.
@@ -2145,7 +2015,6 @@ export async function recordCustomerPurchaseWithDb(
     .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
     .limit(1);
   const wasNew = !existingRows[0];
-  if (wasNew && opts.autoSave === false) return null;
   const customer = await ensureCustomerWithDb(db, storefrontId, phoneInput, null, "order");
   const rows = await db.select().from(customers).where(eq(customers.id, customer.id)).limit(1);
   const row = rows[0] ?? customer;
@@ -2200,6 +2069,9 @@ export async function listCustomers(
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   const settings = await getSellerSettingsForStorefrontWithDb(db, access.storefront.id);
+  // Keep Customers complete even for orders placed before automatic
+  // saving was made unconditional. This is idempotent.
+  await backfillCustomersWithDb(db, access.storefront.id);
   const [list, storefrontRows] = await Promise.all([
     listCustomersWithDb(db, access.storefront.id, input, { resolveMasked: settings.resolveMaskedNumbers }),
     db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1),
@@ -2255,16 +2127,21 @@ export async function backfillCustomersWithDb(db: Database, storefrontId: number
   const paidStatuses = ["PAID", "FULFILLMENT_QUEUED", "FULFILLMENT_PROCESSING", "FULFILLED"];
   const byPhone = new Map<string, { count: number; spent: number; lastAt: Date | null }>();
   for (const order of orderRows) {
-    const phone = normalizeKenyanPhoneInput(order.receivingPhone ?? order.payingPhone ?? "");
-    if (!phone) continue;
-    const agg = byPhone.get(phone) ?? { count: 0, spent: 0, lastAt: null };
+    const receivingPhone = normalizeKenyanPhoneInput(order.receivingPhone ?? "");
+    const payingPhone = normalizeKenyanPhoneInput(order.payingPhone ?? "");
+    // Save every purchasing customer's number. Purchase totals stay on
+    // the receiving number so one order is never counted twice.
+    for (const phone of [receivingPhone, payingPhone]) {
+      if (phone && !byPhone.has(phone)) byPhone.set(phone, { count: 0, spent: 0, lastAt: null });
+    }
+    if (!receivingPhone) continue;
+    const agg = byPhone.get(receivingPhone)!;
     if (paidStatuses.includes(order.status)) {
       agg.count += 1;
       agg.spent += Number(order.totalKes ?? 0);
       const at = order.createdAt ? new Date(order.createdAt) : null;
       if (at && (!agg.lastAt || at.getTime() > agg.lastAt.getTime())) agg.lastAt = at;
     }
-    byPhone.set(phone, agg);
   }
   let purchases = 0;
   let totalSpentKes = 0;
@@ -3322,7 +3199,7 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
         await tx.update(paymentTransactions).set({
           state: "SUCCESS",
           providerReference: callback.transId,
-          resultDescription: "Matched verified C2B till payment.",
+          resultDescription: "Matched verified M-Pesa till payment.",
           callbackReceivedAt: new Date(),
         }).where(eq(paymentTransactions.id, paymentRows[0].id));
       }
@@ -3330,8 +3207,8 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
     });
     try { await queueDeviceFulfilmentForOrderWithDb(db, matchedOrderId); } catch (error) { console.error("[Fulfilment] Device queueing after C2B match failed:", error instanceof Error ? error.message : error); }
     // Phase 13: a matched C2B payment is a completed purchase for the customer.
-    // Phase 18: the purchase recording honours Auto-Save Contacts and
-    // Welcome SMS, and a verified payment queues the global
+    // Customer numbers are always saved automatically. Welcome SMS and
+    // the global
     // auto-confirmation SMS (once per order, ever).
     const matchedOrderRows = await db.select().from(orders).where(eq(orders.id, matchedOrderId)).limit(1);
     const matchedOrder = matchedOrderRows[0];
@@ -3339,7 +3216,7 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
       try {
         const settings = await getSellerSettingsForStorefrontWithDb(db, matchedOrder.storefrontId);
         await recordCustomerPurchaseWithDb(db, matchedOrder.storefrontId, matchedOrder.receivingPhone, matchedOrder.totalKes, new Date(), {
-          autoSave: settings.autoSaveContacts,
+          autoSave: true,
           welcomeSms: settings.welcomeSms,
           welcomeSmsText: settings.welcomeSmsText,
         });
@@ -3583,7 +3460,7 @@ export function sellerSettingsFromRow(storefrontId: number, row: Record<string, 
     remoteControl: settingsBool(row?.remoteControl, d.remoteControl),
     cloudSync: settingsBool(row?.cloudSync, d.cloudSync),
     keepScreenOn: settingsBool(row?.keepScreenOn, d.keepScreenOn),
-    autoSaveContacts: settingsBool(row?.autoSaveContacts, d.autoSaveContacts),
+    autoSaveContacts: true,
     resolveMaskedNumbers: settingsBool(row?.resolveMaskedNumbers, d.resolveMaskedNumbers),
     welcomeSms: settingsBool(row?.welcomeSms, d.welcomeSms),
     welcomeSmsText: settingsString(row?.welcomeSmsText, d.welcomeSmsText),
@@ -3613,6 +3490,9 @@ export async function getSellerSettings(userId: number): Promise<SellerSettings>
 export async function updateSellerSettingsWithDb(db: Database, storefrontId: number, input: unknown): Promise<SellerSettings> {
   const validated = validateSellerSettingsInput(input);
   if (!validated.ok) throw new Error(validated.error);
+  // Purchasing customers are always saved automatically; older clients
+  // may still send this setting, but it can no longer turn saving off.
+  validated.value.autoSaveContacts = true;
   const existing = await db.select().from(sellerSettings).where(eq(sellerSettings.storefrontId, storefrontId)).limit(1);
   if (existing[0]) {
     await db.update(sellerSettings).set({ ...validated.value }).where(eq(sellerSettings.storefrontId, storefrontId));
@@ -3739,8 +3619,32 @@ export async function reportDeviceAppVersion(
   return reportDeviceAppVersionWithDb(db, deviceLinkId, input);
 }
 
+export const REVOKED_DEVICE_RETENTION_MS = 72 * 60 * 60 * 1000;
+
+export function isExpiredRevokedDevice(row: { status: string; revokedAt?: Date | string | null; updatedAt?: Date | string | null }, now = new Date()) {
+  if (row.status !== "revoked") return false;
+  const revokedAt = row.revokedAt ?? row.updatedAt;
+  if (!revokedAt) return false;
+  const at = revokedAt instanceof Date ? revokedAt.getTime() : new Date(revokedAt).getTime();
+  return Number.isFinite(at) && at <= now.getTime() - REVOKED_DEVICE_RETENTION_MS;
+}
+
+export async function purgeExpiredRevokedDeviceLinksWithDb(db: Database, storefrontId: number, now = new Date()) {
+  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId));
+  const expired = rows.filter(row => isExpiredRevokedDevice(row, now));
+  const deleteFn = (db as any).delete;
+  if (typeof deleteFn === "function") {
+    for (const row of expired) {
+      try { await deleteFn.call(db, deviceLinks).where(eq(deviceLinks.id, row.id)); } catch { /* filtered from every list even if purge fails */ }
+    }
+  }
+  return expired.map(row => row.id);
+}
+
 export async function getSellerExecutorStatusWithDb(db: Database, storefrontId: number) {
-  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  await purgeExpiredRevokedDeviceLinksWithDb(db, storefrontId);
+  const allRows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  const rows = allRows.filter(row => !isExpiredRevokedDevice(row));
   return {
     latest: getExecutorBuildInfo(),
     devices: rows.map(row => ({
@@ -3764,7 +3668,9 @@ export async function getSellerExecutorStatus(userId: number) {
 }
 
 export async function listDevicePermissionStatesWithDb(db: Database, storefrontId: number) {
-  const rows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  await purgeExpiredRevokedDeviceLinksWithDb(db, storefrontId);
+  const allRows = await db.select().from(deviceLinks).where(eq(deviceLinks.storefrontId, storefrontId)).orderBy(desc(deviceLinks.createdAt));
+  const rows = allRows.filter(row => !isExpiredRevokedDevice(row));
   return rows.map(row => ({
     id: row.id,
     label: row.label,
@@ -3803,10 +3709,9 @@ export async function listDevicePermissionStates(userId: number) {
 //     permission reports). When OFF, the server rejects both uploads
 //     (and the executor skips sending). Defaults to ON, preserving
 //     current behaviour.
-//   Auto-Save Contacts — gates the automatic customer row at order
-//     creation and at purchase completion (recordCustomerPurchaseWithDb).
-//     Explicit seller actions (contacts sync, scheduling a sale) always
-//     create the row. Defaults to ON, preserving Phase 13 behaviour.
+//   Customer saving — purchasing customers' numbers are always saved
+//     automatically at order creation and purchase completion. The old
+//     autoSaveContacts field is retained for compatibility and forced on.
 //   Resolve Masked Numbers — a masked query (07123***456) in customer or
 //     transaction search resolves against the shop's customers by visible
 //     prefix AND suffix, only when exactly one customer matches.
@@ -4125,7 +4030,6 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
     } catch (error) {
       console.error("[USSD tokens] Token debit failed after delivery:", error instanceof Error ? error.message : error);
     }
-    await accrueDeliveredOrder(order.publicId);
     return { reused: false as const, status: "DELIVERED" as const };
   }
 
@@ -4246,10 +4150,92 @@ export async function updateDeviceLinkLine(deviceLinkId: number, input: { phoneN
   return { success: true } as const;
 }
 
+export type DeviceSecurityConfirmation = {
+  password?: string;
+  emailCode?: string;
+  passkey?: {
+    credentialId: string;
+    challenge: string;
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+  };
+};
+
+export type PasskeyRequestContext = { origin: string; rpId: string };
+
+async function verifyDeviceSecurityConfirmation(
+  db: Database,
+  userId: number,
+  confirmation: DeviceSecurityConfirmation,
+  context?: PasskeyRequestContext,
+) {
+  if (confirmation.password) {
+    const rows = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
+    const passwordHash = rows[0]?.passwordHash ?? null;
+    if (!passwordHash || !verifyPassword(confirmation.password, passwordHash)) {
+      throw new Error("Password is incorrect. Nothing was changed.");
+    }
+    return "password" as const;
+  }
+  if (confirmation.emailCode) {
+    const code = confirmation.emailCode.trim();
+    const rows = await db.select().from(accountVerificationCodes)
+      .where(and(eq(accountVerificationCodes.userId, userId), eq(accountVerificationCodes.purpose, "device_security")))
+      .orderBy(desc(accountVerificationCodes.createdAt)).limit(1);
+    const row = rows[0];
+    if (!row || row.consumedAt || new Date(row.expiresAt).getTime() <= Date.now() || row.attempts >= 5) {
+      throw new Error("That email code has expired. Request a new code.");
+    }
+    if (!verificationCodeMatches(userId, code, row.codeHash)) {
+      await db.update(accountVerificationCodes).set({ attempts: row.attempts + 1 }).where(eq(accountVerificationCodes.id, row.id));
+      throw new Error("Email code is incorrect. Nothing was changed.");
+    }
+    await db.update(accountVerificationCodes).set({ consumedAt: new Date() }).where(eq(accountVerificationCodes.id, row.id));
+    return "email" as const;
+  }
+  if (confirmation.passkey) {
+    if (!context?.origin || !context.rpId) throw new Error("Passkey confirmation could not be verified.");
+    const assertion = confirmation.passkey;
+    const challenges = await db.select().from(passkeyChallenges)
+      .where(and(
+        eq(passkeyChallenges.userId, userId),
+        eq(passkeyChallenges.purpose, "authentication"),
+        eq(passkeyChallenges.challengeHash, hashPasskeyChallenge(assertion.challenge)),
+      )).orderBy(desc(passkeyChallenges.createdAt)).limit(1);
+    const challenge = challenges[0];
+    if (!challenge || challenge.consumedAt || new Date(challenge.expiresAt).getTime() <= Date.now()) {
+      throw new Error("Passkey confirmation expired. Try again.");
+    }
+    const credentials = await db.select().from(passkeyCredentials)
+      .where(and(eq(passkeyCredentials.userId, userId), eq(passkeyCredentials.credentialId, assertion.credentialId)))
+      .limit(1);
+    const credential = credentials[0];
+    if (!credential) throw new Error("Passkey confirmation could not be verified.");
+    const verified = verifyPasskeyAssertion({
+      publicKey: credential.publicKey,
+      storedSignCount: credential.signCount,
+      clientDataJSON: assertion.clientDataJSON,
+      authenticatorData: assertion.authenticatorData,
+      signature: assertion.signature,
+      expectedChallenge: assertion.challenge,
+      expectedOrigin: context.origin,
+      expectedRpId: context.rpId,
+    });
+    await db.update(passkeyChallenges).set({ consumedAt: new Date() }).where(eq(passkeyChallenges.id, challenge.id));
+    await db.update(passkeyCredentials)
+      .set({ signCount: verified.signCount, lastUsedAt: new Date() })
+      .where(eq(passkeyCredentials.id, credential.id));
+    return "passkey" as const;
+  }
+  throw new Error("Confirm with your passkey, password or email code.");
+}
+
 export async function createDeviceLink(userId: number, label: string) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  await purgeExpiredRevokedDeviceLinksWithDb(db, access.storefront.id);
   const trimmed = label.trim().slice(0, 64);
   if (!trimmed) throw new Error("Give this device a label, e.g. Shop phone 1.");
   const token = `bwd_${randomBytes(24).toString("base64url")}`;
@@ -4258,6 +4244,7 @@ export async function createDeviceLink(userId: number, label: string) {
     label: trimmed,
     tokenHash: hashDeviceToken(token),
     tokenPrefix: token.slice(0, 10),
+    tokenCiphertext: encryptDeviceToken(token),
   });
   return { id: Number(inserted[0].insertId), label: trimmed, token };
 }
@@ -4266,21 +4253,58 @@ export async function listDeviceLinks(userId: number) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  // Never ship the token hash or the storefront id to the browser.
-  return db.select({
+  await purgeExpiredRevokedDeviceLinksWithDb(db, access.storefront.id);
+  // Never ship the token hash, ciphertext or storefront id to the browser.
+  const rows = await db.select({
     id: deviceLinks.id,
     label: deviceLinks.label,
     tokenPrefix: deviceLinks.tokenPrefix,
     status: deviceLinks.status,
+    revokedAt: deviceLinks.revokedAt,
+    updatedAt: deviceLinks.updatedAt,
     createdAt: deviceLinks.createdAt,
     lastSeenAt: deviceLinks.lastSeenAt,
+    tokenCiphertext: deviceLinks.tokenCiphertext,
   }).from(deviceLinks).where(eq(deviceLinks.storefrontId, access.storefront.id)).orderBy(desc(deviceLinks.createdAt));
+  return rows
+    .filter(row => !isExpiredRevokedDevice(row))
+    .map(({ tokenCiphertext, updatedAt: _updatedAt, ...row }) => ({
+      ...row,
+      canReveal: row.status === "active" && Boolean(tokenCiphertext),
+      removeAfter: row.status === "revoked" && row.revokedAt
+        ? new Date(new Date(row.revokedAt).getTime() + REVOKED_DEVICE_RETENTION_MS)
+        : null,
+    }));
+}
+
+export async function revealDeviceLinkToken(
+  userId: number,
+  deviceLinkId: number,
+  confirmation: DeviceSecurityConfirmation,
+  context?: PasskeyRequestContext,
+) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select().from(deviceLinks)
+    .where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.storefrontId, access.storefront.id)))
+    .limit(1);
+  const link = rows[0];
+  if (!link || link.status !== "active") throw new Error("Device link not found for your storefront.");
+  if (!link.tokenCiphertext) {
+    throw new Error("This older pairing key was created before secure reveal and cannot be shown. Generate a new key for this phone.");
+  }
+  await verifyDeviceSecurityConfirmation(db, userId, confirmation, context);
+  const token = decryptDeviceToken(link.tokenCiphertext);
+  if (hashDeviceToken(token) !== link.tokenHash) throw new Error("This pairing key cannot be shown. Generate a new key.");
+  return { id: link.id, label: link.label, token };
 }
 
 export async function revokeDeviceLink(
   userId: number,
   deviceLinkId: number,
-  confirmation: { password?: string; label?: string },
+  confirmation: DeviceSecurityConfirmation,
+  context?: PasskeyRequestContext,
 ) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
@@ -4291,36 +4315,181 @@ export async function revokeDeviceLink(
     .limit(1);
   const link = rows[0];
   if (!link || link.status !== "active") throw new Error("Device link not found for your storefront.");
-  const account = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
-  const passwordHash = account[0]?.passwordHash ?? null;
-  if (passwordHash) {
-    if (!confirmation.password || !verifyPassword(confirmation.password, passwordHash)) {
-      throw new Error("Password is incorrect. The phone was not revoked.");
-    }
-  } else if ((confirmation.label ?? "").trim() !== link.label.trim()) {
-    throw new Error(`Type "${link.label}" exactly to confirm. The phone was not revoked.`);
-  }
-  const result = await db.update(deviceLinks).set({ status: "revoked" })
+  await verifyDeviceSecurityConfirmation(db, userId, confirmation, context);
+  const revokedAt = new Date();
+  const result = await db.update(deviceLinks)
+    .set({ status: "revoked", revokedAt, tokenCiphertext: null })
     .where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.storefrontId, access.storefront.id), eq(deviceLinks.status, "active")));
   if (affectedRowCount(result) !== 1) throw new Error("Device link not found for your storefront.");
-  return { success: true } as const;
+  return { success: true, revokedAt, removeAfter: new Date(revokedAt.getTime() + REVOKED_DEVICE_RETENTION_MS) } as const;
 }
 
-/** Tells the revoke dialog whether this seller can confirm with a password or must type the label. */
-export async function deviceRevokeRequirement(userId: number) {
+/** Tells the security dialog which confirmations this account can use. */
+export async function deviceSecurityStatus(userId: number) {
   await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const rows = await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, userId)).limit(1);
-  return { hasPassword: Boolean(rows[0]?.passwordHash) };
+  const [accountRows, passkeys] = await Promise.all([
+    db.select({ passwordHash: users.passwordHash, email: users.email }).from(users).where(eq(users.id, userId)).limit(1),
+    db.select({ id: passkeyCredentials.id }).from(passkeyCredentials).where(eq(passkeyCredentials.userId, userId)),
+  ]);
+  return {
+    hasPassword: Boolean(accountRows[0]?.passwordHash),
+    email: accountRows[0]?.email ?? null,
+    emailCodeAvailable: Boolean(accountRows[0]?.email) && emailCodesConfigured(),
+    passkeyCount: passkeys.length,
+  };
+}
+
+export async function deviceRevokeRequirement(userId: number) {
+  return deviceSecurityStatus(userId);
+}
+
+export async function requestDeviceSecurityEmailCode(userId: number) {
+  await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const email = rows[0]?.email?.trim();
+  if (!email) throw new Error("Add an email address to your account first, or use your password or passkey.");
+  if (!emailCodesConfigured()) throw new Error("Email codes are not set up yet. Use your password or passkey.");
+  const recent = await db.select().from(accountVerificationCodes)
+    .where(and(eq(accountVerificationCodes.userId, userId), eq(accountVerificationCodes.purpose, "device_security")))
+    .orderBy(desc(accountVerificationCodes.createdAt)).limit(1);
+  if (recent[0] && Date.now() - new Date(recent[0].createdAt).getTime() < 60_000) {
+    throw new Error("Wait one minute before requesting another email code.");
+  }
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const expiresAt = new Date(Date.now() + 10 * 60_000);
+  const inserted = await db.insert(accountVerificationCodes).values({
+    userId,
+    purpose: "device_security",
+    codeHash: hashVerificationCode(userId, code),
+    expiresAt,
+  });
+  try {
+    await sendEmail({
+      to: email,
+      subject: "Your Bingwa security code",
+      text: `Your Bingwa security code is ${code}. It expires in 10 minutes.\n\nUse it only to show or revoke an executor pairing key. If you did not request it, ignore this email.`,
+    });
+  } catch (error) {
+    await db.update(accountVerificationCodes)
+      .set({ consumedAt: new Date() })
+      .where(eq(accountVerificationCodes.id, Number(inserted[0].insertId)));
+    throw error;
+  }
+  const [name, domain] = email.split("@");
+  return { sentTo: `${name.slice(0, 2)}***@${domain}`, expiresAt };
+}
+
+async function createPasskeyChallenge(db: Database, userId: number, purpose: "registration" | "authentication") {
+  const challenge = randomBytes(32).toString("base64url");
+  await db.insert(passkeyChallenges).values({
+    userId,
+    purpose,
+    challengeHash: hashPasskeyChallenge(challenge),
+    expiresAt: new Date(Date.now() + 5 * 60_000),
+  });
+  return challenge;
+}
+
+export async function beginPasskeyRegistration(userId: number, context: PasskeyRequestContext) {
+  await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const [accountRows, credentials] = await Promise.all([
+    db.select({ email: users.email, name: users.name }).from(users).where(eq(users.id, userId)).limit(1),
+    db.select({ credentialId: passkeyCredentials.credentialId }).from(passkeyCredentials).where(eq(passkeyCredentials.userId, userId)),
+  ]);
+  const challenge = await createPasskeyChallenge(db, userId, "registration");
+  return {
+    challenge,
+    rpId: context.rpId,
+    userId: String(userId),
+    userName: accountRows[0]?.email || `bingwa-user-${userId}`,
+    displayName: accountRows[0]?.name || "Bingwa seller",
+    excludeCredentialIds: credentials.map(row => row.credentialId),
+  };
+}
+
+export async function finishPasskeyRegistration(
+  userId: number,
+  input: {
+    credentialId: string;
+    publicKey: string;
+    algorithm: number;
+    transports?: string[];
+    challenge: string;
+    clientDataJSON: string;
+    confirmation: DeviceSecurityConfirmation;
+  },
+  context: PasskeyRequestContext,
+) {
+  await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const challenges = await db.select().from(passkeyChallenges)
+    .where(and(
+      eq(passkeyChallenges.userId, userId),
+      eq(passkeyChallenges.purpose, "registration"),
+      eq(passkeyChallenges.challengeHash, hashPasskeyChallenge(input.challenge)),
+    )).orderBy(desc(passkeyChallenges.createdAt)).limit(1);
+  const challenge = challenges[0];
+  if (!challenge || challenge.consumedAt || new Date(challenge.expiresAt).getTime() <= Date.now()) {
+    throw new Error("Passkey setup expired. Try again.");
+  }
+  verifyPasskeyClientData({
+    clientDataJSON: input.clientDataJSON,
+    expectedType: "webauthn.create",
+    expectedChallenge: input.challenge,
+    expectedOrigin: context.origin,
+  });
+  validatePasskeyPublicKey(input.publicKey, input.algorithm);
+  await verifyDeviceSecurityConfirmation(db, userId, input.confirmation, context);
+  await db.insert(passkeyCredentials).values({
+    userId,
+    credentialId: input.credentialId,
+    publicKey: input.publicKey,
+    signCount: 0,
+    transports: input.transports?.join(",").slice(0, 255) || null,
+  });
+  await db.update(passkeyChallenges).set({ consumedAt: new Date() }).where(eq(passkeyChallenges.id, challenge.id));
+  return { success: true } as const;
+}
+
+export async function beginPasskeyAuthentication(userId: number, context: PasskeyRequestContext) {
+  await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const credentials = await db.select({ credentialId: passkeyCredentials.credentialId, transports: passkeyCredentials.transports })
+    .from(passkeyCredentials).where(eq(passkeyCredentials.userId, userId));
+  if (credentials.length === 0) throw new Error("No passkey is set up for this account yet.");
+  const challenge = await createPasskeyChallenge(db, userId, "authentication");
+  return {
+    challenge,
+    rpId: context.rpId,
+    allowCredentials: credentials.map(row => ({
+      credentialId: row.credentialId,
+      transports: row.transports ? row.transports.split(",") : [],
+    })),
+  };
 }
 
 export async function accountSecurityStatus(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const rows = await db.select({ passwordHash: users.passwordHash, email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const [rows, passkeys] = await Promise.all([
+    db.select({ passwordHash: users.passwordHash, email: users.email }).from(users).where(eq(users.id, userId)).limit(1),
+    db.select({ id: passkeyCredentials.id }).from(passkeyCredentials).where(eq(passkeyCredentials.userId, userId)),
+  ]);
   const row = rows[0];
-  return { hasPassword: Boolean(row?.passwordHash), email: row?.email ?? null };
+  return {
+    hasPassword: Boolean(row?.passwordHash),
+    email: row?.email ?? null,
+    emailCodeAvailable: Boolean(row?.email) && emailCodesConfigured(),
+    passkeyCount: passkeys.length,
+  };
 }
 
 /** Sets or replaces the account password; an existing password must be supplied first. */

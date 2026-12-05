@@ -19,7 +19,7 @@ type PackageDraft = typeof emptyPackage;
 
 export default function SellerShop() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const cardsQuery = trpc.seller.storefront.cards.list.useQuery(undefined, { enabled: isSeller });

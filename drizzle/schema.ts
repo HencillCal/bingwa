@@ -242,6 +242,10 @@ export const deviceLinks = mysqlTable("deviceLinks", {
   label: varchar("label", { length: 64 }).notNull(),
   tokenHash: varchar("tokenHash", { length: 128 }).notNull().unique(),
   tokenPrefix: varchar("tokenPrefix", { length: 12 }).notNull(),
+  // Encrypted pairing key for keys created after secure reveal was added.
+  // Older keys were hash-only and intentionally cannot be recovered.
+  tokenCiphertext: text("tokenCiphertext"),
+  revokedAt: timestamp("revokedAt"),
   status: mysqlEnum("status", ["active", "revoked"]).default("active").notNull(),
   phoneNumber: varchar("phoneNumber", { length: 32 }),
   simLabel: varchar("simLabel", { length: 64 }),
@@ -262,6 +266,38 @@ export const deviceLinks = mysqlTable("deviceLinks", {
   appVersionUpdatedAt: timestamp("appVersionUpdatedAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const accountVerificationCodes = mysqlTable("accountVerificationCodes", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  purpose: mysqlEnum("purpose", ["device_security"]).default("device_security").notNull(),
+  codeHash: varchar("codeHash", { length: 128 }).notNull(),
+  attempts: int("attempts").default(0).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  consumedAt: timestamp("consumedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export const passkeyCredentials = mysqlTable("passkeyCredentials", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  credentialId: varchar("credentialId", { length: 512 }).notNull().unique(),
+  publicKey: text("publicKey").notNull(),
+  signCount: int("signCount").default(0).notNull(),
+  transports: varchar("transports", { length: 255 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  lastUsedAt: timestamp("lastUsedAt"),
+});
+
+export const passkeyChallenges = mysqlTable("passkeyChallenges", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  purpose: mysqlEnum("purpose", ["registration", "authentication"]).notNull(),
+  challengeHash: varchar("challengeHash", { length: 128 }).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  consumedAt: timestamp("consumedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
 export const storefrontCards = mysqlTable("storefrontCards", {
@@ -638,3 +674,6 @@ export type SellerBillingAccount = typeof sellerBillingAccounts.$inferSelect;
 export type Settlement = typeof settlements.$inferSelect;
 export type SettlementLine = typeof settlementLines.$inferSelect;
 export type AuditEvent = typeof auditEvents.$inferSelect;
+export type AccountVerificationCode = typeof accountVerificationCodes.$inferSelect;
+export type PasskeyCredential = typeof passkeyCredentials.$inferSelect;
+export type PasskeyChallenge = typeof passkeyChallenges.$inferSelect;

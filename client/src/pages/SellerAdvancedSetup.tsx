@@ -85,7 +85,7 @@ function NumberField(props: {
 
 export default function SellerAdvancedSetup() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const settingsQuery = trpc.seller.settings.get.useQuery(undefined, { enabled: isSeller });
   const updateMutation = trpc.seller.settings.update.useMutation();
   const [form, setForm] = useState<FormState | null>(null);
@@ -203,8 +203,8 @@ export default function SellerAdvancedSetup() {
             <h2 className="text-lg font-bold">Payments</h2>
             <div className="mt-4 grid gap-2">
               <ToggleRow
-                title="Process Paybill sales"
-                hint="When on, Daraja till (Paybill) payments are matched to waiting orders and mark them paid. Applies to payments received after you save."
+                title="Process M-Pesa till payments"
+                hint="When on, M-Pesa till payments are matched to waiting orders. Applies to payments received after you save."
                 checked={form.processPaybillSales}
                 onChange={checked => set("processPaybillSales", checked)}
                 warning={!form.processPaybillSales ? "When off, till payments are recorded but never mark an order paid — those orders stay awaiting payment." : null}
@@ -217,7 +217,7 @@ export default function SellerAdvancedSetup() {
                   placeholder="MPESA,Paybill"
                   className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Comma-separated sender IDs, e.g. MPESA,Paybill. Payments are matched from Daraja till callbacks today, not from SMS, so this filter is saved for a future SMS payment check and does not change anything yet.</span>
+                <span className="text-xs font-normal text-[#8a9791]">Comma-separated sender IDs, e.g. MPESA. This filter is saved for a future SMS payment check and does not change anything yet.</span>
               </label>
             </div>
 
@@ -228,12 +228,6 @@ export default function SellerAdvancedSetup() {
                 hint="Keeps the executor phone's screen on while the app is open, so Android never sleeps it mid-dial."
                 checked={form.keepScreenOn}
                 onChange={checked => set("keepScreenOn", checked)}
-              />
-              <ToggleRow
-                title="Auto-save contacts"
-                hint="Save customers to the Customers list automatically when they buy. When off, a buyer only appears in Customers if you sync contacts from the phone or schedule a sale to them."
-                checked={form.autoSaveContacts}
-                onChange={checked => set("autoSaveContacts", checked)}
               />
               <ToggleRow
                 title="Resolve masked numbers"

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { format } from "date-fns";
-import { ArrowRight, Coins, CreditCard, Download, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, Smartphone, Store, UserRound, Wallet, X } from "lucide-react";
+import { ArrowRight, Coins, CreditCard, Download, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, ShieldCheck, Smartphone, Store, UserRound, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -12,8 +12,7 @@ import { TRANSACTION_TIME_FILTER_LABELS, type TransactionTimeFilter } from "@sha
 const shortcuts = [
   { href: "/seller/subscription", icon: Coins, title: "Subscription", body: "Buy a daily, weekly or monthly plan, or token packs that never expire. USSD stops when both run out." },
   { href: "/seller/orders", icon: ReceiptText, title: "Orders", body: "Every order in your shop with payment and fulfilment status side by side." },
-  { href: "/seller/billing", icon: Wallet, title: "Billing", body: "Your commission or token balance, this week's usage and every weekly statement." },
-  { href: "/seller/till", icon: CreditCard, title: "Till & payments", body: "Set the M-Pesa till customers pay into and the Daraja C2B shortcode that confirms payments." },
+  { href: "/seller/till", icon: CreditCard, title: "Till & payments", body: "Set the M-Pesa till customers pay into." },
   { href: "/seller/plans", icon: Layers, title: "Data plans", body: "Create USSD plans with the *pn* placeholder, prices, SIM slots and auto-retry." },
   { href: "/seller/devices", icon: Smartphone, title: "Executor phones", body: "Pair the phone that dials USSD codes and watch it connect." },
   { href: "/seller/shop", icon: Store, title: "Packages", body: "Packages, plan cards and what customers see on your public shop page." },
@@ -26,7 +25,7 @@ const statusLabels: Record<string, string> = { draft: "Draft — not taking orde
 
 export default function SellerDashboard() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const dashboardQuery = trpc.seller.dashboard.useQuery(undefined, { enabled: isSeller });
   const catalogueQuery = trpc.seller.catalogue.list.useQuery(undefined, { enabled: isSeller });
   const summaryQuery = trpc.seller.operations.summary.useQuery(undefined, { enabled: isSeller });
@@ -52,6 +51,9 @@ export default function SellerDashboard() {
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before opening your dashboard." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
   if (dashboardQuery.error) return <SellerAccessShell title="Seller access is not active" body={dashboardQuery.error.message} action="Review onboarding" onAction={() => { window.location.href = "/seller"; }} />;
 
+  const visibleShortcuts = auth.user?.role === "admin"
+    ? [{ href: "/admin", icon: ShieldCheck, title: "Admin panel", body: "Accept seller applications and manage every seller account." }, ...shortcuts]
+    : shortcuts;
   const storefront = dashboardQuery.data?.storefront;
   const catalogue = catalogueQuery.data ?? [];
   const missingTill = !storefront?.tillNumber;
@@ -165,10 +167,9 @@ export default function SellerDashboard() {
     </section>
 
     {/* Phase 15 — sales overview (Bingwa Auto APK port): Success/Failed/
-        Unmatched counts, airtime used, platform fees, weekly chart and
-        recent transactions. "Platform fees" is what the shop owes the
-        platform — never earnings. There is no airtime-balance source, so
-        no balance card is shown. */}
+        Unmatched counts, airtime used, weekly chart and recent
+        transactions. Bingwa earns from subscriptions and tokens; there
+        is no commission or separate Billing page. */}
     <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold">Sales overview</h2>
@@ -189,7 +190,7 @@ export default function SellerDashboard() {
         : overviewQuery.error
           ? <p className="mt-4 text-sm text-[#b34037]">Sales overview is unavailable: {overviewQuery.error.message}</p>
           : overviewQuery.data && <>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-2xl border border-[#e4ece6] p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Successful</p>
                 <p className="mt-2 text-2xl font-bold text-[#128a3e]">{overviewQuery.data.counts.successful}</p>
@@ -203,17 +204,12 @@ export default function SellerDashboard() {
               <div className="rounded-2xl border border-[#e4ece6] p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Unmatched</p>
                 <p className="mt-2 text-2xl font-bold">{overviewQuery.data.hasC2bShortcode ? overviewQuery.data.counts.unmatched : "—"}</p>
-                <p className="mt-1 text-xs text-[#66736f]">{overviewQuery.data.hasC2bShortcode ? "Till payments with no matching order" : "Set your C2B shortcode on the Till page to match till payments"}</p>
+                <p className="mt-1 text-xs text-[#66736f]">{overviewQuery.data.hasC2bShortcode ? "Till payments with no matching order" : "Set your M-Pesa payment number on the Till page"}</p>
               </div>
               <div className="rounded-2xl border border-[#e4ece6] p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Airtime used</p>
                 <p className="mt-2 text-2xl font-bold">KES {overviewQuery.data.airtimeUsedKes.toLocaleString()}</p>
                 <p className="mt-1 text-xs text-[#66736f]">Value of successful orders — the airtime your SIM spent</p>
-              </div>
-              <div className="rounded-2xl border border-[#e4ece6] p-4">
-                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Platform fees</p>
-                <p className="mt-2 text-2xl font-bold">KES {overviewQuery.data.platformFees.totalKes.toLocaleString()}</p>
-                <p className="mt-1 text-xs text-[#66736f]">What the shop owes the platform — not earnings. <Link href="/seller/billing" className="font-semibold text-[#16a34a] hover:underline">See Billing</Link></p>
               </div>
             </div>
 
@@ -273,7 +269,7 @@ export default function SellerDashboard() {
     </div>
 
     <section className="mt-6 grid gap-4 sm:grid-cols-2">
-      {shortcuts.map(item => {
+      {visibleShortcuts.map(item => {
         const Icon = item.icon;
         return <Link key={item.href} href={item.href} className="group rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm transition hover:border-[#9fd3b6] hover:shadow-md">
           <div className="flex items-center justify-between">

@@ -41,7 +41,7 @@ const timeFilters: TransactionTimeFilter[] = ["ALL_TIME", "TODAY", "YESTERDAY", 
 
 export default function SellerOrders() {
   const auth = useAuth();
-  const isSeller = auth.user?.role === "seller";
+  const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"ALL" | TransactionStatusGroup>("ALL");

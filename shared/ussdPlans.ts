@@ -5,12 +5,9 @@
 // browser only displays the catalogue returned by the server and never
 // decides a price, an expiry, or whether a USSD execution may run.
 //
-// Naming: these are *USSD* plans/tokens. The platform-billing module
-// (server/billing.ts) already has a different concept called "tokens" —
-// KES 5 of ledger credit per delivered order, topped up by an admin. The
-// two must never be confused: a USSD token is one USSD execution bought
-// by the seller in a pack; a billing token is platform accounting credit.
-
+// Bingwa earns from these plans and token packs. A token here is one
+// USSD execution bought by the seller in a pack; there is no commission
+// or separate Billing page.
 export type UssdPlanKind = "TIME" | "TOKENS";
 
 export type UssdPlanCode =

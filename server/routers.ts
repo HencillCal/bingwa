@@ -326,7 +326,7 @@ export const appRouter = router({
       membershipStatus: z.enum(["active", "suspended"]).optional(),
       role: z.enum(["seller", "admin"]).optional(),
     }).strict()).mutation(({ ctx, input }) => db.updateSellerAccount(ctx.user.id, input)),
-    reconcileStalePayments: adminProcedure.mutation(() => db.markStaleDarajaPayments()),
+    reconcileStalePayments: adminProcedure.mutation(() => db.reconcileStaleDarajaPayments()),
     fulfillment: router({
       dispatch: adminProcedure.input(z.object({
         reference: z.string().trim().min(8).max(48),

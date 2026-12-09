@@ -212,7 +212,10 @@ describe("activating a purchase from a Daraja callback (Phase 12)", () => {
 
     const state2: State = { purchases: [pendingWeeklyPurchase()], subscriptions: [], balances: [], debits: [], payments: [], orders: [] };
     const cancelled = await applyUssdPurchaseCallbackWithDb(fakeDb(state2), successCallback({ resultCode: 1032, receipt: null, amountKes: null }), new Date());
-    expect(cancelled.status).toBe("FAILED");
+    // Phase 27: a customer cancelling the STK prompt (ResultCode 1032)
+    // is a cancellation, not a failure.
+    expect(cancelled.status).toBe("CANCELLED");
+    expect(state2.purchases[0].status).toBe("CANCELLED");
     expect(state2.subscriptions).toHaveLength(0);
 
     expect(await applyUssdPurchaseCallbackWithDb(fakeDb({ purchases: [], subscriptions: [], balances: [], debits: [], payments: [], orders: [] }), successCallback({ checkoutRequestId: "no-such-checkout" }), new Date()))

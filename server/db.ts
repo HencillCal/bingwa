@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
-import { DarajaCallback, DarajaC2bCallback, getDarajaConfig, initiateDarajaStkPush } from "./daraja";
+import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
 import { matchesCustomerSearch, normalizeKenyanPhoneInput, resolveMaskedPhone } from "@shared/phones";
 import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
@@ -211,11 +211,15 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
     && callback.amountKes === purchase.amountKes
     && callbackPhone === purchase.phone;
   if (!verifiedSuccess) {
+    // ResultCode 1032 is the customer cancelling the STK prompt on their
+    // phone: that is a cancellation, not a failure, and the customer can
+    // simply buy again. Every other non-success stays FAILED.
+    const cancelled = callback.resultCode === 1032;
     const reason = callback.resultCode === 0
       ? "The M-Pesa payment did not match this purchase; nothing was activated."
       : callback.resultDescription;
-    await db.update(ussdPurchases).set({ status: "FAILED", resultDescription: reason.slice(0, 255), darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId }).where(eq(ussdPurchases.id, purchase.id));
-    return { status: "FAILED" as const, acknowledged: true, purchaseId: purchase.id };
+    await db.update(ussdPurchases).set({ status: cancelled ? "CANCELLED" : "FAILED", resultDescription: reason.slice(0, 255), darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId }).where(eq(ussdPurchases.id, purchase.id));
+    return { status: cancelled ? "CANCELLED" as const : "FAILED" as const, acknowledged: true, purchaseId: purchase.id };
   }
   const plan = ussdPlanByCode(purchase.planCode);
   if (!plan) throw new Error("Purchase references an unknown plan.");
@@ -594,7 +598,11 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
     && Boolean(order)
     && callback.amountKes === order.totalKes
     && callbackPhone === order.payingPhone;
-  const nextState = verifiedSuccess ? "SUCCESS" : callback.resultCode === 0 ? "RECONCILIATION_REQUIRED" : "FAILED";
+  // ResultCode 1032 is the customer cancelling the STK prompt: the
+  // payment is CANCELLED but the order stays AWAITING_PAYMENT so the
+  // customer can retry. A ResultCode 0 that fails verification still
+  // needs manual review, as before.
+  const nextState = verifiedSuccess ? "SUCCESS" : callback.resultCode === 0 ? "RECONCILIATION_REQUIRED" : callback.resultCode === 1032 ? "CANCELLED" : "FAILED";
   await db.transaction(async tx => {
     await tx.update(paymentTransactions).set({ state: nextState, merchantRequestId: callback.merchantRequestId ?? payment.merchantRequestId, resultCode: String(callback.resultCode), resultDescription: callback.resultDescription, providerReference: callback.receipt, callbackReceivedAt: new Date() }).where(eq(paymentTransactions.id, payment.id));
     await tx.update(orders).set({ status: verifiedSuccess ? "PAID" : callback.resultCode === 0 ? "MANUAL_REVIEW" : "AWAITING_PAYMENT" }).where(eq(orders.id, payment.orderId));
@@ -639,6 +647,88 @@ export async function markStaleDarajaPaymentsWithDb(db: Database, timeoutMinutes
     }
   });
   return { updated: stale.length };
+}
+
+// ---------------------------------------------------------------------------
+// Phase 27 — STK-push query reconciliation.
+//
+// A callback can be lost (Daraja never delivers it, or the request dies
+// before it arrives), leaving a payment PENDING forever. Reconciliation
+// asks Daraja directly for the outcome of each stale checkout request
+// and settles it through the same verified apply path as a callback, so
+// a mismatched query result still cannot credit anything. Daraja ResultCode
+// 1037 (still waiting on the customer / DS timeout) is not terminal: the
+// row stays PENDING for the next run.
+
+export type ReconciliationCounts = { queried: number; paid: number; cancelled: number; failed: number; stillPending: number };
+export type ReconciliationResult = { configured: boolean; ussd: ReconciliationCounts; orders: ReconciliationCounts };
+
+const emptyCounts = (): ReconciliationCounts => ({ queried: 0, paid: 0, cancelled: 0, failed: 0, stillPending: 0 });
+
+/** STK query result codes that mean "no final answer yet — leave PENDING". */
+const STILL_PENDING_RESULT_CODES = new Set([1037]);
+
+export async function reconcileStaleDarajaPayments(timeoutMinutes = 10, opts?: { now?: Date; queryStk?: (checkoutRequestId: string) => Promise<DarajaStkQueryResult | null> }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return reconcileStaleDarajaPaymentsWithDb(db, timeoutMinutes, opts);
+}
+
+export async function reconcileStaleDarajaPaymentsWithDb(
+  db: Database,
+  timeoutMinutes = 10,
+  opts?: { now?: Date; queryStk?: (checkoutRequestId: string) => Promise<DarajaStkQueryResult | null> },
+): Promise<ReconciliationResult> {
+  const now = opts?.now ?? new Date();
+  const config = getDarajaConfig();
+  const result: ReconciliationResult = { configured: Boolean(config), ussd: emptyCounts(), orders: emptyCounts() };
+  if (!config) return result;
+  const cutoff = new Date(now.getTime() - timeoutMinutes * 60_000);
+  const queryStk = opts?.queryStk ?? (async (checkoutRequestId: string) => queryDarajaStkPush({ config, checkoutRequestId }));
+
+  const settle = async (counts: ReconciliationCounts, checkoutRequestId: string, apply: (callback: DarajaCallback) => Promise<{ status: string }>) => {
+    let outcome: DarajaStkQueryResult | null;
+    try {
+      outcome = await queryStk(checkoutRequestId);
+    } catch {
+      // A failed query is not an answer: leave the row PENDING.
+      counts.queried += 1;
+      counts.stillPending += 1;
+      return;
+    }
+    counts.queried += 1;
+    if (!outcome || STILL_PENDING_RESULT_CODES.has(outcome.resultCode)) {
+      counts.stillPending += 1;
+      return;
+    }
+    const callback: DarajaCallback = {
+      checkoutRequestId: outcome.checkoutRequestId ?? checkoutRequestId,
+      merchantRequestId: outcome.merchantRequestId,
+      resultCode: outcome.resultCode,
+      resultDescription: outcome.resultDescription,
+      receipt: outcome.receipt,
+      amountKes: outcome.amountKes,
+      phone: outcome.phone,
+    };
+    const settled = await apply(callback);
+    if (settled.status === "PAID" || settled.status === "SUCCESS") counts.paid += 1;
+    else if (settled.status === "CANCELLED") counts.cancelled += 1;
+    else if (settled.status === "FAILED" || settled.status === "RECONCILIATION_REQUIRED") counts.failed += 1;
+    else counts.stillPending += 1;
+  };
+
+  const stalePurchases = (await db.select().from(ussdPurchases).where(and(eq(ussdPurchases.status, "PENDING"), lt(ussdPurchases.createdAt, cutoff))))
+    .filter(purchase => Boolean(purchase.darajaCheckoutRequestId));
+  for (const purchase of stalePurchases) {
+    await settle(result.ussd, purchase.darajaCheckoutRequestId!, callback => applyUssdPurchaseCallbackWithDb(db, callback, now));
+  }
+
+  const stalePayments = (await db.select().from(paymentTransactions).where(and(eq(paymentTransactions.state, "PENDING"), lt(paymentTransactions.updatedAt, cutoff))))
+    .filter(payment => Boolean(payment.checkoutRequestId));
+  for (const payment of stalePayments) {
+    await settle(result.orders, payment.checkoutRequestId!, callback => applyDarajaCallbackWithDb(db, callback));
+  }
+  return result;
 }
 
 function toBackgroundJob(row: typeof backgroundJobs.$inferSelect): BackgroundJob {
@@ -743,7 +833,11 @@ export async function enqueueNotificationJob(dedupeKey: string, payload: unknown
 
 export async function runPaymentReconciliationJob(payload: unknown) {
   const timeoutMinutes = typeof payload === "object" && payload !== null && "timeoutMinutes" in payload ? Number((payload as { timeoutMinutes?: unknown }).timeoutMinutes) : 10;
-  await markStaleDarajaPayments(Number.isFinite(timeoutMinutes) && timeoutMinutes > 0 ? timeoutMinutes : 10);
+  const timeout = Number.isFinite(timeoutMinutes) && timeoutMinutes > 0 ? timeoutMinutes : 10;
+  // Ask Daraja for the outcome of stale checkouts first; rows the query
+  // cannot settle still fall through to manual review below.
+  try { await reconcileStaleDarajaPayments(timeout); } catch (error) { console.error("[reconciliation] STK query pass failed, falling back to manual review:", error instanceof Error ? error.message : error); }
+  await markStaleDarajaPayments(timeout);
 }
 
 export async function runFulfillmentReconciliationJob(payload: unknown) {

@@ -3,6 +3,8 @@ export type DarajaConfig = {
   consumerKey: string;
   consumerSecret: string;
   shortcode: string;
+  /** Buy Goods Till that receives the money (PartyB). Null when no Till is linked. */
+  tillNumber: string | null;
   passkey: string;
   callbackUrl: string;
   transactionType: "CustomerPayBillOnline" | "CustomerBuyGoodsOnline";
@@ -37,14 +39,28 @@ export function getDarajaConfig(env: NodeJS.ProcessEnv = process.env): DarajaCon
   const passkey = env.MPESA_PASSKEY?.trim() || "";
   const callbackUrl = env.MPESA_CALLBACK_URL?.trim() || "";
   if (!consumerKey || !consumerSecret || !shortcode || !passkey || !callbackUrl) return null;
+  // Till number is optional. A present-but-malformed value (not 5–10
+  // digits) is ignored rather than failing all of Daraja: the shortcode
+  // alone is still a valid PayBill configuration, and a typo in the Till
+  // must never silently route money to the wrong number.
+  const rawTill = env.MPESA_TILL_NUMBER?.trim() || "";
+  const tillNumber = /^\d{5,10}$/.test(rawTill) ? rawTill : null;
+  // An explicit MPESA_TRANSACTION_TYPE wins. Otherwise a linked Till (or
+  // production) defaults to Buy Goods; a lone shortcode in sandbox stays
+  // PayBill, as before.
+  const explicitType = env.MPESA_TRANSACTION_TYPE?.trim();
+  const transactionType = explicitType === "CustomerBuyGoodsOnline" || explicitType === "CustomerPayBillOnline"
+    ? explicitType
+    : tillNumber || environment === "production" ? "CustomerBuyGoodsOnline" : "CustomerPayBillOnline";
   return {
     environment,
     consumerKey,
     consumerSecret,
     shortcode,
+    tillNumber,
     passkey,
     callbackUrl,
-    transactionType: env.MPESA_TRANSACTION_TYPE === "CustomerBuyGoodsOnline" ? "CustomerBuyGoodsOnline" : "CustomerPayBillOnline",
+    transactionType,
   };
 }
 
@@ -82,7 +98,10 @@ export function buildStkPayload(input: {
     TransactionType: input.config.transactionType,
     Amount: input.amountKes,
     PartyA: input.payingPhone,
-    PartyB: input.config.shortcode,
+    // PartyB is the Till that receives the money when one is linked;
+    // otherwise the shortcode itself. The STK password is always built
+    // from the Store / Head Office shortcode, never from the Till.
+    PartyB: input.config.tillNumber ?? input.config.shortcode,
     PhoneNumber: input.payingPhone,
     CallBackURL: input.config.callbackUrl,
     AccountReference: input.reference,
@@ -108,6 +127,75 @@ export async function getDarajaAccessToken(config: DarajaConfig, fetchImpl: type
   const token = typeof body.access_token === "string" ? body.access_token : "";
   if (!token) throw new Error("Daraja OAuth did not return an access token.");
   return token;
+}
+
+export type DarajaStkQueryResult = {
+  resultCode: number;
+  resultDescription: string;
+  checkoutRequestId: string | null;
+  merchantRequestId: string | null;
+  receipt: string | null;
+  amountKes: number | null;
+  phone: string | null;
+};
+
+/** User cancelled the STK prompt on their phone (Daraja ResultCode 1032). */
+export function classifyDarajaResultCode(resultCode: number): "SUCCESS" | "CANCELLED" | "FAILED" {
+  if (resultCode === 0) return "SUCCESS";
+  if (resultCode === 1032) return "CANCELLED";
+  return "FAILED";
+}
+
+function callbackMetadataValue(metadata: unknown, name: string): unknown {
+  const items = (Array.isArray(metadata) ? metadata : []).filter(item => item && typeof item === "object") as Array<{ Name?: unknown; Value?: unknown }>;
+  return items.find(item => item.Name === name)?.Value;
+}
+
+export function parseDarajaStkQueryResponse(payload: unknown): DarajaStkQueryResult | null {
+  if (!payload || typeof payload !== "object") return null;
+  const body = payload as Record<string, unknown>;
+  const rawCode = body.ResultCode;
+  const resultCode = typeof rawCode === "number" ? rawCode : Number(rawCode);
+  if (!Number.isFinite(resultCode)) return null;
+  const checkoutRequestId = typeof body.CheckoutRequestID === "string" ? body.CheckoutRequestID : null;
+  if (!checkoutRequestId) return null;
+  const metadata = body.CallbackMetadata;
+  const receipt = callbackMetadataValue(metadata, "MpesaReceiptNumber");
+  const amount = callbackMetadataValue(metadata, "Amount");
+  const phone = callbackMetadataValue(metadata, "PhoneNumber");
+  return {
+    resultCode,
+    resultDescription: typeof body.ResultDesc === "string" ? body.ResultDesc : typeof body.ResponseDescription === "string" ? body.ResponseDescription : "Daraja STK query response received.",
+    checkoutRequestId,
+    merchantRequestId: typeof body.MerchantRequestID === "string" ? body.MerchantRequestID : null,
+    receipt: typeof receipt === "string" ? receipt : null,
+    amountKes: typeof amount === "number" ? amount : null,
+    phone: typeof phone === "number" ? String(phone) : typeof phone === "string" ? phone : null,
+  };
+}
+
+export async function queryDarajaStkPush(input: {
+  config: DarajaConfig;
+  checkoutRequestId: string;
+  fetchImpl?: typeof fetch;
+  at?: Date;
+}) {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const at = input.at ?? new Date();
+  const token = await getDarajaAccessToken(input.config, fetchImpl);
+  const body = await requestJson(fetchImpl, `${baseUrl(input.config)}/mpesa/stkpushquery/v1/query`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      BusinessShortCode: input.config.shortcode,
+      Password: buildStkPassword(input.config.shortcode, input.config.passkey, at),
+      Timestamp: timestamp(at),
+      CheckoutRequestID: input.checkoutRequestId,
+    }),
+  });
+  const parsed = parseDarajaStkQueryResponse(body);
+  if (!parsed) throw new Error("Daraja STK query did not return a result.");
+  return parsed;
 }
 
 export async function initiateDarajaStkPush(input: {
@@ -196,9 +284,8 @@ export function parseDarajaCallback(payload: unknown): DarajaCallback | null {
   if (!payload || typeof payload !== "object") return null;
   const callback = (payload as { Body?: { stkCallback?: Record<string, unknown> } }).Body?.stkCallback;
   if (!callback || typeof callback.CheckoutRequestID !== "string") return null;
-  const metadata = Array.isArray(callback.CallbackMetadata) ? callback.CallbackMetadata : [];
-  const items = metadata.filter(item => item && typeof item === "object") as Array<{ Name?: unknown; Value?: unknown }>;
-  const value = (name: string) => items.find(item => item.Name === name)?.Value;
+  const metadata = callback.CallbackMetadata;
+  const value = (name: string) => callbackMetadataValue(metadata, name);
   const rawCode = callback.ResultCode;
   const resultCode = typeof rawCode === "number" ? rawCode : Number(rawCode);
   if (!Number.isFinite(resultCode)) return null;

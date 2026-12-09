@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyDarajaCallbackWithDb, markStaleDarajaPaymentsWithDb } from "./db";
-import { buildStkPayload, getDarajaAccessToken, initiateDarajaStkPush, parseDarajaCallback } from "./daraja";
+import { buildStkPayload, classifyDarajaResultCode, getDarajaAccessToken, getDarajaConfig, initiateDarajaStkPush, parseDarajaCallback, parseDarajaStkQueryResponse, queryDarajaStkPush } from "./daraja";
 import { orders, paymentTransactions } from "../drizzle/schema";
 
 function fakeDb(state: { payment: any; order: any }) {
@@ -30,7 +30,7 @@ function fakeDb(state: { payment: any; order: any }) {
 
 describe("Daraja sandbox adapter", () => {
   it("builds an STK payload without exposing credentials", () => {
-    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
+    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", tillNumber: null, passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
     const payload = buildStkPayload({ config, amountKes: 99, payingPhone: "+254712345678", reference: "MB-ORDER", at: new Date("2026-01-02T03:04:05Z") });
     expect(payload).toMatchObject({ BusinessShortCode: "174379", Amount: 99, PhoneNumber: "+254712345678", AccountReference: "MB-ORDER", TransactionType: "CustomerPayBillOnline" });
     expect(payload.Password).not.toContain("pass");
@@ -44,7 +44,7 @@ describe("Daraja sandbox adapter", () => {
       new Response(JSON.stringify({ MerchantRequestID: "merchant-1", CheckoutRequestID: "checkout-1", ResponseCode: "0", CustomerMessage: "Success. Request accepted for processing" }), { status: 200 }),
     ];
     const fetchImpl = (async (url: string | URL, init?: RequestInit) => { calls.push({ url: String(url), init }); return responses.shift()!; }) as typeof fetch;
-    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
+    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", tillNumber: null, passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
     expect(await getDarajaAccessToken(config, fetchImpl)).toBe("sandbox-token");
     const result = await initiateDarajaStkPush({ config, amountKes: 99, payingPhone: "+254712345678", reference: "MB-ORDER", fetchImpl });
     expect(result).toMatchObject({ checkoutRequestId: "checkout-1", responseCode: "0" });
@@ -84,5 +84,73 @@ describe("Daraja sandbox adapter", () => {
     expect(await markStaleDarajaPaymentsWithDb(db, 10, now)).toEqual({ updated: 1 });
     expect(state.payment.state).toBe("UNKNOWN");
     expect(state.order.status).toBe("MANUAL_REVIEW");
+  });
+});
+
+describe("Daraja Till linking (Phase 27)", () => {
+  const baseEnv = {
+    MPESA_CONSUMER_KEY: "key",
+    MPESA_CONSUMER_SECRET: "secret",
+    MPESA_SHORTCODE: "123456",
+    MPESA_PASSKEY: "pass",
+    MPESA_CALLBACK_URL: "https://example.test/api/daraja/callback",
+  };
+
+  it("sends the STK push to the Till and defaults to Buy Goods in production", () => {
+    const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "production", MPESA_TILL_NUMBER: "654321" })!;
+    expect(config.tillNumber).toBe("654321");
+    expect(config.transactionType).toBe("CustomerBuyGoodsOnline");
+    const payload = buildStkPayload({ config, amountKes: 50, payingPhone: "+254712345678", reference: "MB-TILL", at: new Date("2026-01-02T03:04:05Z") });
+    expect(payload).toMatchObject({ BusinessShortCode: "123456", PartyB: "654321", TransactionType: "CustomerBuyGoodsOnline" });
+    // The STK password is built from the Store / Head Office shortcode,
+    // never from the Till.
+    expect(payload.Password).toBe(Buffer.from("123456pass20260102030405").toString("base64"));
+  });
+
+  it("falls back to the shortcode as PartyB and PayBill in sandbox with no Till", () => {
+    const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "sandbox" })!;
+    expect(config.tillNumber).toBeNull();
+    expect(config.transactionType).toBe("CustomerPayBillOnline");
+    const payload = buildStkPayload({ config, amountKes: 50, payingPhone: "+254712345678", reference: "MB-NOTILL" });
+    expect(payload).toMatchObject({ BusinessShortCode: "123456", PartyB: "123456", TransactionType: "CustomerPayBillOnline" });
+  });
+
+  it("ignores a malformed Till number instead of routing money to it", () => {
+    const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "sandbox", MPESA_TILL_NUMBER: "till-abc" })!;
+    expect(config.tillNumber).toBeNull();
+    expect(buildStkPayload({ config, amountKes: 50, payingPhone: "+254712345678", reference: "MB-BADTILL" }).PartyB).toBe("123456");
+  });
+
+  it("lets an explicit transaction type override the default in both directions", () => {
+    const tillBuyGoods = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "production", MPESA_TILL_NUMBER: "654321", MPESA_TRANSACTION_TYPE: "CustomerPayBillOnline" })!;
+    expect(tillBuyGoods.transactionType).toBe("CustomerPayBillOnline");
+    const noTillPayBill = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "sandbox", MPESA_TRANSACTION_TYPE: "CustomerBuyGoodsOnline" })!;
+    expect(noTillPayBill.transactionType).toBe("CustomerBuyGoodsOnline");
+  });
+
+  it("classifies STK result codes", () => {
+    expect(classifyDarajaResultCode(0)).toBe("SUCCESS");
+    expect(classifyDarajaResultCode(1032)).toBe("CANCELLED");
+    expect(classifyDarajaResultCode(1037)).toBe("FAILED");
+    expect(classifyDarajaResultCode(1)).toBe("FAILED");
+  });
+
+  it("queries an STK push and parses success and cancelled outcomes", async () => {
+    const calls: string[] = [];
+    const responses = [
+      new Response(JSON.stringify({ access_token: "tok" }), { status: 200 }),
+      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "The service request has been accepted successfully", MerchantRequestID: "m-q", CheckoutRequestID: "c-q", ResultCode: 0, ResultDesc: "The service request is processed successfully.", CallbackMetadata: [{ Name: "MpesaReceiptNumber", Value: "RCPT1" }, { Name: "Amount", Value: 50 }, { Name: "PhoneNumber", Value: 254712345678 }] }), { status: 200 }),
+      new Response(JSON.stringify({ access_token: "tok" }), { status: 200 }),
+      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "Accepted", MerchantRequestID: "m-q2", CheckoutRequestID: "c-q2", ResultCode: 1032, ResultDesc: "Request cancelled by user", CallbackMetadata: [] }), { status: 200 }),
+    ];
+    const fetchImpl = (async (url: string | URL) => { calls.push(String(url)); return responses.shift()!; }) as typeof fetch;
+    const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "sandbox", MPESA_TILL_NUMBER: "654321" })!;
+    const success = await queryDarajaStkPush({ config, checkoutRequestId: "c-q", fetchImpl });
+    expect(success).toMatchObject({ resultCode: 0, checkoutRequestId: "c-q", receipt: "RCPT1", amountKes: 50, phone: "254712345678" });
+    expect(calls[1]).toContain("sandbox.safaricom.co.ke/mpesa/stkpushquery/v1/query");
+    const cancelled = await queryDarajaStkPush({ config, checkoutRequestId: "c-q2", fetchImpl });
+    expect(cancelled).toMatchObject({ resultCode: 1032, receipt: null, amountKes: null });
+    expect(parseDarajaStkQueryResponse({ nope: true })).toBeNull();
+    expect(parseDarajaStkQueryResponse({ CheckoutRequestID: "c", ResultCode: "bad" })).toBeNull();
   });
 });

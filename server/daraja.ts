@@ -151,9 +151,20 @@ export function classifyDarajaResultCode(resultCode: number): "SUCCESS" | "CANCE
   return "FAILED";
 }
 
+function callbackMetadataItems(metadata: unknown): Array<{ Name?: unknown; Value?: unknown }> {
+  const asList = (value: unknown): Array<{ Name?: unknown; Value?: unknown }> =>
+    Array.isArray(value) ? (value.filter(item => item && typeof item === "object") as Array<{ Name?: unknown; Value?: unknown }>) : [];
+  // Real Daraja replies nest the items: CallbackMetadata: { Item: [...] }.
+  // The old code only accepted a bare array, so every real callback parsed
+  // with no receipt, no amount and no phone — and every real payment failed
+  // verification. Accept both shapes.
+  if (Array.isArray(metadata)) return asList(metadata);
+  if (metadata && typeof metadata === "object") return asList((metadata as { Item?: unknown }).Item);
+  return [];
+}
+
 function callbackMetadataValue(metadata: unknown, name: string): unknown {
-  const items = (Array.isArray(metadata) ? metadata : []).filter(item => item && typeof item === "object") as Array<{ Name?: unknown; Value?: unknown }>;
-  return items.find(item => item.Name === name)?.Value;
+  return callbackMetadataItems(metadata).find(item => item.Name === name)?.Value;
 }
 
 export function parseDarajaStkQueryResponse(payload: unknown): DarajaStkQueryResult | null {

@@ -47,6 +47,9 @@ export default function SellerOrders() {
   const [status, setStatus] = useState<"ALL" | TransactionStatusGroup>("ALL");
   const [timeFilter, setTimeFilter] = useState<TransactionTimeFilter>("ALL_TIME");
   const [page, setPage] = useState(1);
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Debounce the search box so every keystroke does not refetch.
   useEffect(() => {
@@ -58,6 +61,45 @@ export default function SellerOrders() {
     { search: search || undefined, status, timeFilter, page, pageSize: 20 },
     { enabled: isSeller },
   );
+  const utils = trpc.useUtils();
+
+  // Phase 29 — manual-review resolution. Retry re-queues a fresh
+  // fulfilment attempt (the customer is never charged again); Mark as
+  // delivered records that the seller confirmed the bundle reached
+  // the customer themselves (no token is charged).
+  const retryMutation = trpc.seller.orders.retryManualReview.useMutation({
+    onSuccess: result => {
+      setActionNotice(result.queued
+        ? `Fulfilment retried for ${result.publicId} — the executor will dial the USSD code again.`
+        : result.reused
+          ? `Fulfilment for ${result.publicId} is already queued.`
+          : `Fulfilment could not be queued for ${result.publicId} — the plan has no USSD code configured.`);
+      setActionError(null);
+      setResolvingId(null);
+      utils.seller.orders.list.invalidate();
+    },
+    onError: err => { setActionError(err.message); setActionNotice(null); setResolvingId(null); },
+  });
+  const markDeliveredMutation = trpc.seller.orders.markDelivered.useMutation({
+    onSuccess: result => {
+      setActionNotice(`${result.publicId} marked delivered. The customer gets the delivery confirmation SMS.`);
+      setActionError(null);
+      setResolvingId(null);
+      utils.seller.orders.list.invalidate();
+    },
+    onError: err => { setActionError(err.message); setActionNotice(null); setResolvingId(null); },
+  });
+
+  const retryOrder = (orderId: number, publicId: string) => {
+    if (!window.confirm(`Retry fulfilment for ${publicId}? The executor will dial the USSD code again. The customer is not charged again.`)) return;
+    setResolvingId(orderId);
+    retryMutation.mutate({ orderId });
+  };
+  const markDelivered = (orderId: number, publicId: string) => {
+    if (!window.confirm(`Mark ${publicId} as delivered? Only do this if you have confirmed the customer received the bundle. This cannot be undone.`)) return;
+    setResolvingId(orderId);
+    markDeliveredMutation.mutate({ orderId });
+  };
 
   if (!auth.isAuthenticated) return <SellerAccessShell title="Sign in to see your orders" body="Orders for your shop appear here once you sign in as a seller." action="Sign in" onAction={() => { window.location.href = "/login"; }} />;
   if (!isSeller) return <SellerAccessShell title="Seller access required" body="Complete seller onboarding before opening your orders." action="Open seller onboarding" onAction={() => { window.location.href = "/seller"; }} />;
@@ -73,6 +115,8 @@ export default function SellerOrders() {
   const pickTime = (nextTime: TransactionTimeFilter) => { setTimeFilter(nextTime); setPage(1); };
 
   return <SellerShell title="Transactions" subtitle="Every order placed in your shop, newest first. Search by customer name, phone or amount; filter by payment state and by day. Payment and fulfilment states are separate — an order can be paid while its bundle is still being delivered.">
+    {actionNotice ? <p className="mb-4 rounded-lg border border-[#cfe8d8] bg-[#eaf6ef] px-4 py-3 text-sm text-[#0f7a37]">{actionNotice}</p> : null}
+    {actionError ? <p className="mb-4 rounded-lg border border-[#f3d2cf] bg-[#fdf4f2] px-4 py-3 text-sm text-[#b34037]">{actionError}</p> : null}
     <section className="overflow-hidden rounded-2xl border border-[#e7ebe8] bg-white shadow-sm">
       <div className="border-b border-[#eef1ef] px-5 py-4">
         <div className="relative">
@@ -142,6 +186,29 @@ export default function SellerOrders() {
                 </div>
               </div>
               <Link href={`/order/status?reference=${order.publicId}`} className="mt-2 inline-block text-xs font-semibold text-[#16a34a] hover:underline">Track this order</Link>
+              {order.latestAttemptError ? <p className="mt-1 whitespace-pre-line text-xs leading-5 text-[#8a6d1f]">What the phone saw: {order.latestAttemptError}</p> : null}
+              {order.manualDeliveredAt ? <p className="mt-1 text-xs text-[#8a9791]">Marked delivered by you · {format(new Date(order.manualDeliveredAt), "d MMM yyyy, HH:mm")}</p> : null}
+              {(order.status === "MANUAL_REVIEW" || order.status === "FAILED") && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={resolvingId === order.id}
+                    onClick={() => retryOrder(order.id, order.publicId)}
+                    className="inline-flex h-9 items-center rounded-lg bg-[#16a34a] px-3 text-xs font-bold text-white hover:bg-[#128a3e] disabled:opacity-60"
+                  >
+                    {resolvingId === order.id ? "Working…" : "Retry fulfilment"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resolvingId === order.id}
+                    onClick={() => markDelivered(order.id, order.publicId)}
+                    className="inline-flex h-9 items-center rounded-lg border border-[#d7e3dc] bg-white px-3 text-xs font-bold text-[#2b3f39] hover:bg-[#f6f8f7] disabled:opacity-60"
+                  >
+                    {resolvingId === order.id ? "Working…" : "Mark as delivered"}
+                  </button>
+                  <span className="w-full text-xs leading-5 text-[#8a9791]">The payment is already verified — retrying never charges the customer again, and marking delivered never charges a token. There is no refund action here: the payment sits in your Till.</span>
+                </div>
+              )}
             </li>)}
           </ul>}
 

@@ -481,7 +481,7 @@ describe("customers (Phase 13)", () => {
     await expect(updateCustomerWithDb(db, 1, { customerId: 999, status: "ACTIVE" })).rejects.toThrow(/not found/);
   });
 
-  it("syncs device contacts: creates missing customers, fills names, skips invalid numbers", async () => {
+  it("syncs device contacts: fills missing names only, never creates customers", async () => {
     const db = createFakeDb(baseSeed());
     await ensureCustomerWithDb(db, 1, "0712345678", null, "order");
     const result = await syncDeviceContactsWithDb(db, 1, [
@@ -490,14 +490,29 @@ describe("customers (Phase 13)", () => {
       { phone: "not-a-number", name: "Nobody" },
       { phone: "0722000000", name: "Kamau Again" },
     ], NOW);
-    expect(result).toMatchObject({ created: 1, updatedNames: 1, skippedInvalid: 1, totalReceived: 4 });
+    // Phase 29 — the phone-book entry for Kamau is skipped, never
+    // imported: only buyers are customers now.
+    expect(result).toMatchObject({ created: 0, updatedNames: 1, skippedInvalid: 1, skippedUnknown: 1, totalReceived: 4 });
     const rows = db._tables.get(customers);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     expect(rows.find((row: Row) => row.phone === "+254712345678").name).toBe("Wanjiru");
-    expect(rows.find((row: Row) => row.phone === "+254722000000").source).toBe("contacts");
+    expect(rows.some((row: Row) => row.phone === "+254722000000")).toBe(false);
     const storefront = db._tables.get(storefronts)[0];
     expect(storefront.contactsLastSyncedAt).toEqual(NOW);
     expect(storefront.contactsSyncRequestedAt).toBeNull();
+  });
+
+  it("filters customers by purchased, with purchase counts", async () => {
+    const db = createFakeDb(baseSeed());
+    await ensureCustomerWithDb(db, 1, "0712345678", "Wanjiru", "order");
+    await recordCustomerPurchaseWithDb(db, 1, "0712345678", 50, NOW);
+    await ensureCustomerWithDb(db, 1, "0722000000", "Kamau", "order");
+    const all = await listCustomersWithDb(db, 1, {});
+    expect(all.purchaseCounts).toEqual({ purchased: 1, neverPurchased: 1 });
+    const buyers = await listCustomersWithDb(db, 1, { purchased: true });
+    expect(buyers.customers.map(row => row.phone)).toEqual(["+254712345678"]);
+    const never = await listCustomersWithDb(db, 1, { purchased: false });
+    expect(never.customers.map(row => row.phone)).toEqual(["+254722000000"]);
   });
 });
 

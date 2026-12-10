@@ -132,6 +132,19 @@ class ExecutorService : Service() {
                 val (status, receipt, message) = when (result) {
                     is UssdResult.Success -> Triple("DELIVERED", extractReceipt(result.message), result.message)
                     is UssdResult.Failure -> Triple("FAILED", null, result.message)
+                    // Phase 29 — the network answered with a menu that
+                    // waits for a reply, so the dialled steps do not match
+                    // the menu as it stands today and nothing was bought.
+                    // Report FAILED with the menu text (in the report's
+                    // message field, which the server stores as the
+                    // attempt's errorMessage) instead of UNKNOWN, and
+                    // dismiss the session — the service already cancelled
+                    // the dialog before returning this result.
+                    is UssdResult.Menu -> Triple(
+                        "FAILED",
+                        null,
+                        "USSD stopped at a menu that needs a reply — the dialled steps do not match the current menu.\n${result.message}",
+                    )
                     is UssdResult.Unknown -> Triple("UNKNOWN", null, result.message)
                 }
                 api.report(job.attemptKey, status, message, receipt)

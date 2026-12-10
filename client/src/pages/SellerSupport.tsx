@@ -5,13 +5,18 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { SellerShell } from "@/components/SellerShell";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
-import { BINGWA_SUPPORT_EMAIL, BINGWA_SUPPORT_EMAIL_URL, BINGWA_SUPPORT_PHONE, BINGWA_WHATSAPP_URL } from "@/lib/support";
+import { BINGWA_SUPPORT_EMAIL, BINGWA_SUPPORT_PHONE, BINGWA_WHATSAPP_URL } from "@/lib/support";
 
 // Support contacts are the Bingwa team's published phone, WhatsApp and
 // email. There is no in-app ticket queue, so the buttons open WhatsApp,
 // the phone dialler or email directly.
+// Phase 29 — email opens Gmail compose over https: a mailto: link
+// shows "Webpage not available / ERR_UNKNOWN_URL_SCHEME" inside the
+// executor WebView. The Call button keeps tel:, which the executor's
+// native WebView interceptor handles.
 
 const WHATSAPP_URL = BINGWA_WHATSAPP_URL;
+const EMAIL_URL = `https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(BINGWA_SUPPORT_EMAIL)}`;
 const REPORT_PROBLEM_URL = `${WHATSAPP_URL}?text=${encodeURIComponent("Hi Bingwa support, I need help with my shop: ")}`;
 
 const FAQS: { question: string; answer: string; href?: string; linkLabel?: string }[] = [
@@ -41,6 +46,21 @@ const FAQS: { question: string; answer: string; href?: string; linkLabel?: strin
     href: "/seller/scheduler", linkLabel: "Open Job Scheduler",
   },
   {
+    question: "When does my customer get a confirmation SMS?",
+    answer: "Only after delivery is confirmed — when the executor reports DELIVERED, or when you mark the order delivered yourself. A verified payment alone never sends it. If the executor reports the outcome as unknown, the customer gets one plain “We're checking your order” message instead — it never says the bundle arrived when it hasn't. Each message is sent at most once per order, and only while the global auto-confirmation SMS switch is on in Advanced Setup.",
+    href: "/seller/advanced-setup", linkLabel: "Open Advanced Setup",
+  },
+  {
+    question: "An order says MANUAL REVIEW — what do I do?",
+    answer: "Open Orders, find the order and choose Retry fulfilment to dial the USSD code again, or Mark as delivered if you confirmed the bundle reached the customer yourself. Retrying never charges the customer again, and marking delivered never charges a token — the held token was already released when the outcome came back unknown. There is no refund action: the payment sits in your Till.",
+    href: "/seller/orders", linkLabel: "Open Orders",
+  },
+  {
+    question: "Why do my Customers include people who never bought anything?",
+    answer: "Phone-book contacts synced before this change stay listed. Syncing now only fills in a missing name for someone who has already bought — it never adds new people from the phone book. Use the Purchased filter on the Customers page to see buyers only.",
+    href: "/seller/customers", linkLabel: "Open Customers",
+  },
+  {
     question: "What does Bulk SMS cost, and is there a limit?",
     answer: "Your carrier charges per SMS, per recipient — the app does not debit USSD tokens for SMS and does not need a subscription to send. One campaign holds at most 2,000 recipients and sends in batches of 20. “Sent” means the phone handed the message to the carrier, not that the customer received it. Blacklisted customers are never sent to.",
     href: "/seller/bulk-sms", linkLabel: "Open Bulk SMS",
@@ -57,7 +77,7 @@ const FAQS: { question: string; answer: string; href?: string; linkLabel?: strin
   },
   {
     question: "Why does each permission matter?",
-    answer: "Accessibility is the USSD automation itself — without it nothing dials. CALL_PHONE dials the codes, SEND_SMS sends Bulk SMS, READ_CONTACTS powers the customers sync. The Permissions page shows each one as the phone itself reported it, and what breaks without it.",
+    answer: "Accessibility is the USSD automation itself — without it nothing dials. CALL_PHONE dials the codes, SEND_SMS sends Bulk SMS, READ_CONTACTS lets the phone fill in a missing name for a customer who has already bought — it never adds phone-book contacts to Customers. The Permissions page shows each one as the phone itself reported it, and what breaks without it.",
     href: "/seller/permissions", linkLabel: "Open Permissions",
   },
   {
@@ -151,11 +171,11 @@ export default function SellerSupport() {
             <a href={`tel:${BINGWA_SUPPORT_PHONE}`} className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
               <Phone className="size-4" /> Call {BINGWA_SUPPORT_PHONE}
             </a>
-            <a href={BINGWA_SUPPORT_EMAIL_URL} className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
+            <a href={EMAIL_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">
               <Mail className="size-4" /> Email {BINGWA_SUPPORT_EMAIL}
             </a>
           </div>
-          <p className="mt-4 text-xs leading-5 text-[#7b8a85]">WhatsApp opens in its own app. “Report a problem” starts the same chat with a pre-filled message.</p>
+          <p className="mt-4 text-xs leading-5 text-[#7b8a85]">WhatsApp opens in its own app. “Report a problem” starts the same chat with a pre-filled message. Email opens Gmail in the browser.</p>
         </section>
       </div>
     </div>

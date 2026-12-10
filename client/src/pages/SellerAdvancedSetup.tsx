@@ -241,7 +241,7 @@ export default function SellerAdvancedSetup() {
             <div className="mt-4 grid gap-2">
               <ToggleRow
                 title="Welcome SMS"
-                hint="Send a welcome message to new customers — once per customer, when they first buy or are first synced from your contacts. Never sent twice to the same customer."
+                hint="Send a welcome message to new customers — once per customer, when they first buy. Never sent twice to the same customer."
                 checked={form.welcomeSms}
                 onChange={checked => set("welcomeSms", checked)}
               />
@@ -259,7 +259,7 @@ export default function SellerAdvancedSetup() {
               </label>
               <ToggleRow
                 title="Global auto-confirmation SMS"
-                hint="Send a confirmation SMS to the customer after every verified payment — once per order, using the package's own confirmation text when it has one. Never sent for an unpaid order."
+                hint="Send a confirmation SMS to the customer only after delivery is confirmed — once per order, using the package's own confirmation text when it has one. A verified payment alone never sends it. If delivery can't be confirmed, the customer gets a plain “we're checking your order” message instead — never a claim that the bundle arrived. Nothing is sent while the switch is off."
                 checked={form.globalAutoConfirmationSms}
                 onChange={checked => set("globalAutoConfirmationSms", checked)}
               />
@@ -275,7 +275,7 @@ export default function SellerAdvancedSetup() {
               />
               <ToggleRow
                 title="Cloud Sync"
-                hint="Sync this phone's data to the cloud — contacts and permission reports upload to the server. When off, the phone stops uploading them; jobs and settings still work."
+                hint="Sync this phone's data to the cloud — permission reports upload to the server, and contacts upload only to fill in a missing name for a customer who has already bought. The phone book is never imported into Customers. When off, the phone stops uploading them; jobs and settings still work."
                 checked={form.cloudSync}
                 onChange={checked => set("cloudSync", checked)}
               />

@@ -55,8 +55,12 @@ describe("Daraja sandbox adapter", () => {
   });
 
   it("parses success, failure, and malformed callbacks safely", () => {
-    const success = parseDarajaCallback({ Body: { stkCallback: { MerchantRequestID: "m", CheckoutRequestID: "c", ResultCode: 0, ResultDesc: "Success", CallbackMetadata: [{ Name: "MpesaReceiptNumber", Value: "ABC123" }, { Name: "Amount", Value: 99 }, { Name: "PhoneNumber", Value: 254712345678 }] } } });
+    // Real Daraja nests metadata as { Item: [...] } — the shape a live
+    // payment actually arrives in. A bare array is also accepted.
+    const success = parseDarajaCallback({ Body: { stkCallback: { MerchantRequestID: "m", CheckoutRequestID: "c", ResultCode: 0, ResultDesc: "Success", CallbackMetadata: { Item: [{ Name: "MpesaReceiptNumber", Value: "ABC123" }, { Name: "Amount", Value: 99 }, { Name: "PhoneNumber", Value: 254712345678 }] } } } });
     expect(success).toMatchObject({ checkoutRequestId: "c", resultCode: 0, receipt: "ABC123", amountKes: 99 });
+    const legacy = parseDarajaCallback({ Body: { stkCallback: { MerchantRequestID: "m", CheckoutRequestID: "c", ResultCode: 0, ResultDesc: "Success", CallbackMetadata: [{ Name: "MpesaReceiptNumber", Value: "ABC123" }, { Name: "Amount", Value: 99 }, { Name: "PhoneNumber", Value: 254712345678 }] } } });
+    expect(legacy).toMatchObject({ receipt: "ABC123", amountKes: 99 });
     expect(parseDarajaCallback({ nope: true })).toBeNull();
   });
 
@@ -147,9 +151,9 @@ describe("Daraja Till linking (Phase 27)", () => {
     const calls: string[] = [];
     const responses = [
       new Response(JSON.stringify({ access_token: "tok" }), { status: 200 }),
-      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "The service request has been accepted successfully", MerchantRequestID: "m-q", CheckoutRequestID: "c-q", ResultCode: 0, ResultDesc: "The service request is processed successfully.", CallbackMetadata: [{ Name: "MpesaReceiptNumber", Value: "RCPT1" }, { Name: "Amount", Value: 50 }, { Name: "PhoneNumber", Value: 254712345678 }] }), { status: 200 }),
+      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "The service request has been accepted successfully", MerchantRequestID: "m-q", CheckoutRequestID: "c-q", ResultCode: 0, ResultDesc: "The service request is processed successfully.", CallbackMetadata: { Item: [{ Name: "MpesaReceiptNumber", Value: "RCPT1" }, { Name: "Amount", Value: 50 }, { Name: "PhoneNumber", Value: 254712345678 }] } }), { status: 200 }),
       new Response(JSON.stringify({ access_token: "tok" }), { status: 200 }),
-      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "Accepted", MerchantRequestID: "m-q2", CheckoutRequestID: "c-q2", ResultCode: 1032, ResultDesc: "Request cancelled by user", CallbackMetadata: [] }), { status: 200 }),
+      new Response(JSON.stringify({ ResponseCode: "0", ResponseDescription: "Accepted", MerchantRequestID: "m-q2", CheckoutRequestID: "c-q2", ResultCode: 1032, ResultDesc: "Request cancelled by user", CallbackMetadata: { Item: [] } }), { status: 200 }),
     ];
     const fetchImpl = (async (url: string | URL) => { calls.push(String(url)); return responses.shift()!; }) as typeof fetch;
     const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "sandbox", MPESA_TILL_NUMBER: "654321" })!;

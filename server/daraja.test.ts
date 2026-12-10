@@ -32,7 +32,9 @@ describe("Daraja sandbox adapter", () => {
   it("builds an STK payload without exposing credentials", () => {
     const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", tillNumber: null, passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
     const payload = buildStkPayload({ config, amountKes: 99, payingPhone: "+254712345678", reference: "MB-ORDER", at: new Date("2026-01-02T03:04:05Z") });
-    expect(payload).toMatchObject({ BusinessShortCode: "174379", Amount: 99, PhoneNumber: "+254712345678", AccountReference: "MB-ORDER", TransactionType: "CustomerPayBillOnline" });
+    // Daraja wants the MSISDN without the leading "+": production
+    // rejects "+254…" with 400.002.02 "Invalid PhoneNumber".
+    expect(payload).toMatchObject({ BusinessShortCode: "174379", Amount: 99, PartyA: "254712345678", PhoneNumber: "254712345678", AccountReference: "MB-ORDER", TransactionType: "CustomerPayBillOnline" });
     expect(payload.Password).not.toContain("pass");
   });
 
@@ -100,11 +102,17 @@ describe("Daraja Till linking (Phase 27)", () => {
     const config = getDarajaConfig({ ...baseEnv, MPESA_ENVIRONMENT: "production", MPESA_TILL_NUMBER: "654321" })!;
     expect(config.tillNumber).toBe("654321");
     expect(config.transactionType).toBe("CustomerBuyGoodsOnline");
-    const payload = buildStkPayload({ config, amountKes: 50, payingPhone: "+254712345678", reference: "MB-TILL", at: new Date("2026-01-02T03:04:05Z") });
+    const at = new Date("2026-01-02T03:04:05Z");
+    const payload = buildStkPayload({ config, amountKes: 50, payingPhone: "+254712345678", reference: "MB-TILL", at });
     expect(payload).toMatchObject({ BusinessShortCode: "123456", PartyB: "654321", TransactionType: "CustomerBuyGoodsOnline" });
     // The STK password is built from the Store / Head Office shortcode,
-    // never from the Till.
-    expect(payload.Password).toBe(Buffer.from("123456pass20260102030405").toString("base64"));
+    // never from the Till. The timestamp is built from local clock parts,
+    // so derive the expectation from the same date instead of hardcoding
+    // UTC parts (the test runs in EAT as well as UTC).
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const expectedTs = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}${pad(at.getHours())}${pad(at.getMinutes())}${pad(at.getSeconds())}`;
+    expect(payload.Timestamp).toBe(expectedTs);
+    expect(payload.Password).toBe(Buffer.from(`123456pass${expectedTs}`).toString("base64"));
   });
 
   it("falls back to the shortcode as PartyB and PayBill in sandbox with no Till", () => {

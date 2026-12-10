@@ -91,18 +91,23 @@ export function buildStkPayload(input: {
 }) {
   const at = input.at ?? new Date();
   const requestTimestamp = timestamp(at);
+  // Daraja rejects a leading "+" on the MSISDN (production returns
+  // 400.002.02 "Bad Request - Invalid PhoneNumber"). The canonical
+  // phone in Bingwa is "+254…", so send the digits-only form here;
+  // the callback still verifies against the stored "+254…" phone.
+  const msisdn = input.payingPhone.replace(/^\+/, "");
   return {
     BusinessShortCode: input.config.shortcode,
     Password: buildStkPassword(input.config.shortcode, input.config.passkey, at),
     Timestamp: requestTimestamp,
     TransactionType: input.config.transactionType,
     Amount: input.amountKes,
-    PartyA: input.payingPhone,
+    PartyA: msisdn,
     // PartyB is the Till that receives the money when one is linked;
     // otherwise the shortcode itself. The STK password is always built
     // from the Store / Head Office shortcode, never from the Till.
     PartyB: input.config.tillNumber ?? input.config.shortcode,
-    PhoneNumber: input.payingPhone,
+    PhoneNumber: msisdn,
     CallBackURL: input.config.callbackUrl,
     AccountReference: input.reference,
     TransactionDesc: `Bingwa order ${input.reference}`,

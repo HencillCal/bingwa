@@ -20,16 +20,23 @@ The existing `studypilot` (Docker, 127.0.0.1:3000) and `mdownloader` nginx sites
 ```bash
 ssh -p 30380 ubuntu@37.187.155.95
 cd ~/bingwa
-git pull                     # source + public assets
-pnpm install --prod --frozen-lockfile   # only when dependencies change
-# from the development machine:
+git pull                     # source (dist/ is gitignored, so it is not pulled)
+# from the development machine: build, then copy the client as a tarball
 #   pnpm build
-#   scp -P 30380 dist/index.js ubuntu@37.187.155.95:~/bingwa/dist/index.js
-#   scp -r -P 30380 dist/public ubuntu@37.187.155.95:~/bingwa/dist/
+#   tar -czf /tmp/public-<sha>.tar.gz -C dist public
+#   scp -P 30380 /tmp/public-<sha>.tar.gz ubuntu@37.187.155.95:/tmp/
+# on the host: back up dist/public + dist/index.js, replace dist/public,
+# then rebuild the server bundle from the pulled source (the VPS
+# node_modules has no vite/esbuild binaries, so build it with npx):
+#   tar -xzf /tmp/public-<sha>.tar.gz -C dist
+#   npx -y esbuild@0.25.5 server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist
+#   sha256sum dist/index.js   # must match the local build exactly
 sudo systemctl restart bingwa
 systemctl status bingwa --lines=0
 curl -sS http://127.0.0.1:3100/api/executor/version
 ```
+
+Current live state (Phase 29, 2026-12-11): executor 0.4.3 / code 20, APK 3,139,302 bytes, sha256 `0110a0844b4f06d65976eb361dcecef5168d8b3794250266e49c438fa8e882b8`; migration 0026 applied (`__drizzle_migrations` 27 rows).
 
 `dist/` is gitignored, so the build is copied to the host rather than built there (the 1 vCPU box should not run `vite build`). The server bundle externalises packages, so `node_modules` must be present — `pnpm install --prod` is enough because `server/_core/vite.ts` loads `vite` and `vite.config.ts` only at runtime, in development.
 

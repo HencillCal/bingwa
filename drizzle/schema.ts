@@ -1,4 +1,4 @@
-import { boolean, int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
+import { boolean, index, int, mysqlEnum, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
@@ -180,11 +180,21 @@ export const ussdPurchases = mysqlTable("ussdPurchases", {
   darajaMerchantRequestId: varchar("darajaMerchantRequestId", { length: 64 }),
   phone: varchar("phone", { length: 32 }).notNull(),
   receipt: varchar("receipt", { length: 64 }),
+  // Phase 28 — buy idempotency: the client sends one UUID per buy tap
+  // and resends it on retry, so a double-tap or a retried request can
+  // never create a second purchase or a second STK push. Null for
+  // purchases created before Phase 28 (the unique index permits
+  // multiple NULLs). The server generates a key when the client sends
+  // none, so old clients keep working.
+  idempotencyKey: varchar("idempotencyKey", { length: 64 }),
   resultDescription: varchar("resultDescription", { length: 255 }),
   paidAt: timestamp("paidAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
-});
+}, table => ({
+  storefrontIdempotencyKeyUnique: uniqueIndex("ussdPurchases_storefrontId_idempotencyKey_unique").on(table.storefrontId, table.idempotencyKey),
+  receiptUnique: uniqueIndex("ussdPurchases_receipt_unique").on(table.receipt),
+}));
 
 // One row per activated time plan (history is kept: a renewal inserts a
 // new ACTIVE row and expires the previous one, so expiry extension is
@@ -220,6 +230,66 @@ export const ussdTokenDebits = mysqlTable("ussdTokenDebits", {
   balanceAfter: int("balanceAfter").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+
+// Phase 28 — Token Wallet 2.0 foundation. The immutable token ledger:
+// every token movement is one append-only row, so a token can never be
+// created, spent or lost without a record. `tokens` is the signed
+// movement (see server/tokenLedger.ts for the per-kind arithmetic:
+// CREDIT/DEBIT/SETTLEMENT move the total, RESERVE/RELEASE move tokens
+// between the available and reserved buckets); `balanceAfter` is the
+// total (available + reserved) after the entry and `reservedAfter` the
+// reserved part, so available = balanceAfter - reservedAfter.
+// `idempotencyKey` is globally unique, so a retried write can never
+// post the same movement twice. There is deliberately no update or
+// delete code path for this table anywhere in the server.
+export const tokenLedgerEntries = mysqlTable("tokenLedgerEntries", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  kind: mysqlEnum("kind", ["CREDIT", "DEBIT", "RESERVE", "RELEASE", "SETTLEMENT", "ADJUSTMENT"]).notNull(),
+  tokens: int("tokens").notNull(),
+  balanceAfter: int("balanceAfter").notNull(),
+  reservedAfter: int("reservedAfter").notNull(),
+  referenceType: varchar("referenceType", { length: 32 }).notNull(),
+  referenceId: varchar("referenceId", { length: 128 }).notNull(),
+  actorUserId: int("actorUserId"),
+  reason: varchar("reason", { length: 255 }),
+  idempotencyKey: varchar("idempotencyKey", { length: 128 }).notNull().unique(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+// Phase 28 — a hold on one token for a claimed-but-undelivered USSD
+// job. The reservation closes the claim race: with one token left, the
+// first claim holds it and the second claim is refused instead of
+// executing a delivery nobody paid for. `expiresAt` is the lease the
+// Phase 2 recovery job will enforce; Phase 1 never releases a
+// reservation on a timer, only on the job's DELIVERED / FAILED /
+// UNKNOWN report. Attempts already PROCESSING when Phase 1 ships have
+// no reservation (never retroactively reserved).
+export const tokenReservations = mysqlTable("tokenReservations", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  attemptKey: varchar("attemptKey", { length: 128 }).notNull().unique(),
+  tokens: int("tokens").default(1).notNull(),
+  status: mysqlEnum("status", ["HELD", "SETTLED", "RELEASED"]).default("HELD").notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+// Phase 28 — raw STK callbacks, stored before parsing so a mis-parsed
+// callback can always be re-examined and re-parsed (the 2026-12-10
+// live failure could not be, because callbacks were parsed and
+// discarded). Inserted best-effort by the callback route; a logging
+// failure must never fail the callback itself.
+export const stkCallbacks = mysqlTable("stkCallbacks", {
+  id: int("id").autoincrement().primaryKey(),
+  checkoutRequestId: varchar("checkoutRequestId", { length: 64 }),
+  merchantRequestId: varchar("merchantRequestId", { length: 64 }),
+  rawPayload: text("rawPayload").notNull(),
+  receivedAt: timestamp("receivedAt").defaultNow().notNull(),
+}, table => ({
+  checkoutRequestIdIdx: index("stkCallbacks_checkoutRequestId_idx").on(table.checkoutRequestId),
+}));
 
 export const c2bCallbacks = mysqlTable("c2bCallbacks", {
   id: int("id").autoincrement().primaryKey(),
@@ -662,6 +732,9 @@ export type UssdPurchase = typeof ussdPurchases.$inferSelect;
 export type UssdSubscription = typeof ussdSubscriptions.$inferSelect;
 export type UssdTokenBalance = typeof ussdTokenBalances.$inferSelect;
 export type UssdTokenDebit = typeof ussdTokenDebits.$inferSelect;
+export type TokenLedgerEntry = typeof tokenLedgerEntries.$inferSelect;
+export type TokenReservation = typeof tokenReservations.$inferSelect;
+export type StkCallback = typeof stkCallbacks.$inferSelect;
 export type Customer = typeof customers.$inferSelect;
 export type ScheduledSale = typeof scheduledSales.$inferSelect;
 export type BulkSmsCampaign = typeof bulkSmsCampaigns.$inferSelect;

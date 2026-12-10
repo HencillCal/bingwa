@@ -12,7 +12,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, recordStkCallbackRaw, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -55,6 +55,11 @@ async function startServer() {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
   });
   app.post("/api/daraja/callback", async (req, res) => {
+    // Phase 28 — store the raw body before parsing, so a mis-parsed
+    // callback can always be re-examined (the 2026-12-10 live failure
+    // could not be). Best-effort: never fail the callback on a
+    // logging error.
+    await recordStkCallbackRaw(req.body);
     const callback = parseDarajaCallback(req.body);
     if (!callback) return res.status(400).json({ ResultCode: 1, ResultDesc: "Invalid Daraja callback." });
     try {

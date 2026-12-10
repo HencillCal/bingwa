@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
@@ -31,6 +31,7 @@ import { createPhase9Runner, DevelopmentNotificationSink, WorkerScheduler } from
 import type { BackgroundJob, JobError, JobKind, JobStore } from "./workers";
 import { LedgerPostingInput } from "./accounting";
 import { createLedgerPostingWithDb, isDuplicateKeyError } from "./ledger";
+import { appendTokenLedgerEntry, getTokenAvailability, getWalletStatementWithDb, recordStkCallbackRawWithDb, releaseReservation, reserveTokensForAttempt, settleReservation } from "./tokenLedger";
 import { hashPassword, verifyPassword } from "./auth/password";
 import { decryptDeviceToken, encryptDeviceToken, hashPasskeyChallenge, hashVerificationCode, verificationCodeMatches } from "./deviceSecurity";
 import { emailCodesConfigured, sendEmail } from "./mailer";
@@ -94,11 +95,16 @@ export async function getUssdAccessForStorefrontWithDb(db: Database, storefrontI
 
 export async function getUssdSubscriptionStatusWithDb(db: Database, storefrontId: number, now = new Date()) {
   const access = await getUssdAccessForStorefrontWithDb(db, storefrontId, now);
+  const availability = await getTokenAvailability(db, storefrontId);
   const purchaseRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.storefrontId, storefrontId)).orderBy(desc(ussdPurchases.createdAt)).limit(20);
   return {
     plans: USSD_PLANS,
     activeSubscription: access.activeSubscription,
     tokenBalance: access.tokenBalance,
+    // Phase 28 — tokens held by reservations for claimed but
+    // undelivered jobs, and what is actually spendable right now.
+    reservedTokens: availability.reserved,
+    availableTokens: availability.available,
     canUseUssd: access.canUseUssd,
     accessReason: access.accessReason,
     purchases: purchaseRows.map(purchase => ({
@@ -124,6 +130,29 @@ export async function getUssdSubscriptionStatus(userId: number) {
   return getUssdSubscriptionStatusWithDb(db, access.storefront.id);
 }
 
+// Phase 28 — read-only wallet statement (the token ledger, newest
+// first) for the seller's own shop. Tenant-scoped through the
+// seller's storefront, like every other seller query.
+export async function getWalletStatement(userId: number, input: { limit?: number; offset?: number } = {}) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getWalletStatementWithDb(db, access.storefront.id, input);
+}
+
+/** Phase 28 — store the raw STK callback body before parsing, so a
+ * mis-parsed callback can always be re-examined. Never throws: a
+ * logging failure must never fail the callback itself. */
+export async function recordStkCallbackRaw(rawBody: unknown) {
+  try {
+    const db = await getDb();
+    if (!db) return;
+    await recordStkCallbackRawWithDb(db, rawBody);
+  } catch (error) {
+    console.error("[Daraja] Storing the raw STK callback failed:", error instanceof Error ? error.message : error);
+  }
+}
+
 type UssdStkPush = (input: { amountKes: number; payingPhone: string; reference: string }) => Promise<{
   merchantRequestId: string | null;
   checkoutRequestId: string | null;
@@ -135,22 +164,59 @@ type UssdStkPush = (input: { amountKes: number; payingPhone: string; reference: 
 export async function buyUssdPlanWithDb(
   db: Database,
   storefrontId: number,
-  input: { planCode: UssdPlanCode; phone: string },
+  input: { planCode: UssdPlanCode; phone: string; idempotencyKey?: string },
   deps: { stkPush?: UssdStkPush; now?: Date } = {},
 ) {
   const plan = ussdPlanByCode(input.planCode);
   if (!plan) throw new Error("Choose a subscription plan or token pack.");
   const payingPhone = normalizeKenyanPhone(input.phone);
-  const inserted = await db.insert(ussdPurchases).values({
-    storefrontId,
-    kind: plan.kind,
-    planCode: plan.code,
-    amountKes: plan.amountKes,
-    tokensGranted: plan.tokensGranted ?? 0,
-    status: "PENDING",
-    phone: payingPhone,
-  });
-  const purchaseId = Number(inserted[0].insertId);
+  // Phase 28 — buy idempotency. The client sends one UUID per buy tap
+  // and resends it on retry; a repeat key returns the original
+  // purchase instead of a second STK push. The server generates a key
+  // when the client sends none, so old clients keep working.
+  const idempotencyKey = (input.idempotencyKey ?? "").trim() || randomUUID();
+  const existingRows = await db.select().from(ussdPurchases).where(and(eq(ussdPurchases.storefrontId, storefrontId), eq(ussdPurchases.idempotencyKey, idempotencyKey))).limit(1);
+  const existing = existingRows.find(row => row.storefrontId === storefrontId && row.idempotencyKey === idempotencyKey);
+  if (existing) {
+    return {
+      purchaseId: existing.id,
+      status: existing.status,
+      checkoutRequestId: existing.darajaCheckoutRequestId,
+      message: existing.status === "PENDING"
+        ? "You will pay using M-Pesa. Confirm on your phone."
+        : existing.resultDescription ?? "M-Pesa payment could not be started.",
+      replayed: true as const,
+    };
+  }
+  let purchaseId: number;
+  try {
+    const inserted = await db.insert(ussdPurchases).values({
+      storefrontId,
+      kind: plan.kind,
+      planCode: plan.code,
+      amountKes: plan.amountKes,
+      tokensGranted: plan.tokensGranted ?? 0,
+      status: "PENDING",
+      phone: payingPhone,
+      idempotencyKey,
+    });
+    purchaseId = Number(inserted[0].insertId);
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    // A concurrent double-tap raced past the lookup: the unique index
+    // stopped the second insert. Return the first purchase, never a
+    // second STK push.
+    const racedRows = await db.select().from(ussdPurchases).where(and(eq(ussdPurchases.storefrontId, storefrontId), eq(ussdPurchases.idempotencyKey, idempotencyKey))).limit(1);
+    const raced = racedRows.find(row => row.storefrontId === storefrontId && row.idempotencyKey === idempotencyKey);
+    if (!raced) throw error;
+    return {
+      purchaseId: raced.id,
+      status: raced.status,
+      checkoutRequestId: raced.darajaCheckoutRequestId,
+      message: "You will pay using M-Pesa. Confirm on your phone.",
+      replayed: true as const,
+    };
+  }
   const reference = `ussd-${purchaseId}`;
   const stkPush: UssdStkPush = deps.stkPush ?? (async args => {
     const config = getDarajaConfig();
@@ -180,7 +246,7 @@ export async function buyUssdPlanWithDb(
   };
 }
 
-export async function buyUssdPlan(userId: number, input: { planCode: UssdPlanCode; phone: string }) {
+export async function buyUssdPlan(userId: number, input: { planCode: UssdPlanCode; phone: string; idempotencyKey?: string }) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -223,40 +289,68 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
   }
   const plan = ussdPlanByCode(purchase.planCode);
   if (!plan) throw new Error("Purchase references an unknown plan.");
-  return db.transaction(async tx => {
-    await tx.update(ussdPurchases).set({
-      status: "PAID",
-      paidAt: now,
-      receipt: callback.receipt,
-      resultDescription: callback.resultDescription.slice(0, 255),
-      darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId,
-    }).where(eq(ussdPurchases.id, purchase.id));
-    if (plan.kind === "TIME") {
-      const currentRows = await tx.select().from(ussdSubscriptions).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE"))).orderBy(desc(ussdSubscriptions.expiresAt)).limit(1);
-      const current = currentRows[0];
-      const currentExpiresAt = current && current.expiresAt.getTime() > now.getTime() ? current.expiresAt : null;
-      const window = computeSubscriptionWindow(plan, now, currentExpiresAt);
-      await tx.update(ussdSubscriptions).set({ status: "EXPIRED" }).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE")));
-      await tx.insert(ussdSubscriptions).values({
-        storefrontId: purchase.storefrontId,
-        planCode: plan.code as "DAILY" | "WEEKLY" | "MONTHLY",
-        ussdPurchaseId: purchase.id,
-        startsAt: window.startsAt,
-        expiresAt: window.expiresAt,
-        status: "ACTIVE",
-      });
-      return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TIME" as const, planCode: plan.code, tokensCredited: 0, startsAt: window.startsAt, expiresAt: window.expiresAt } };
+  // Phase 28 — two callbacks for the same purchase can race past the
+  // DUPLICATE gate above (both read PENDING before either commits).
+  // The unique receipt index and the ledger CREDIT key stop the second
+  // one inside the transaction; re-reading then reports the settled
+  // outcome instead of erroring the callback.
+  try {
+    return await db.transaction(async tx => {
+      await tx.update(ussdPurchases).set({
+        status: "PAID",
+        paidAt: now,
+        receipt: callback.receipt,
+        resultDescription: callback.resultDescription.slice(0, 255),
+        darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId,
+      }).where(eq(ussdPurchases.id, purchase.id));
+      if (plan.kind === "TIME") {
+        const currentRows = await tx.select().from(ussdSubscriptions).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE"))).orderBy(desc(ussdSubscriptions.expiresAt)).limit(1);
+        const current = currentRows[0];
+        const currentExpiresAt = current && current.expiresAt.getTime() > now.getTime() ? current.expiresAt : null;
+        const window = computeSubscriptionWindow(plan, now, currentExpiresAt);
+        await tx.update(ussdSubscriptions).set({ status: "EXPIRED" }).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE")));
+        await tx.insert(ussdSubscriptions).values({
+          storefrontId: purchase.storefrontId,
+          planCode: plan.code as "DAILY" | "WEEKLY" | "MONTHLY",
+          ussdPurchaseId: purchase.id,
+          startsAt: window.startsAt,
+          expiresAt: window.expiresAt,
+          status: "ACTIVE",
+        });
+        return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TIME" as const, planCode: plan.code, tokensCredited: 0, startsAt: window.startsAt, expiresAt: window.expiresAt } };
+      }
+      const tokens = plan.tokensGranted ?? 0;
+      const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, purchase.storefrontId)).limit(1);
+      const balanceRow = balanceRows[0];
+      if (balanceRow) {
+        await tx.update(ussdTokenBalances).set({ balance: Number(balanceRow.balance) + tokens }).where(eq(ussdTokenBalances.id, balanceRow.id));
+      } else {
+        await tx.insert(ussdTokenBalances).values({ storefrontId: purchase.storefrontId, balance: tokens });
+      }
+      // Phase 28 — the ledger CREDIT for this purchase, in the same
+      // transaction as the PAID marking and the balance update, so a
+      // credit can never exist without its purchase row (or vice versa).
+      if (tokens > 0) {
+        await appendTokenLedgerEntry(tx, {
+          storefrontId: purchase.storefrontId,
+          kind: "CREDIT",
+          tokens,
+          referenceType: "PURCHASE",
+          referenceId: String(purchase.id),
+          idempotencyKey: `purchase:${purchase.id}`,
+        });
+      }
+      return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TOKENS" as const, planCode: plan.code, tokensCredited: tokens, startsAt: null, expiresAt: null } };
+    });
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    const settledRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.darajaCheckoutRequestId, callback.checkoutRequestId)).limit(1);
+    const settled = settledRows.find(row => row.darajaCheckoutRequestId === callback.checkoutRequestId);
+    if (settled?.status === "PAID" && settled.receipt === callback.receipt) {
+      return { status: "DUPLICATE" as const, acknowledged: true, purchaseId: settled.id };
     }
-    const tokens = plan.tokensGranted ?? 0;
-    const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, purchase.storefrontId)).limit(1);
-    const balanceRow = balanceRows[0];
-    if (balanceRow) {
-      await tx.update(ussdTokenBalances).set({ balance: Number(balanceRow.balance) + tokens }).where(eq(ussdTokenBalances.id, balanceRow.id));
-    } else {
-      await tx.insert(ussdTokenBalances).values({ storefrontId: purchase.storefrontId, balance: tokens });
-    }
-    return { status: "PAID" as const, acknowledged: true, purchaseId: purchase.id, activated: { kind: "TOKENS" as const, planCode: plan.code, tokensCredited: tokens, startsAt: null, expiresAt: null } };
-  });
+    throw error;
+  }
 }
 
 /**
@@ -267,8 +361,9 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
  */
 export async function debitUssdTokenForAttemptWithDb(db: Database, storefrontId: number, attemptKey: string, now = new Date()) {
   const existingRows = await db.select().from(ussdTokenDebits).where(eq(ussdTokenDebits.attemptKey, attemptKey)).limit(1);
-  if (existingRows[0]) {
-    return { reused: true as const, tokensDebited: existingRows[0].tokensDebited, balanceAfter: existingRows[0].balanceAfter, chargedVia: existingRows[0].tokensDebited > 0 ? "TOKENS" as const : "SUBSCRIPTION" as const };
+  const existing = existingRows.find(row => row.attemptKey === attemptKey);
+  if (existing) {
+    return { reused: true as const, tokensDebited: existing.tokensDebited, balanceAfter: existing.balanceAfter, chargedVia: existing.tokensDebited > 0 ? "TOKENS" as const : "SUBSCRIPTION" as const };
   }
   const access = await getUssdAccessForStorefrontWithDb(db, storefrontId, now);
   const decision = tokenDebitForDelivery({ activeSubscriptionExpiresAt: access.activeSubscription?.expiresAt ?? null, tokenBalance: access.tokenBalance }, now);
@@ -277,14 +372,38 @@ export async function debitUssdTokenForAttemptWithDb(db: Database, storefrontId:
   }
   try {
     return await db.transaction(async tx => {
-      const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, storefrontId)).limit(1);
-      const balanceRow = balanceRows[0];
+      // Phase 28 — row-lock the balance row: two concurrent deliveries
+      // for different attempts must serialize here, not race on a
+      // stale snapshot and debit the same last token twice.
+      const balanceRows = await tx.select().from(ussdTokenBalances).where(eq(ussdTokenBalances.storefrontId, storefrontId)).limit(1).for("update");
+      const balanceRow = balanceRows.find(row => Number(row.storefrontId) === storefrontId);
       if (!balanceRow || Number(balanceRow.balance) < 1) {
         return { reused: false as const, tokensDebited: 0 as const, balanceAfter: Number(balanceRow?.balance ?? 0), chargedVia: "NONE" as const };
       }
       const balanceAfter = Number(balanceRow.balance) - 1;
       await tx.update(ussdTokenBalances).set({ balance: balanceAfter }).where(eq(ussdTokenBalances.id, balanceRow.id));
       await tx.insert(ussdTokenDebits).values({ storefrontId, attemptKey, tokensDebited: 1, balanceAfter });
+      // Phase 28 — the ledger row for this debit, in the same
+      // transaction as the balance update. When the attempt held a
+      // reservation, reportDeviceJob already settled it (a SETTLEMENT
+      // row), so no second ledger row is posted here — one delivery
+      // is never counted twice. When the reservation is still HELD
+      // (the settle call failed or the delivery was reported first),
+      // settle it here so the token is consumed exactly once.
+      const reservationRows = await tx.select().from(tokenReservations).where(eq(tokenReservations.attemptKey, attemptKey)).limit(1);
+      const reservation = reservationRows.find(row => row.attemptKey === attemptKey);
+      if (!reservation) {
+        await appendTokenLedgerEntry(tx, {
+          storefrontId,
+          kind: "DEBIT",
+          tokens: -1,
+          referenceType: "ATTEMPT",
+          referenceId: attemptKey,
+          idempotencyKey: `debit:${attemptKey}`,
+        });
+      } else if (reservation.status === "HELD") {
+        await settleReservation(tx, storefrontId, attemptKey);
+      }
       return { reused: false as const, tokensDebited: 1 as const, balanceAfter, chargedVia: "TOKENS" as const };
     });
   } catch (error) {
@@ -3482,6 +3601,17 @@ export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: numbe
     ));
     if (affectedRowCount(claimed) !== 1) return { job: null, blockedReason: null, ussdAccess };
     await tx.update(orders).set({ status: "FULFILLMENT_PROCESSING", fulfillmentStatus: "PROCESSING" }).where(eq(orders.id, candidate.order.id));
+    // Phase 28 — token-funded jobs hold their token from claim time.
+    // A job covered by an active time subscription never reserves
+    // (its delivery is chargedVia SUBSCRIPTION). If the reservation
+    // fails — another claim just took the last token — throw so this
+    // transaction rolls back and the attempt stays PENDING; the catch
+    // below reports SUBSCRIPTION_REQUIRED instead of executing a
+    // delivery nobody paid for.
+    if (ussdAccess.accessReason === "TOKENS_AVAILABLE") {
+      const reservation = await reserveTokensForAttempt(tx, link.storefrontId, candidate.attempt.attemptKey);
+      if (!reservation.ok) throw new Error("TOKEN_RESERVATION_UNAVAILABLE");
+    }
     const itemRows = await tx.select({ item: orderItems, offer: sellerOffers, product: catalogueProducts })
       .from(orderItems)
       .innerJoin(sellerOffers, eq(orderItems.offerId, sellerOffers.id))
@@ -3535,6 +3665,16 @@ export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: numbe
       blockedReason: null,
       ussdAccess,
     };
+  }).catch((error: unknown) => {
+    // Phase 28 — the reservation failed inside the claim transaction,
+    // which rolled the claim itself back, so the attempt is still
+    // PENDING for the next poll. Report it as "no USSD access" rather
+    // than an error: every spendable token is already held by another
+    // claimed job.
+    if (error instanceof Error && error.message === "TOKEN_RESERVATION_UNAVAILABLE") {
+      return { job: null, blockedReason: "SUBSCRIPTION_REQUIRED" as const, ussdAccess: { ...ussdAccess, canUseUssd: false, accessReason: "SUBSCRIPTION_REQUIRED" as const } };
+    }
+    throw error;
   });
 }
 
@@ -4151,6 +4291,15 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
       await tx.update(fulfillmentAttempts).set({ status: "DELIVERED", providerReference: report.receipt ?? attempt.providerReference, errorMessage: report.message }).where(eq(fulfillmentAttempts.id, attempt.id));
       await tx.update(orders).set({ status: "FULFILLED", fulfillmentStatus: "SUCCESS" }).where(eq(orders.id, order.id));
     });
+    // Phase 28 — consume the reservation this job held (if any), so
+    // the token leaves the wallet exactly once. A settle failure must
+    // never un-deliver the order; the debit below settles a HELD
+    // reservation itself as a backstop.
+    try {
+      await settleReservation(db, attempt.storefrontId, attemptKey);
+    } catch (error) {
+      console.error("[USSD tokens] Reservation settlement failed after delivery:", error instanceof Error ? error.message : error);
+    }
     // Phase 12: one USSD token per delivered execution, unless a time
     // subscription covered it. A debit failure must never un-deliver the
     // order, so it is logged and the delivery still stands.
@@ -4167,6 +4316,15 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
       await tx.update(fulfillmentAttempts).set({ status: "UNKNOWN", errorMessage: report.message ?? "USSD outcome could not be confirmed." }).where(eq(fulfillmentAttempts.id, attempt.id));
       await tx.update(orders).set({ status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN" }).where(eq(orders.id, order.id));
     });
+    // Phase 28 — the outcome is unknown, so the held token goes back:
+    // the seller is never charged for a delivery that did not happen.
+    // A release failure is logged; the Phase 2 recovery job releases
+    // reservations whose lease has expired.
+    try {
+      await releaseReservation(db, attempt.storefrontId, attemptKey);
+    } catch (error) {
+      console.error("[USSD tokens] Reservation release failed after unknown outcome:", error instanceof Error ? error.message : error);
+    }
     return { reused: false as const, status: "UNKNOWN" as const };
   }
 
@@ -4196,6 +4354,14 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
       await tx.update(orders).set({ status: "FAILED", fulfillmentStatus: "FAILED" }).where(eq(orders.id, order.id));
     }
   });
+  // Phase 28 — a failed execution gives its held token back, whether
+  // or not a retry is queued (the retry is a new attempt with its own
+  // reservation when it is claimed).
+  try {
+    await releaseReservation(db, attempt.storefrontId, attemptKey);
+  } catch (error) {
+    console.error("[USSD tokens] Reservation release failed after failure:", error instanceof Error ? error.message : error);
+  }
   return { reused: false as const, status: "FAILED" as const, retried: willRetry };
 }
 

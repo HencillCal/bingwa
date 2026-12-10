@@ -113,6 +113,76 @@
       "when": 1794986241544,
       "tag": "0015_right_tyger_tiger",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0016_noble_import_export",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0017_ussd_token_buying",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0018_customers_scheduler",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0019_bulk_sms",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0020_permissions_advanced_setup",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0021_support_profile",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0022_stored_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0023_executor_app_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1796913061541,
+      "tag": "0024_device_security_admin",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1796913106414,
+      "tag": "0025_token_ledger_reservations",
+      "breakpoints": true
     }
   ]
 }

@@ -15,6 +15,16 @@ const statusTone: Record<string, string> = {
   CANCELLED: "bg-[#f3f5f4] text-[#7b8a85]",
 };
 
+// Phase 28 — wallet history labels for the token ledger.
+const walletKindLabel: Record<string, string> = {
+  CREDIT: "Tokens bought",
+  DEBIT: "Delivery",
+  RESERVE: "Held for delivery",
+  RELEASE: "Hold released",
+  SETTLEMENT: "Delivery settled",
+  ADJUSTMENT: "Adjustment",
+};
+
 export default function SellerSubscription() {
   const auth = useAuth();
   const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
@@ -23,6 +33,13 @@ export default function SellerSubscription() {
   const [pendingPurchaseId, setPendingPurchaseId] = useState<number | null>(null);
   const [buyMessage, setBuyMessage] = useState<string | null>(null);
   const [buyFailed, setBuyFailed] = useState(false);
+  // Phase 28 — the idempotency key for the current buy tap, kept
+  // while the M-Pesa prompt is outstanding and cleared once the
+  // purchase settles. Retrying the same plan+phone after a failed
+  // send reuses the key, so the server replays the original purchase
+  // instead of charging twice.
+  const [buyAttempt, setBuyAttempt] = useState<{ key: string; planCode: PlanCode; phone: string } | null>(null);
+  const [statementLimit, setStatementLimit] = useState(20);
 
   const statusQuery = trpc.seller.subscription.status.useQuery(undefined, {
     enabled: isSeller,
@@ -31,9 +48,13 @@ export default function SellerSubscription() {
     // buy call alone — only a PAID purchase in this query counts.
     refetchInterval: pendingPurchaseId !== null ? 3000 : false,
   });
+  const walletQuery = trpc.seller.subscription.walletStatement.useQuery({ limit: statementLimit }, { enabled: isSeller });
   const buy = trpc.seller.subscription.buy.useMutation({
     onSuccess: result => {
-      if (result.status === "PENDING" && result.checkoutRequestId) {
+      // A PENDING buy starts the poll, with or without a checkout id
+      // yet: a replayed buy (same idempotency key) can arrive before
+      // the first call has stored the checkout id.
+      if (result.status === "PENDING") {
         setBuyFailed(false);
         setPendingPurchaseId(result.purchaseId);
         setBuyMessage("M-Pesa prompt sent. Confirm it on your phone — the plan activates as soon as Safaricom confirms the payment.");
@@ -43,11 +64,15 @@ export default function SellerSubscription() {
         // green because the purchase was never tracked as pending.
         setBuyFailed(result.status === "FAILED");
         setBuyMessage(result.message);
+        setBuyAttempt(null);
       }
     },
     onError: error => {
       setBuyFailed(true);
       setBuyMessage(error.message);
+      // Do not clear the attempt: the next tap retries the same
+      // plan+phone with the same key, so the server replays the
+      // original purchase if it was already created.
     },
   });
 
@@ -61,11 +86,14 @@ export default function SellerSubscription() {
       setBuyFailed(false);
       setBuyMessage("Payment confirmed — your plan is active.");
       setPendingPurchaseId(null);
+      setBuyAttempt(null);
       void statusQuery.refetch();
+      void walletQuery.refetch();
     } else if (pendingPurchase.status === "FAILED" || pendingPurchase.status === "CANCELLED") {
       setBuyFailed(true);
       setBuyMessage(pendingPurchase.resultDescription ?? "The payment did not go through. Nothing was activated — try again.");
       setPendingPurchaseId(null);
+      setBuyAttempt(null);
     }
   }, [pendingPurchase?.status]);
 
@@ -87,7 +115,15 @@ export default function SellerSubscription() {
       return;
     }
     setSelectedPlan(code);
-    buy.mutate({ planCode: code, phone: phone.trim() });
+    // Phase 28 — one UUID per buy tap. Retrying the same plan+phone
+    // reuses the key, so the server replays the original purchase
+    // instead of charging twice.
+    const trimmedPhone = phone.trim();
+    const idempotencyKey = buyAttempt && buyAttempt.planCode === code && buyAttempt.phone === trimmedPhone
+      ? buyAttempt.key
+      : crypto.randomUUID();
+    setBuyAttempt({ key: idempotencyKey, planCode: code, phone: trimmedPhone });
+    buy.mutate({ planCode: code, phone: trimmedPhone, idempotencyKey });
   };
 
   const planCard = (plan: (typeof plans)[number]) => {
@@ -123,6 +159,7 @@ export default function SellerSubscription() {
             <p className="mt-1 text-sm text-[#66736f]">Quick Dial and order fulfilment stay off while you have neither a plan nor tokens.</p>
           </>}
         <p className="mt-3 flex items-center gap-2 text-sm font-semibold"><Coins className="size-4 text-[#31518a]" /> {data.tokenBalance.toLocaleString()} USSD token{data.tokenBalance === 1 ? "" : "s"} remaining</p>
+        {data.reservedTokens > 0 && <p className="mt-1 text-xs text-[#66736f]">{data.reservedTokens.toLocaleString()} token{data.reservedTokens === 1 ? "" : "s"} held for deliveries in progress · {data.availableTokens.toLocaleString()} available to spend</p>}
       </section>
 
       <section className="mt-6">
@@ -171,6 +208,27 @@ export default function SellerSubscription() {
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusTone[purchase.status] ?? "bg-[#f3f5f4] text-[#5d6f68]"}`}>{purchase.status}</span>
             </div>
           </li>)}</ul>}
+      </section>
+
+      <section className="mt-6 overflow-hidden rounded-2xl border border-[#e7ebe8] bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-[#eef1ef] px-5 py-4">
+          <h2 className="text-sm font-bold">Wallet history</h2>
+          <span className="text-xs text-[#8a9791]">{walletQuery.data ? `${walletQuery.data.available.toLocaleString()} available · ${walletQuery.data.reserved.toLocaleString()} held` : ""}</span>
+        </div>
+        {!walletQuery.data
+          ? <p className="px-5 py-12 text-center text-sm text-[#66736f]">Loading wallet history…</p>
+          : walletQuery.data.entries.length === 0
+            ? <p className="px-5 py-12 text-center text-sm text-[#66736f]">No token movements yet. Buying tokens or spending one on a delivery will appear here.</p>
+            : <>
+              <ul className="divide-y divide-[#f0f3f1]">{walletQuery.data.entries.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div>
+                  <p className="text-sm font-semibold">{walletKindLabel[entry.kind] ?? entry.kind}{entry.referenceType === "PURCHASE" ? ` · purchase #${entry.referenceId}` : ""}</p>
+                  <p className="mt-0.5 text-xs text-[#8a9791]">{format(new Date(entry.createdAt), "d MMM yyyy, HH:mm")} · Balance after {entry.balanceAfter.toLocaleString()}</p>
+                </div>
+                <span className={`text-sm font-bold ${entry.tokens > 0 ? "text-[#0f7a37]" : "text-[#b34037]"}`}>{entry.tokens > 0 ? "+" : ""}{entry.tokens.toLocaleString()}</span>
+              </li>)}</ul>
+              {walletQuery.data.hasMore && <div className="border-t border-[#eef1ef] px-5 py-3 text-center"><button type="button" onClick={() => setStatementLimit(limit => limit + 20)} className="text-sm font-bold text-[#128a3e]">Show more</button></div>}
+            </>}
       </section>
     </>}
   </SellerShell>;

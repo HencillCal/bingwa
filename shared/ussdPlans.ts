@@ -89,6 +89,16 @@ export function ussdAccessReason(input: UssdAccessInput, now: Date): UssdAccessR
 }
 
 /**
+ * Phase 28 — tokens a seller can actually spend right now: the stored
+ * balance minus the tokens currently held by reservations for claimed
+ * but undelivered jobs. Never negative, even if the inputs disagree
+ * (a reservation is released, never over-spent).
+ */
+export function availableTokens(tokenBalance: number, reservedTokens: number): number {
+  return Math.max(0, Math.floor(tokenBalance) - Math.max(0, Math.floor(reservedTokens)));
+}
+
+/**
  * How many tokens a DELIVERED USSD execution costs. A time subscription
  * covers executions for free; otherwise exactly one token is debited.
  * Never returns a negative debit, and never debits when there is nothing

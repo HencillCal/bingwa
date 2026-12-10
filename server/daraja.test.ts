@@ -64,6 +64,27 @@ describe("Daraja sandbox adapter", () => {
     expect(parseDarajaCallback({ nope: true })).toBeNull();
   });
 
+  it("re-parses a stored raw callback identically (Phase 28)", () => {
+    // The callback route stores the raw body before parsing, so a
+    // mis-parsed callback can always be re-examined. What is stored
+    // must parse back to exactly the fields the live callback carried
+    // — this is the round-trip the 2026-12-10 failure could not do,
+    // because callbacks were parsed and discarded.
+    const rawBody = { Body: { stkCallback: { MerchantRequestID: "m-1", CheckoutRequestID: "ws_CO_10122026154212939769365617", ResultCode: 0, ResultDesc: "The service request is processed successfully.", CallbackMetadata: { Item: [{ Name: "MpesaReceiptNumber", Value: "QK7X1ABC23" }, { Name: "Amount", Value: 30 }, { Name: "PhoneNumber", Value: 254769365617 }] } } } };
+    const stored = JSON.stringify(rawBody);
+    const first = parseDarajaCallback(rawBody);
+    const reparsed = parseDarajaCallback(JSON.parse(stored));
+    expect(reparsed).toEqual(first);
+    expect(reparsed).toMatchObject({
+      checkoutRequestId: "ws_CO_10122026154212939769365617",
+      merchantRequestId: "m-1",
+      resultCode: 0,
+      receipt: "QK7X1ABC23",
+      amountKes: 30,
+      phone: "254769365617",
+    });
+  });
+
   it("transitions a payment once and treats a duplicate callback as a no-op", async () => {
     const state = { payment: { id: 3, orderId: 8, checkoutRequestId: "checkout-1", state: "PENDING", merchantRequestId: "m" }, order: { id: 8, status: "AWAITING_PAYMENT", totalKes: 99, payingPhone: "+254712345678" } };
     const db = fakeDb(state);

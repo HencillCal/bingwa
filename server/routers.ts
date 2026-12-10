@@ -189,7 +189,16 @@ export const appRouter = router({
       buy: sellerProcedure.input(z.object({
         planCode: z.enum(["DAILY", "WEEKLY", "MONTHLY", "TOKENS_150", "TOKENS_300", "TOKENS_600"]),
         phone: z.string().trim().min(9).max(16),
+        // Phase 28 — one UUID per buy tap, resent on retry so a
+        // double-tap can never double-charge. Optional: the server
+        // generates one when the client sends none.
+        idempotencyKey: z.string().uuid().optional(),
       }).strict()).mutation(({ ctx, input }) => db.buyUssdPlan(ctx.user.id, input)),
+      // Phase 28 — read-only wallet statement (the token ledger).
+      walletStatement: sellerProcedure.input(z.object({
+        limit: z.number().int().min(1).max(100).optional(),
+        offset: z.number().int().min(0).max(10000).optional(),
+      }).optional()).query(({ ctx, input }) => db.getWalletStatement(ctx.user.id, input ?? {})),
     }),
     // Phase 13 — Customers + Job Scheduler (Bingwa Auto APK port).
     // Phone numbers are normalised server-side to +2547xxxxxxxx; search and

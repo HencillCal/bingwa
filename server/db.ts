@@ -2423,6 +2423,16 @@ export async function updateCustomerWithDb(
 export async function backfillCustomersWithDb(db: Database, storefrontId: number): Promise<{ customers: number; purchases: number; totalSpentKes: number }> {
   const orderRows = await db.select().from(orders).where(eq(orders.storefrontId, storefrontId));
   const paidStatuses = ["PAID", "FULFILLMENT_QUEUED", "FULFILLMENT_PROCESSING", "FULFILLED"];
+  // A paid order can also sit in MANUAL_REVIEW (paid, fulfilment
+  // unknown) or FAILED (paid, fulfilment failed): the money was
+  // verified received, so it is still a purchase. The backfill used
+  // to drop those orders and overwrite the totals the payment
+  // callback had recorded, wiping a real buyer back to 0 purchases.
+  // Count any order whose payment transaction verified SUCCESS.
+  const paymentRows = await db.select().from(paymentTransactions);
+  const paidOrderIds = new Set(
+    paymentRows.filter((payment) => payment.state === "SUCCESS").map((payment) => payment.orderId),
+  );
   const byPhone = new Map<string, { count: number; spent: number; lastAt: Date | null }>();
   for (const order of orderRows) {
     const receivingPhone = normalizeKenyanPhoneInput(order.receivingPhone ?? "");
@@ -2434,7 +2444,7 @@ export async function backfillCustomersWithDb(db: Database, storefrontId: number
     }
     if (!receivingPhone) continue;
     const agg = byPhone.get(receivingPhone)!;
-    if (paidStatuses.includes(order.status)) {
+    if (paidStatuses.includes(order.status) || paidOrderIds.has(order.id)) {
       agg.count += 1;
       agg.spent += Number(order.totalKes ?? 0);
       const at = order.createdAt ? new Date(order.createdAt) : null;

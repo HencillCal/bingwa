@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyDarajaCallbackWithDb, markStaleDarajaPaymentsWithDb } from "./db";
-import { buildStkPayload, classifyDarajaResultCode, getDarajaAccessToken, getDarajaConfig, initiateDarajaStkPush, parseDarajaCallback, parseDarajaStkQueryResponse, queryDarajaStkPush } from "./daraja";
+import { buildStkPayload, buildStkReference, classifyDarajaResultCode, getDarajaAccessToken, getDarajaConfig, initiateDarajaStkPush, parseDarajaCallback, parseDarajaStkQueryResponse, queryDarajaStkPush } from "./daraja";
 import { orders, paymentTransactions } from "../drizzle/schema";
 
 function fakeDb(state: { payment: any; order: any }) {
@@ -36,6 +36,24 @@ describe("Daraja sandbox adapter", () => {
     // rejects "+254…" with 400.002.02 "Invalid PhoneNumber".
     expect(payload).toMatchObject({ BusinessShortCode: "174379", Amount: 99, PartyA: "254712345678", PhoneNumber: "254712345678", AccountReference: "MB-ORDER", TransactionType: "CustomerPayBillOnline" });
     expect(payload.Password).not.toContain("pass");
+  });
+
+  it("builds a short STK reference from the order id (Phase 29)", () => {
+    // Daraja allows at most 12 characters for AccountReference; the
+    // 23-character public order id risked prompt failures (1025).
+    expect(buildStkReference(90001)).toBe("MB90001");
+    expect(buildStkReference(7)).toBe("MB7");
+    expect(buildStkReference(90001).length).toBeLessThanOrEqual(12);
+    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", tillNumber: null, passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
+    const payload = buildStkPayload({ config, amountKes: 20, payingPhone: "+254712345678", reference: buildStkReference(90001), at: new Date("2026-01-02T03:04:05Z") });
+    expect(payload.AccountReference).toBe("MB90001");
+    expect(payload.TransactionDesc).toBe("Bingwa MB90001");
+  });
+
+  it("refuses an STK reference longer than Daraja's 12-character maximum", () => {
+    const config = { environment: "sandbox" as const, consumerKey: "key", consumerSecret: "secret", shortcode: "174379", tillNumber: null, passkey: "pass", callbackUrl: "https://example.test/api/daraja/callback", transactionType: "CustomerPayBillOnline" as const };
+    expect(() => buildStkPayload({ config, amountKes: 20, payingPhone: "+254712345678", reference: "MB-3A638D4A6A7443748786" })).toThrow(/at most 12/);
+    expect(() => buildStkPayload({ config, amountKes: 20, payingPhone: "+254712345678", reference: "MB1234567890" })).not.toThrow();
   });
 
   it("performs sandbox OAuth and STK requests through an injected fetch", async () => {

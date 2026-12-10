@@ -33,6 +33,12 @@ export default function SellerSubscription() {
   const [pendingPurchaseId, setPendingPurchaseId] = useState<number | null>(null);
   const [buyMessage, setBuyMessage] = useState<string | null>(null);
   const [buyFailed, setBuyFailed] = useState(false);
+  // Phase 29 — the phone-number field sits below the plan cards, so a
+  // first tap on a plan with an empty number used to look like nothing
+  // happened: the only feedback ("Enter the M-Pesa number…") rendered
+  // below the fold. The buy message now also shows above the plans, and
+  // a tap with no number scrolls to the field, focuses it and marks it.
+  const [phoneError, setPhoneError] = useState(false);
   // Phase 28 — the idempotency key for the current buy tap, kept
   // while the M-Pesa prompt is outstanding and cleared once the
   // purchase settles. Retrying the same plan+phone after a failed
@@ -110,8 +116,18 @@ export default function SellerSubscription() {
   const buyPlan = (code: PlanCode) => {
     setBuyMessage(null);
     setBuyFailed(false);
+    setPhoneError(false);
     if (!phone.trim()) {
-      setBuyMessage("Enter the M-Pesa number to pay from, e.g. 0712345678.");
+      // Phase 29 — never a silent tap: highlight the plan that was
+      // tapped, say so where the seller can see it (above the plans),
+      // and take them to the number field instead of leaving the
+      // message below the fold.
+      setSelectedPlan(code);
+      setBuyFailed(true);
+      setPhoneError(true);
+      setBuyMessage("Enter the M-Pesa number to pay from first, e.g. 0712345678.");
+      document.getElementById("subscription-phone")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      document.getElementById("subscription-phone")?.focus({ preventScroll: true });
       return;
     }
     setSelectedPlan(code);
@@ -153,14 +169,30 @@ export default function SellerSubscription() {
             <p className="mt-2 text-lg font-bold">{active.planCode === "DAILY" ? "Daily plan" : active.planCode === "WEEKLY" ? "Weekly plan" : "Monthly plan"} · active until {format(new Date(active.expiresAt), "EEE d MMM yyyy, HH:mm")}</p>
             <p className="mt-1 text-sm text-[#66736f]">Unlimited USSD until then. Buying another plan extends it from the current expiry — no day is lost.</p>
           </>
-          : <>
-            <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#8a6d1f]">No active subscription</p>
-            <p className="mt-2 text-lg font-bold">USSD automation is paused until you subscribe or hold tokens.</p>
-            <p className="mt-1 text-sm text-[#66736f]">Quick Dial and order fulfilment stay off while you have neither a plan nor tokens.</p>
-          </>}
+          // Phase 29 — the old text said automation was paused whenever
+          // there was no subscription, even with tokens in hand (the
+          // seller held 150 and still read "paused"). Paused means no
+          // subscription AND no tokens to spend — data.canUseUssd is
+          // exactly that test, server-side. With tokens and no plan,
+          // automation is running on tokens.
+          : data.canUseUssd
+            ? <>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">No active subscription</p>
+              <p className="mt-2 text-lg font-bold">USSD automation is running on your tokens.</p>
+              <p className="mt-1 text-sm text-[#66736f]">No time plan, but each delivery uses one token from your balance. Buy a plan for unlimited USSD, or top up tokens below.</p>
+            </>
+            : <>
+              <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#8a6d1f]">No active subscription</p>
+              <p className="mt-2 text-lg font-bold">USSD automation is paused until you subscribe or hold tokens.</p>
+              <p className="mt-1 text-sm text-[#66736f]">Quick Dial and order fulfilment stay off while you have neither a plan nor tokens.</p>
+            </>}
         <p className="mt-3 flex items-center gap-2 text-sm font-semibold"><Coins className="size-4 text-[#31518a]" /> {data.tokenBalance.toLocaleString()} USSD token{data.tokenBalance === 1 ? "" : "s"} remaining</p>
         {data.reservedTokens > 0 && <p className="mt-1 text-xs text-[#66736f]">{data.reservedTokens.toLocaleString()} token{data.reservedTokens === 1 ? "" : "s"} held for deliveries in progress · {data.availableTokens.toLocaleString()} available to spend</p>}
       </section>
+
+      {buyMessage && <p className={`mt-6 flex items-start gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${buyFailed ? "bg-[#fdecea] text-[#b34037]" : "bg-[#eaf6ef] text-[#0f7a37]"}`}>
+        {buyFailed ? <XCircle className="mt-0.5 size-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" />} {buyMessage}
+      </p>}
 
       <section className="mt-6">
         <h2 className="text-lg font-bold">Time-Based Plans · Unlimited USSD</h2>
@@ -176,12 +208,9 @@ export default function SellerSubscription() {
       <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
         <h2 className="text-lg font-bold">Buy with M-Pesa</h2>
         <label className="mt-4 block text-sm font-semibold" htmlFor="subscription-phone">M-Pesa number to pay from</label>
-        <input id="subscription-phone" value={phone} onChange={event => setPhone(event.target.value)} placeholder="0712345678" inputMode="tel" className="mt-2 w-full max-w-sm rounded-xl border border-[#dfe9e2] px-4 py-3 text-sm outline-none focus:border-[#16a34a]" />
+        <input id="subscription-phone" value={phone} onChange={event => { setPhone(event.target.value); if (phoneError) setPhoneError(false); }} placeholder="0712345678" inputMode="tel" aria-invalid={phoneError} className={`mt-2 w-full max-w-sm rounded-xl border px-4 py-3 text-sm outline-none focus:border-[#16a34a] ${phoneError ? "border-[#b34037] bg-[#fff7f5]" : "border-[#dfe9e2]"}`} />
         <p className="mt-2 text-xs text-[#8a9791]">Tap a plan above to send the M-Pesa prompt to this number. The price is set by the server — the plan you tap is the plan you pay for.</p>
         {pendingPurchaseId !== null && <p className="mt-3 flex items-center gap-2 rounded-xl bg-[#fff7df] px-4 py-3 text-sm font-semibold text-[#80651f]"><Smartphone className="size-4" /> Waiting for M-Pesa confirmation… do not close this page.</p>}
-        {buyMessage && <p className={`mt-3 flex items-start gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${buyFailed ? "bg-[#fdecea] text-[#b34037]" : "bg-[#eaf6ef] text-[#0f7a37]"}`}>
-          {buyFailed ? <XCircle className="mt-0.5 size-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 size-4 shrink-0" />} {buyMessage}
-        </p>}
         <ol className="mt-5 grid gap-2 text-sm text-[#66736f] sm:grid-cols-4">
           <li><span className="font-bold text-[#1b2a26]">1 · Tap Buy</span><br />Pick a plan or token pack.</li>
           <li><span className="font-bold text-[#1b2a26]">2 · Pay</span><br />You will pay using M-Pesa.</li>

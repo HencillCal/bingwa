@@ -84,6 +84,9 @@ class MainActivity : Activity() {
     private var lineResultOk = false
     private var consoleResult: String? = null
     private var consoleResultOk = false
+    // Phase 29 — every USSD screen seen during the last console dial, in
+    // order, so the seller can read each menu the network showed.
+    private var consoleTranscript: List<String> = emptyList()
     private var profileMessage: String? = null
     private var profileMessageOk = false
     private var plans: List<SellerPlan> = emptyList()
@@ -271,7 +274,10 @@ class MainActivity : Activity() {
         drawerPanel.addView(header)
         drawerPanel.addView(Ui.divider(this))
 
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+        }
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, dp(18)) }
         list.addView(sectionLabel("Modules"))
         list.addView(drawerItem("Home", "home", Ui.GREEN))
@@ -425,7 +431,36 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(10), dp(16), dp(28))
             build()
         }
-        return ScrollView(this).apply { addView(box) }
+        // Phase 29 — sellers could not tell these pages scrolled: the
+        // scrollbar faded out and nothing hinted at more below. Keep the
+        // scrollbar visible and show a "Scroll for more" pill while the
+        // page is at the top with more below it; it hides once the
+        // seller starts scrolling.
+        val scroll = ScrollView(this).apply {
+            addView(box)
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+        }
+        val hint = Ui.text(this, "↓  Scroll for more", 11.5f, Ui.MUTED, bold = true).apply {
+            background = Ui.rounded(this@MainActivity, Ui.CARD_ALT, 999, Ui.BORDER)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            visibility = View.GONE
+            isClickable = false
+        }
+        val frame = FrameLayout(this).apply {
+            addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(12)
+            })
+        }
+        scroll.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            hint.visibility = if (scroll.canScrollVertically(1) && scrollY <= dp(8)) View.VISIBLE else View.GONE
+        }
+        scroll.post {
+            hint.visibility = if (scroll.canScrollVertically(1)) View.VISIBLE else View.GONE
+        }
+        return frame
     }
 
     // ----------------------------------------------------------------- home
@@ -597,16 +632,50 @@ class MainActivity : Activity() {
         card.addView(stats, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(14)
         })
-        // Phase 12: subscription/token state as last reported by the server.
+        // Phase 29 — tokens are the seller's balance: show them big and
+        // tappable, instead of a small grey line. The server sends the
+        // available-vs-held split with the device status, so the card
+        // shows what is spendable right now and what is held by jobs
+        // still running.
         snapshot?.ussdAccess?.let { access ->
-            card.addView(Ui.text(
+            val tokenCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Ui.rounded(this@MainActivity, Ui.CARD_ALT, 16, if (access.canUseUssd) Ui.GREEN else Ui.DANGER)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                isClickable = true
+                setOnClickListener { show("web:/seller/subscription") }
+            }
+            val tokenRow = Ui.row(this)
+            tokenRow.addView(Ui.text(
                 this,
-                if (!access.canUseUssd) "Subscription required — USSD is paused"
-                else if (access.activeSubscriptionExpiresAt != null) "Subscription active · ${access.tokenBalance} tokens in balance"
-                else "${access.tokenBalance} tokens in balance",
-                12f,
-                if (!access.canUseUssd) Ui.DANGER else Ui.MUTED,
-            ).apply { setPadding(0, dp(10), 0, 0) })
+                access.tokenBalance.toString(),
+                30f,
+                if (access.canUseUssd) Ui.GREEN else Ui.DANGER,
+                bold = true,
+            ))
+            val tokenLabel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            tokenLabel.addView(Ui.text(this, "USSD tokens", 13f, Ui.TEXT, bold = true))
+            tokenLabel.addView(Ui.text(
+                this,
+                if (access.activeSubscriptionExpiresAt != null) "Subscription active"
+                else if (access.canUseUssd) "in balance · ${access.availableTokens} available" + if (access.reservedTokens > 0) " · ${access.reservedTokens} held" else ""
+                else "USSD is paused",
+                11.5f,
+                Ui.MUTED,
+            ))
+            tokenRow.addView(tokenLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) })
+            tokenRow.addView(Ui.text(this, "›", 20f, Ui.MUTED))
+            tokenCard.addView(tokenRow)
+            tokenCard.addView(Ui.text(
+                this,
+                if (access.canUseUssd) "1 token = 1 USSD execution. Tap for available vs held, and to buy more."
+                else "Subscribe or buy tokens to sell again. Tap to open Subscription.",
+                11.5f,
+                Ui.MUTED,
+            ).apply { setPadding(0, dp(8), 0, 0) })
+            card.addView(tokenCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(14)
+            })
         }
         val footer = Ui.row(this)
         val detail = when {
@@ -1158,6 +1227,9 @@ class MainActivity : Activity() {
         val message = when (result) {
             is UssdResult.Success -> result.message
             is UssdResult.Failure -> result.message
+            // A menu is a reply the number reader did not expect: show
+            // the screen so the seller can see where the code stopped.
+            is UssdResult.Menu -> result.message
             is UssdResult.Unknown -> result.message
         }
         val number = PhoneNumbers.find(message)
@@ -1243,17 +1315,9 @@ class MainActivity : Activity() {
                     prefs.edit().putString(KEY_CONSOLE_CODE, code).apply()
                     consoleResult = "Dialling $code…"
                     consoleResultOk = true
+                    consoleTranscript = emptyList()
                     renderConsole()
-                    runOnSelectedLine(code) { result ->
-                        val message = when (result) {
-                            is UssdResult.Success -> result.message
-                            is UssdResult.Failure -> result.message
-                            is UssdResult.Unknown -> result.message
-                        }
-                        consoleResultOk = result is UssdResult.Success
-                        consoleResult = message
-                        if (screen == "console") renderConsole()
-                    }
+                    runOnSelectedLine(code) { result -> handleConsoleResult(result) }
                 }
             }, buttonParams())
             addView(card)
@@ -1281,11 +1345,77 @@ class MainActivity : Activity() {
                 addView(output)
             }
 
+            // Phase 29 — every screen the network showed during the dial,
+            // in order. When a chained code fails, the screen it stopped
+            // on is here instead of being lost.
+            if (consoleTranscript.isNotEmpty()) {
+                addView(Ui.sectionLabel(this@MainActivity, "Screens seen"))
+                consoleTranscript.forEachIndexed { index, screenText ->
+                    val screenCard = Ui.card(this@MainActivity)
+                    screenCard.addView(Ui.text(this@MainActivity, "Screen ${index + 1}", 11f, Ui.MUTED, bold = true))
+                    screenCard.addView(Ui.text(this@MainActivity, screenText, 12.5f, Ui.TEXT, mono = true).apply {
+                        setPadding(0, dp(6), 0, 0)
+                    })
+                    addView(screenCard, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(8) })
+                }
+            }
+
+            // Phase 29 — *180# menu test. The 250MB 24Hrs offer dials
+            // *180*5*2*<number>*2*1#, and on 2026-12-11 the network
+            // answered "Invalid choice" — Safaricom moves menu items, so
+            // the steps in a saved code can go stale. This dials *180#
+            // on its own (it buys nothing) and shows the real top menu
+            // above, so the seller can read the current options. Walk it
+            // by hand once as well: dial *180#, write down the number for
+            // the data/bundle list, then for "buy for another number",
+            // then for the 250MB 24Hrs bundle, then for the payment /
+            // confirm step — and compare those numbers with 5 → 2 →
+            // number → 2 → 1. If any differ, the offer's USSD code needs
+            // the new numbers, not a guess.
+            addView(Ui.sectionLabel(this@MainActivity, "Check the *180# menu"))
+            val menuCard = Ui.card(this@MainActivity)
+            menuCard.addView(Ui.text(this@MainActivity, "Is the offer's menu path still right?", 15f, Ui.TEXT, bold = true))
+            menuCard.addView(Ui.text(
+                this@MainActivity,
+                "Dials *180# and shows the real menu. It buys nothing — it only reads the screen, so you can check the steps a saved offer dials.",
+                12.5f,
+                Ui.MUTED,
+            ))
+            menuCard.addView(Ui.action(this@MainActivity, "Show the *180# menu", Ui.CARD_ALT, Ui.TEXT).apply {
+                setOnClickListener {
+                    consoleResult = "Dialling *180#…"
+                    consoleResultOk = true
+                    consoleTranscript = emptyList()
+                    renderConsole()
+                    runOnSelectedLine("*180#") { result -> handleConsoleResult(result) }
+                }
+            }, buttonParams())
+            addView(menuCard)
+
             addView(Ui.text(this@MainActivity, "Examples: *100#, *100*4*1*1#. Only run codes your carrier supports.", 11f, Ui.MUTED).apply {
                 setPadding(dp(4), dp(14), dp(4), 0)
             })
         })
         updateHeader()
+    }
+
+    /** One place for console results: keeps the transcript of every screen the dial showed. */
+    private fun handleConsoleResult(result: UssdResult) {
+        val message = when (result) {
+            is UssdResult.Success -> result.message
+            is UssdResult.Failure -> result.message
+            // A menu is a successful read in the console: the seller
+            // asked to see the screen, and here it is.
+            is UssdResult.Menu -> result.message
+            is UssdResult.Unknown -> result.message
+        }
+        // Showing a menu counts as a read, not an error, in test mode.
+        consoleResultOk = result is UssdResult.Success || result is UssdResult.Menu
+        consoleResult = message
+        consoleTranscript = UssdAccessibilityService.lastTranscript
+        if (screen == "console") renderConsole()
     }
 
     // -------------------------------------------------------------- profile
@@ -2077,6 +2207,17 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Opens a tel:/mailto:/sms:/whatsapp: (or wa.me) link outside the WebView. */
+    private fun openExternalLink(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (error: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "No app on this phone can open this link.", Toast.LENGTH_LONG).show()
+        } catch (error: Exception) {
+            Toast.makeText(this, "Could not open this link.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun refreshStatus() {
         if (refreshing) return
         if (!api.isConfigured) {
@@ -2186,6 +2327,28 @@ class MainActivity : Activity() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     overlay.visibility = View.GONE
                     syncWebRoute(url)
+                }
+
+                /**
+                 * Phase 29 — the website's call / email / WhatsApp links
+                 * are not web pages: left to the WebView they fail with
+                 * "Webpage not available / net::ERR_UNKNOWN_URL_SCHEME"
+                 * (seen live for mailto:info@hencill.com,
+                 * tel:+254769365617 and the whatsapp:// link the wa.me
+                 * redirect lands on). Hand them to Android instead, so
+                 * the dialler, mail app or WhatsApp opens; wa.me https
+                 * links are caught here too, before the redirect. A
+                 * toast says so when no app on the phone can open one.
+                 */
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val url = request?.url ?: return false
+                    val scheme = url.scheme?.lowercase(Locale.ROOT).orEmpty()
+                    val host = url.host?.lowercase(Locale.ROOT).orEmpty()
+                    val isExternalLink = scheme in EXTERNAL_LINK_SCHEMES ||
+                        ((scheme == "http" || scheme == "https") && host == "wa.me")
+                    if (!isExternalLink) return false
+                    openExternalLink(url.toString())
+                    return true
                 }
 
                 override fun onReceivedError(
@@ -2478,8 +2641,11 @@ class MainActivity : Activity() {
             }
             contactsSyncing = false
             outcome.onSuccess { result ->
-                contactsSyncMessage = "Synced ${result.totalReceived} contacts: ${result.created} new customers, ${result.updatedNames} names filled in" +
-                    if (result.skippedInvalid > 0) ", ${result.skippedInvalid} skipped (not a Kenyan mobile)." else "."
+                // Phase 29 — syncing contacts only fills in names for
+                // customers who already bought something; it never adds
+                // phone-book contacts as customers, so say so plainly.
+                contactsSyncMessage = "Checked ${result.totalReceived} contacts: ${result.updatedNames} names filled in for your customers. No new customers were added." +
+                    if (result.skippedInvalid > 0) " ${result.skippedInvalid} skipped (not a Kenyan mobile)." else ""
                 contactsSyncMessageOk = true
             }.onFailure {
                 contactsSyncMessage = it.message ?: "Contacts sync failed."
@@ -2574,6 +2740,8 @@ class MainActivity : Activity() {
     companion object {
         /** Session cookie issued by `POST /api/auth/login` (shared/const.ts). */
         private const val SESSION_COOKIE = "webdev_app_session"
+        /** Link schemes the WebView must never try to load as a page — Android opens them instead. */
+        private val EXTERNAL_LINK_SCHEMES = setOf("tel", "mailto", "sms", "smsto", "whatsapp")
         private const val REQUEST_PERMISSIONS = 7
         private const val REQUEST_DEVICE_AUTH = 8
         private const val KEY_READ_CODE = "read_number_code"

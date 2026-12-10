@@ -179,6 +179,19 @@ export const appRouter = router({
         page: z.number().int().min(1).max(1000).optional(),
         pageSize: z.number().int().min(1).max(50).optional(),
       }).optional()).query(({ ctx, input }) => db.listSellerTransactions(ctx.user.id, input ?? {})),
+      // Phase 29 — manual-review resolution. `get` is what the public
+      // track-order view uses to show the seller their own resolve
+      // actions (the executor opens that view in a WebView); it throws
+      // for any order outside the seller's shop.
+      get: sellerProcedure.input(z.object({
+        reference: z.string().trim().min(8).max(48),
+      })).query(({ ctx, input }) => db.getSellerOrderForResolution(ctx.user.id, input.reference)),
+      retryManualReview: sellerProcedure.input(z.object({
+        orderId: z.number().int().positive(),
+      }).strict()).mutation(({ ctx, input }) => db.retryManualReviewOrder(ctx.user.id, input.orderId)),
+      markDelivered: sellerProcedure.input(z.object({
+        orderId: z.number().int().positive(),
+      }).strict()).mutation(({ ctx, input }) => db.markOrderDelivered(ctx.user.id, input.orderId)),
     }),
     // Phase 12 — Buying Tokens / Subscriptions. The browser sends only a
     // plan code and a phone number; the price is looked up server-side
@@ -207,6 +220,9 @@ export const appRouter = router({
       list: sellerProcedure.input(z.object({
         search: z.string().trim().max(120).optional(),
         status: z.enum(["ALL", "ACTIVE", "AUTO_OFF", "BLACKLISTED"]).optional(),
+        // Phase 29 — Purchased filter: true shows buyers only, false
+        // shows rows with no purchases yet.
+        purchased: z.boolean().optional(),
       }).optional()).query(({ ctx, input }) => db.listCustomers(ctx.user.id, input ?? {})),
       update: sellerProcedure.input(z.object({
         customerId: z.number().int().positive(),

@@ -82,6 +82,22 @@ export function buildStkPassword(shortcode: string, passkey: string, at = new Da
   return Buffer.from(`${shortcode}${passkey}${timestamp(at)}`).toString("base64");
 }
 
+/**
+ * Phase 29 — the M-Pesa AccountReference for a shop order. Daraja
+ * allows at most 12 characters; the 23-character public order id
+ * (MB- + 20 hex chars) risked prompt failures (ResultCode 1025), so
+ * the STK reference is the short stable `MB<orderId>` form instead
+ * (e.g. MB90001). Callbacks and reconciliation match by
+ * checkoutRequestId, never by this reference, so nothing else depends
+ * on its value.
+ */
+export function buildStkReference(orderId: number): string {
+  return `MB${Math.trunc(orderId)}`;
+}
+
+/** Daraja's documented maximum length for AccountReference. */
+export const MAX_STK_REFERENCE_LENGTH = 12;
+
 export function buildStkPayload(input: {
   config: DarajaConfig;
   amountKes: number;
@@ -89,6 +105,9 @@ export function buildStkPayload(input: {
   reference: string;
   at?: Date;
 }) {
+  if (input.reference.length > MAX_STK_REFERENCE_LENGTH) {
+    throw new Error(`STK AccountReference must be at most ${MAX_STK_REFERENCE_LENGTH} characters (got ${input.reference.length}).`);
+  }
   const at = input.at ?? new Date();
   const requestTimestamp = timestamp(at);
   // Daraja rejects a leading "+" on the MSISDN (production returns
@@ -110,7 +129,7 @@ export function buildStkPayload(input: {
     PhoneNumber: msisdn,
     CallBackURL: input.config.callbackUrl,
     AccountReference: input.reference,
-    TransactionDesc: `Bingwa order ${input.reference}`,
+    TransactionDesc: `Bingwa ${input.reference}`,
   };
 }
 

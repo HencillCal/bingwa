@@ -394,6 +394,12 @@ export const orders = mysqlTable("orders", {
   totalKes: int("totalKes").notNull(),
   status: mysqlEnum("status", ["CREATED", "AWAITING_PAYMENT", "PAID", "FULFILLMENT_QUEUED", "FULFILLMENT_PROCESSING", "FULFILLED", "FAILED", "CANCELLED", "REFUND_PENDING", "REFUNDED", "MANUAL_REVIEW"]).default("CREATED").notNull(),
   fulfillmentStatus: mysqlEnum("fulfillmentStatus", ["NOT_STARTED", "QUEUED", "PROCESSING", "SUBMITTED", "SUCCESS", "FAILED", "UNKNOWN", "MANUAL_REVIEW"]).default("NOT_STARTED").notNull(),
+  // Phase 29 — manual-review resolution. When the seller marks an order
+  // delivered by hand (they confirmed the bundle reached the customer
+  // themselves), who did it and when, so the decision is auditable.
+  // Null for every order that was delivered by the executor.
+  manualDeliveredByUserId: int("manualDeliveredByUserId"),
+  manualDeliveredAt: timestamp("manualDeliveredAt"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -458,8 +464,9 @@ export const fulfillmentAttempts = mysqlTable("fulfillmentAttempts", {
 // the canonical `+254…` phone (shared/phones.ts) so a customer joins
 // their orders by phone. Totals only ever grow from verified paid
 // orders (server/db.ts recordCustomerPurchaseWithDb); a row is created
-// with zero totals when a customer first appears on an order or in a
-// contacts sync. AUTO_OFF means the seller paused automation for this
+// with zero totals when a customer first appears on an order. Phase 29
+// — a contacts sync never creates a row; it only fills in a missing
+// name for a customer who already exists. AUTO_OFF means the seller paused automation for this
 // customer (they are still listed, just not scheduled/sent to); a
 // BLACKLISTED customer is excluded from scheduled sales and, later,
 // bulk SMS. `source` records where the row first came from.
@@ -567,7 +574,11 @@ export const bulkSmsRecipients = mysqlTable("bulkSmsRecipients", {
 export const sellerAutoSms = mysqlTable("sellerAutoSms", {
   id: int("id").autoincrement().primaryKey(),
   storefrontId: int("storefrontId").notNull(),
-  kind: mysqlEnum("kind", ["WELCOME", "CONFIRMATION"]).notNull(),
+  // Phase 29 — CHECKING is the honest "we're checking your order"
+  // message sent when the executor reports UNKNOWN. It is a separate
+  // kind from CONFIRMATION so the once-per-order delivery-confirmation
+  // guard is never consumed by the checking message.
+  kind: mysqlEnum("kind", ["WELCOME", "CONFIRMATION", "CHECKING"]).notNull(),
   targetKey: varchar("targetKey", { length: 64 }).notNull(),
   campaignId: int("campaignId").notNull(),
   phone: varchar("phone", { length: 16 }).notNull(),

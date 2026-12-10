@@ -58,12 +58,18 @@ data class UssdAccessState(
     val canUseUssd: Boolean,
     val tokenBalance: Int,
     val activeSubscriptionExpiresAt: String?,
+    // Phase 29 — tokens held by reservations for claimed but undelivered
+    // jobs, and what is actually spendable right now.
+    val reservedTokens: Int,
+    val availableTokens: Int,
 ) {
     companion object {
         fun fromJson(json: JSONObject): UssdAccessState = UssdAccessState(
             canUseUssd = json.optBoolean("canUseUssd", false),
             tokenBalance = json.optInt("tokenBalance", 0),
             activeSubscriptionExpiresAt = json.optJSONObject("activeSubscription")?.optString("expiresAt")?.takeIf { it.isNotBlank() && it != "null" },
+            reservedTokens = json.optInt("reservedTokens", 0),
+            availableTokens = json.optInt("availableTokens", json.optInt("tokenBalance", 0)),
         )
     }
 }

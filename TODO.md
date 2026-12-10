@@ -236,3 +236,20 @@ Advance only after the current phase is completed and the user explicitly says `
 - [ ] Apply migration 0025 to live TiDB by raw SQL (after the journal reconciliation), with the receipt-duplicate pre-check first: no two PAID purchases may share a non-null receipt.
 - [ ] Run the backfill: `node scripts/backfill-token-ledger.mjs` (dry run) — 0 blocked — then `node scripts/backfill-token-ledger.mjs --apply`. Do not deploy Phase 28 code before the opening rows exist.
 - [ ] Prove live: a sandbox STK buy credits exactly once and appears in the wallet statement; a double-tap buy charges once; a duplicate callback is a no-op; a claimed job with one token left refuses the second claim. Then the first real production STK buy crediting exactly once end-to-end (still uncredited from 2026-12-10, pending Osijo confirming PIN entry / the M-Pesa receipt code).
+
+## Phase 29 — Live fulfilment failures: honest confirmations, manual review, executor 0.4.3 (2026-12-11)
+
+- [x] Confirmation SMS only on DELIVERED (once per order, `globalAutoConfirmationSms`-gated); on UNKNOWN the customer gets an honest checking SMS (new `CHECKING` kind, own guard) that never claims delivery. Advanced Setup hint, Support FAQ and `shared/offers.ts` comment say delivery-only.
+- [x] USSD diagnostics: interim dialogs ("USSD code running…", "please wait", …) never complete a run; menu rejection reports FAILED with the full dialog text and dismisses the session cleanly; USSD-console test mode prints every screen seen plus a "Show the *180# menu" button. The exact failing screen is surfaced in the seller Orders page and track-order seller box ("What the phone saw:", latest attempt) and the device status carries available vs held tokens.
+- [x] Manual-review resolution: seller endpoints + UI (Orders page, track-order view) for "Retry fulfilment" (fresh attempt, new reservation, never re-charges the customer) and "Mark as delivered" (records who/when, no token charge). Both require MANUAL_REVIEW/FAILED + a SUCCESS payment. No refunds built — the money sits in the Till, and the UI says so.
+- [x] Customers = purchasers only: contacts sync enriches names on existing customers only, never creates rows, never queues a welcome SMS; Purchased / No purchases yet filter chips + badge; "Sync Contacts" relabelled "Refresh names from phone". The 2,000 existing zero-purchase rows were NOT deleted.
+- [x] Subscription buy buttons give visible feedback under the banner (tap with an empty phone field highlights the card, scrolls to and focuses the phone field); paused banner branches on the server's `canUseUssd`.
+- [x] Native token card (big number, available vs held, tap → Subscription), permanent scroll indicators on native screens, WebView scheme interceptor (tel:/mailto:/sms:/whatsapp:/wa.me → ACTION_VIEW intents, toast if unhandled). Support email opens Gmail compose over https.
+- [x] STK AccountReference shortened to `MB<orderId>` (Daraja max 12 chars) with a length guard in `buildStkPayload`; TransactionDesc shortened to `Bingwa MB<orderId>`.
+- [x] Track-order copy is per-state; leaked internal fragment removed; green check icon only for delivered orders.
+- [x] Executor bumped to 0.4.3 / versionCode 20. Migration `0026` generated (manual-delivery audit fields, `sellerAutoSms.kind` CHECKING) with journal + snapshot updated.
+- [ ] Apply migration 0026 to live TiDB on deploy.
+- [ ] Build executor 0.4.3 on the VPS, publish `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME=0.4.3` / `EXECUTOR_VERSION_CODE=20` in the VPS `.env`, restart, verify `/api/executor/version` returns 0.4.3/20 and the public download bytes match; phone on 0.4.2 must show the update notice.
+- [ ] Osijo walks the `*180#` menu once on the phone (executor USSD console → "Show the *180# menu", then by hand) and confirms 5→2→number→2→1 for the 250MB 24Hrs offer (open decision 27).
+- [ ] Live retest with a real small purchase: pay, confirm the customer gets the checking SMS (not a delivery claim) while fulfilment is unknown, and the delivery confirmation only after DELIVERED.
+- [ ] Ask Osijo whether to delete the 2,000 zero-purchase Customers rows.

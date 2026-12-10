@@ -29,12 +29,15 @@ export default function SellerCustomers() {
   const isSeller = auth.user?.role === "seller" || auth.user?.role === "admin";
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<StatusFilter>("ALL");
+  // Phase 29 — Purchased filter: undefined shows everyone, true shows
+  // buyers only, false shows rows with no purchases yet.
+  const [purchased, setPurchased] = useState<boolean | undefined>(undefined);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [nameDraft, setNameDraft] = useState("");
 
-  const customersQuery = trpc.seller.customers.list.useQuery({ search: search || undefined, status }, { enabled: isSeller });
+  const customersQuery = trpc.seller.customers.list.useQuery({ search: search || undefined, status, purchased }, { enabled: isSeller });
   const utils = trpc.useUtils();
 
   const updateMutation = trpc.seller.customers.update.useMutation({
@@ -50,7 +53,7 @@ export default function SellerCustomers() {
   });
   const syncMutation = trpc.seller.customers.requestContactsSync.useMutation({
     onSuccess: result => {
-      setNotice(`Sync requested. Your executor phone will read its contacts and send them here on its next check-in (about 15 seconds). Last synced: ${result.lastSyncedAt ? format(new Date(result.lastSyncedAt), "d MMM yyyy, HH:mm") : "never"}.`);
+      setNotice(`Names refresh requested. Your executor phone will read its contacts and send them here on its next check-in (about 15 seconds). Only a missing name for a customer who has already bought is filled in — no new customers are added from the phone book. Last refreshed: ${result.lastSyncedAt ? format(new Date(result.lastSyncedAt), "d MMM yyyy, HH:mm") : "never"}.`);
       utils.seller.customers.list.invalidate();
     },
     onError: err => setError(err.message),
@@ -63,6 +66,7 @@ export default function SellerCustomers() {
   const data = customersQuery.data;
   const customers = data?.customers ?? [];
   const counts = data?.counts ?? { ALL: 0, ACTIVE: 0, AUTO_OFF: 0, BLACKLISTED: 0 };
+  const purchaseCounts = data?.purchaseCounts ?? { purchased: 0, neverPurchased: 0 };
   const lastSyncedAt = data?.contactsSync.lastSyncedAt ? new Date(data.contactsSync.lastSyncedAt) : null;
   const syncRequested = Boolean(data?.contactsSync.requestedAt) && !lastSyncedAt;
 
@@ -72,7 +76,7 @@ export default function SellerCustomers() {
     updateMutation.mutate({ customerId, status: next });
   };
 
-  return <SellerShell title="Customers" subtitle="Every customer number is saved automatically when they purchase a plan. Blacklisted customers are excluded from scheduled sales.">
+  return <SellerShell title="Customers" subtitle="Only buyers appear here — every customer number is saved automatically when they purchase a plan. Blacklisted customers are excluded from scheduled sales.">
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <Link href="/seller/scheduler" className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e]">
         <CalendarClock className="size-4" /> Schedule a sale
@@ -82,8 +86,9 @@ export default function SellerCustomers() {
         className="inline-flex h-10 items-center rounded-lg border border-[#dfe6e1] bg-white px-4 text-sm font-semibold text-[#1b2a26] hover:bg-[#f3f5f4] disabled:opacity-60"
         disabled={syncMutation.isPending}
         onClick={() => syncMutation.mutate()}
+        title="Ask the executor phone to send its contacts. Only a missing name for a customer who has already bought is filled in — the phone book is never imported into this list."
       >
-        {syncMutation.isPending ? "Requesting sync…" : "Sync Contacts"}
+        {syncMutation.isPending ? "Requesting refresh…" : "Refresh names from phone"}
       </button>
       <button
         type="button"
@@ -94,7 +99,7 @@ export default function SellerCustomers() {
         {backfillMutation.isPending ? "Backfilling…" : "Backfill from orders"}
       </button>
       <span className="text-xs text-[#8a9791]">
-        {lastSyncedAt ? `Contacts last synced ${format(lastSyncedAt, "d MMM yyyy, HH:mm")}` : syncRequested ? "Contacts sync requested — waiting for your executor phone" : "Contacts never synced"}
+        {lastSyncedAt ? `Contact names last refreshed ${format(lastSyncedAt, "d MMM yyyy, HH:mm")}` : syncRequested ? "Names refresh requested — waiting for your executor phone" : "Contact names never refreshed"}
       </span>
     </div>
 
@@ -121,6 +126,22 @@ export default function SellerCustomers() {
               className={`h-9 rounded-full px-3 text-xs font-bold ${status === filter ? "bg-[#1b2a26] text-white" : "bg-[#f3f5f4] text-[#5d6f68] hover:bg-[#e7ebe8]"}`}
             >
               {statusLabels[filter]} ({counts[filter]})
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {([
+            { key: "ALL_CUSTOMERS", label: "All customers", count: counts.ALL, value: undefined },
+            { key: "PURCHASED", label: "Purchased", count: purchaseCounts.purchased, value: true },
+            { key: "NO_PURCHASE", label: "No purchases yet", count: purchaseCounts.neverPurchased, value: false },
+          ] as const).map(filter => (
+            <button
+              key={filter.key}
+              type="button"
+              onClick={() => setPurchased(filter.value)}
+              className={`h-9 rounded-full px-3 text-xs font-bold ${purchased === filter.value ? "bg-[#128a3e] text-white" : "bg-[#f3f5f4] text-[#5d6f68] hover:bg-[#e7ebe8]"}`}
+            >
+              {filter.label} ({filter.count})
             </button>
           ))}
         </div>
@@ -164,7 +185,10 @@ export default function SellerCustomers() {
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-2">
-                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusTone[customer.status]}`}>{statusLabels[customer.status]}</span>
+                    <span className="flex items-center gap-1.5">
+                      {customer.totalPurchases > 0 ? <span className="rounded-full bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-bold text-[#128a3e]">Purchased</span> : null}
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusTone[customer.status]}`}>{statusLabels[customer.status]}</span>
+                    </span>
                     <span className="flex items-center gap-2">
                       <a href={`tel:${customer.phone}`} className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#dfe6e1] px-3 text-xs font-semibold text-[#1b2a26] hover:bg-[#f3f5f4]">
                         <Phone className="size-3.5" /> Call

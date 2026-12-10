@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
-import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
+import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, buildStkReference, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
 import { renderUssdCode } from "@shared/ussd";
 import { matchesCustomerSearch, normalizeKenyanPhoneInput, resolveMaskedPhone } from "@shared/phones";
 import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTemplateByKey, validateBulkSmsMessage } from "@shared/sms";
@@ -673,7 +673,10 @@ export async function initiateDarajaPayment(publicId: string) {
     return { reference: order.publicId, status: "NOT_CONFIGURED" as const, checkoutRequestId: null, message: "You will pay using M-Pesa, but payment is not available yet." };
   }
 
-  const response = await initiateDarajaStkPush({ config, amountKes: order.totalKes, payingPhone: order.payingPhone, reference: order.publicId });
+  // Phase 29 — the STK AccountReference is the short MB<orderId> form:
+  // Daraja allows at most 12 characters and the 23-character public id
+  // risked prompt failures. Callbacks match by checkoutRequestId.
+  const response = await initiateDarajaStkPush({ config, amountKes: order.totalKes, payingPhone: order.payingPhone, reference: buildStkReference(order.id) });
   const accepted = response.responseCode === "0" && Boolean(response.checkoutRequestId);
   await db.update(paymentTransactions).set({
     state: accepted ? "PENDING" : response.checkoutRequestId ? "FAILED" : "RECONCILIATION_REQUIRED",
@@ -728,12 +731,11 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
   });
   if (verifiedSuccess) {
     try { await queueDeviceFulfilmentForOrderWithDb(db, payment.orderId); } catch (error) { console.error("[Fulfilment] Device queueing failed:", error instanceof Error ? error.message : error); }
-    // Phase 13: a verified payment is a completed purchase for the customer.
-    // Best-effort — recording must never break the callback.
-    // Customer numbers are always saved automatically. Welcome SMS and
-    // the global
-    // auto-confirmation SMS (once per order, ever) — never on an
-    // unverified or failed payment.
+    // Phase 29 — a verified payment is a completed purchase for the customer,
+    // but it is NOT a delivery: the confirmation SMS is sent only when
+    // the executor later reports DELIVERED (see reportDeviceJobWithDb).
+    // On 2026-12-11 a paid order got "Confirmed! You have received
+    // 250MB" at payment time while the bundle was never delivered.
     if (order && order.storefrontId !== null) {
       try {
         const settings = await getSellerSettingsForStorefrontWithDb(db, order.storefrontId);
@@ -743,7 +745,6 @@ export async function applyDarajaCallbackWithDb(db: Database, callback: DarajaCa
           welcomeSmsText: settings.welcomeSmsText,
         });
       } catch (error) { console.error("[customers] record purchase after Daraja callback failed", error); }
-      try { await queueOrderConfirmationSmsWithDb(db, order.storefrontId, payment.orderId); } catch (error) { console.error("[auto-sms] confirmation SMS queueing failed", error); }
     }
   }
   return { status: nextState, acknowledged: true, orderId: payment.orderId };
@@ -1383,6 +1384,10 @@ export async function listSellerOrders(userId: number, limit = 50) {
 export type TransactionListItem = typeof orders.$inferSelect & {
   items: typeof orderItems.$inferSelect[];
   customerName: string | null;
+  // Phase 29 — the exact screen the executor phone last saw for this
+  // order (USSD dialog text), so the seller can see why a fulfilment
+  // failed instead of only a status word.
+  latestAttemptError: string | null;
 };
 
 export type TransactionListInput = {
@@ -1407,6 +1412,30 @@ export async function listItemsForOrdersWithDb(db: Database, orderIds: number[])
   return db.select().from(orderItems).where(inArray(orderItems.orderId, orderIds));
 }
 
+// Phase 29 — the "latest" attempt is picked by createdAt (then id) in code,
+// not by trusting row order: the newest attempt is the screen the seller
+// must see, whether the rows come back sorted or not.
+function attemptTime(attempt: typeof fulfillmentAttempts.$inferSelect): number {
+  const time = attempt.createdAt instanceof Date
+    ? attempt.createdAt.getTime()
+    : new Date(attempt.createdAt ?? 0).getTime();
+  return Number.isFinite(time) ? time : 0;
+}
+
+function isLaterAttempt(a: typeof fulfillmentAttempts.$inferSelect, b: typeof fulfillmentAttempts.$inferSelect): boolean {
+  const timeA = attemptTime(a);
+  const timeB = attemptTime(b);
+  return timeA > timeB || (timeA === timeB && a.id > b.id);
+}
+
+function latestFulfillmentAttempt(attempts: (typeof fulfillmentAttempts.$inferSelect)[]): typeof fulfillmentAttempts.$inferSelect | undefined {
+  let latest: typeof fulfillmentAttempts.$inferSelect | undefined;
+  for (const attempt of attempts) {
+    if (!latest || isLaterAttempt(attempt, latest)) latest = attempt;
+  }
+  return latest;
+}
+
 export async function listSellerTransactionsWithDb(
   db: Database,
   storefrontId: number,
@@ -1424,10 +1453,18 @@ export async function listSellerTransactionsWithDb(
   if (window.from) conditions.push(gte(orders.createdAt, window.from));
   if (window.to) conditions.push(lt(orders.createdAt, window.to));
   const rows = await db.select().from(orders).where(and(...conditions)).orderBy(desc(orders.createdAt));
-  const [items, customerRows] = await Promise.all([
+  const [items, customerRows, attemptRows] = await Promise.all([
     listItemsForOrdersWithDb(db, rows.map(row => row.id)),
     db.select().from(customers).where(eq(customers.storefrontId, storefrontId)),
+    rows.length === 0
+      ? Promise.resolve([] as typeof fulfillmentAttempts.$inferSelect[])
+      : db.select().from(fulfillmentAttempts).where(inArray(fulfillmentAttempts.orderId, rows.map(row => row.id))).orderBy(desc(fulfillmentAttempts.createdAt)),
   ]);
+  const latestAttemptByOrder = new Map<number, typeof fulfillmentAttempts.$inferSelect>();
+  for (const attempt of attemptRows) {
+    const current = latestAttemptByOrder.get(attempt.orderId);
+    if (!current || isLaterAttempt(attempt, current)) latestAttemptByOrder.set(attempt.orderId, attempt);
+  }
   const itemsByOrder = new Map<number, typeof orderItems.$inferSelect[]>();
   for (const item of items) {
     const list = itemsByOrder.get(item.orderId) ?? [];
@@ -1439,6 +1476,7 @@ export async function listSellerTransactionsWithDb(
     ...order,
     items: itemsByOrder.get(order.id) ?? [],
     customerName: nameByPhone.get(order.receivingPhone) ?? nameByPhone.get(order.payingPhone) ?? null,
+    latestAttemptError: latestAttemptByOrder.get(order.id)?.errorMessage ?? null,
   }));
   // Phase 18 — a masked query (07123***456) is resolved against every
   // phone on the page's orders FIRST: only an unambiguous match (exactly
@@ -2180,9 +2218,12 @@ export type ScheduledSaleListItem = {
 };
 
 export type ContactsSyncResult = {
+  /** Phase 29 — always 0 now: a contacts sync never creates customers. Kept so the executor's sync message keeps its shape. */
   created: number;
   updatedNames: number;
   skippedInvalid: number;
+  /** Contacts with no matching customer row — skipped, never imported. */
+  skippedUnknown: number;
   totalReceived: number;
   lastSyncedAt: Date;
 };
@@ -2279,12 +2320,19 @@ export async function recordCustomerPurchaseWithDb(
 export async function listCustomersWithDb(
   db: Database,
   storefrontId: number,
-  input: { search?: string; status?: CustomerStatus | "ALL" },
+  input: { search?: string; status?: CustomerStatus | "ALL"; purchased?: boolean },
   opts: { resolveMasked?: boolean } = {},
-): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number> }> {
+): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number>; purchaseCounts: { purchased: number; neverPurchased: number } }> {
   const rows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
   const counts: Record<CustomerStatus | "ALL", number> = { ALL: rows.length, ACTIVE: 0, AUTO_OFF: 0, BLACKLISTED: 0 };
   for (const row of rows) counts[row.status as CustomerStatus] += 1;
+  // Phase 29 — how many rows are real buyers: the phone-book sync used
+  // to import contacts with 0 purchases, so the list needs a Purchased
+  // filter that shows buyers only.
+  const purchaseCounts = {
+    purchased: rows.filter(row => Number(row.totalPurchases ?? 0) > 0).length,
+    neverPurchased: rows.filter(row => Number(row.totalPurchases ?? 0) === 0).length,
+  };
   const search = input.search?.trim() ?? "";
   // Phase 18 — a masked query (07123***456) is resolved against the
   // whole customer list FIRST: only an unambiguous match (exactly one
@@ -2297,6 +2345,7 @@ export async function listCustomersWithDb(
     : undefined;
   const filtered = rows.filter(row =>
     (input.status === undefined || input.status === "ALL" || row.status === input.status) &&
+    (input.purchased === undefined || (input.purchased ? Number(row.totalPurchases ?? 0) > 0 : Number(row.totalPurchases ?? 0) === 0)) &&
     (maskedPhone === undefined
       ? matchesCustomerSearch(row, search)
       : maskedPhone !== null && row.phone === maskedPhone),
@@ -2307,13 +2356,13 @@ export async function listCustomersWithDb(
     if (aTime !== bTime) return bTime - aTime;
     return (a.name ?? a.phone).localeCompare(b.name ?? b.phone);
   });
-  return { customers: filtered, counts };
+  return { customers: filtered, counts, purchaseCounts };
 }
 
 export async function listCustomers(
   userId: number,
-  input: { search?: string; status?: CustomerStatus | "ALL" },
-): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number>; contactsSync: { requestedAt: Date | null; lastSyncedAt: Date | null } }> {
+  input: { search?: string; status?: CustomerStatus | "ALL"; purchased?: boolean },
+): Promise<{ customers: CustomerListItem[]; counts: Record<CustomerStatus | "ALL", number>; purchaseCounts: { purchased: number; neverPurchased: number }; contactsSync: { requestedAt: Date | null; lastSyncedAt: Date | null } }> {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -2425,7 +2474,17 @@ export async function requestContactsSync(userId: number): Promise<{ requestedAt
   return { requestedAt, lastSyncedAt: rows[0]?.contactsLastSyncedAt ?? null };
 }
 
-/** Apply a contacts sync payload from the executor: fill missing names, create missing customers. */
+/** Apply a contacts sync payload from the executor: fill missing names for customers who already exist.
+ *
+ * Phase 29 — a phone-book sync NEVER creates a Customer row. Before
+ * this change it imported the whole phone book (2,000 contacts with
+ * 0 purchases on the live shop), burying real buyers. Purchasers are
+ * still saved automatically by recordCustomerPurchaseWithDb and by
+ * backfillCustomersWithDb; a sync only enriches an existing
+ * customer's missing name from the phone book, and nothing else. No
+ * welcome SMS is queued for a sync any more, because no new customer
+ * can come from one.
+ */
 export async function syncDeviceContactsWithDb(
   db: Database,
   storefrontId: number,
@@ -2440,9 +2499,9 @@ export async function syncDeviceContactsWithDb(
   // upload past the switch.
   const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
   if (!settings.cloudSync) throw new Error("Cloud sync is off for this shop — turn it on in Advanced Setup to sync contacts.");
-  let created = 0;
   let updatedNames = 0;
   let skippedInvalid = 0;
+  let skippedUnknown = 0;
   const seen = new Set<string>();
   for (const contact of contacts.slice(0, 2000)) {
     const phone = normalizeKenyanPhoneInput(contact.phone);
@@ -2451,23 +2510,23 @@ export async function syncDeviceContactsWithDb(
       continue;
     }
     seen.add(phone);
-    const before = await db.select().from(customers)
+    const existing = await db.select().from(customers)
       .where(and(eq(customers.storefrontId, storefrontId), eq(customers.phone, phone)))
       .limit(1);
-    const wasNew = !before[0];
-    const hadNoName = before[0] && !before[0].name;
-    await ensureCustomerWithDb(db, storefrontId, phone, contact.name ?? null, "contacts");
-    if (wasNew) created += 1;
-    else if (hadNoName && contact.name?.trim()) updatedNames += 1;
-    // Phase 18 — Welcome SMS: a contact synced from the phone for the
-    // first time is a new customer. One welcome ever per customer; a
-    // failure to queue never breaks the sync.
-    if (wasNew && settings.welcomeSms && settings.welcomeSmsText.trim()) {
-      try { await queueWelcomeSmsWithDb(db, storefrontId, phone, settings.welcomeSmsText); } catch (error) { console.error("[customers] welcome SMS queueing failed", error); }
+    // Phase 29 — no matching customer means the phone-book entry is
+    // skipped, never imported. Only a missing name on an existing
+    // customer is filled in.
+    if (!existing[0]) {
+      skippedUnknown += 1;
+      continue;
+    }
+    if (!existing[0].name && contact.name?.trim()) {
+      await db.update(customers).set({ name: contact.name.trim().slice(0, 120) }).where(eq(customers.id, existing[0].id));
+      updatedNames += 1;
     }
   }
   await db.update(storefronts).set({ contactsLastSyncedAt: now, contactsSyncRequestedAt: null }).where(eq(storefronts.id, storefrontId));
-  return { created, updatedNames, skippedInvalid, totalReceived: contacts.length, lastSyncedAt: now };
+  return { created: 0, updatedNames, skippedInvalid, skippedUnknown, totalReceived: contacts.length, lastSyncedAt: now };
 }
 
 export async function syncDeviceContacts(
@@ -3455,9 +3514,9 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
     });
     try { await queueDeviceFulfilmentForOrderWithDb(db, matchedOrderId); } catch (error) { console.error("[Fulfilment] Device queueing after C2B match failed:", error instanceof Error ? error.message : error); }
     // Phase 13: a matched C2B payment is a completed purchase for the customer.
-    // Customer numbers are always saved automatically. Welcome SMS and
-    // the global
-    // auto-confirmation SMS (once per order, ever).
+    // Customer numbers are always saved automatically. Phase 29: no
+    // confirmation SMS here — a verified payment is not a delivery; it
+    // is sent only when the executor later reports DELIVERED.
     const matchedOrderRows = await db.select().from(orders).where(eq(orders.id, matchedOrderId)).limit(1);
     const matchedOrder = matchedOrderRows[0];
     if (matchedOrder && matchedOrder.storefrontId !== null) {
@@ -3469,7 +3528,6 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
           welcomeSmsText: settings.welcomeSmsText,
         });
       } catch (error) { console.error("[customers] record purchase after C2B match failed", error); }
-      try { await queueOrderConfirmationSmsWithDb(db, matchedOrder.storefrontId, matchedOrderId); } catch (error) { console.error("[auto-sms] confirmation SMS queueing failed", error); }
     }
   }
   return { status: matchState, acknowledged: true, orderId: matchedOrderId };
@@ -3499,11 +3557,15 @@ export async function queueDeviceFulfilmentForOrderWithDb(db: Database, orderId:
   const offerRows = await db.select().from(sellerOffers).where(eq(sellerOffers.id, item.offerId)).limit(1);
   const offer = offerRows[0];
   if (!offer?.ussdCode) {
+    // Phase 29 — the failed marker uses the next attempt number, not a
+    // hardcoded -1: a retry after an earlier attempt would otherwise
+    // collide with the first attempt's unique key.
+    const failedAttemptKey = `device-${orderId}-${(openAttempt[0] ? Number(openAttempt[0].attemptKey.split("-").pop()) || 1 : 0) + 1}`;
     await db.transaction(async tx => {
       await tx.insert(fulfillmentAttempts).values({
         orderId,
         storefrontId: order.storefrontId!,
-        attemptKey: `device-${orderId}-1`,
+        attemptKey: failedAttemptKey,
         provider: DEVICE_USSD_PROVIDER,
         status: "FAILED",
         errorCode: "NO_USSD_CODE",
@@ -3977,7 +4039,9 @@ export async function listDevicePermissionStates(userId: number) {
 //   Cloud Sync — the phone's uploads to the server (contacts sync and
 //     permission reports). When OFF, the server rejects both uploads
 //     (and the executor skips sending). Defaults to ON, preserving
-//     current behaviour.
+//     current behaviour. Phase 29 — a contacts sync only fills in a
+//     missing name for a customer who has already bought; it never
+//     creates Customer rows from the phone book.
 //   Customer saving — purchasing customers' numbers are always saved
 //     automatically at order creation and purchase completion. The old
 //     autoSaveContacts field is retained for compatibility and forced on.
@@ -3986,10 +4050,17 @@ export async function listDevicePermissionStates(userId: number) {
 //     prefix AND suffix, only when exactly one customer matches.
 //   Welcome SMS — one SMS per new customer, ever, queued through the
 //     Phase 14 Bulk SMS machinery when a customer is first created by a
-//     completed purchase or a contacts sync.
-//   Global Auto-Confirmation SMS — one SMS per order, ever, queued after
-//     a VERIFIED payment (Daraja STK callback or C2B match), never on
-//     AWAITING_PAYMENT.
+//     completed purchase. Phase 29 — a contacts sync never creates a
+//     customer, so it never triggers a welcome SMS either.
+//   Global Auto-Confirmation SMS — one SMS per order, ever, queued only
+//     after DELIVERY is confirmed (executor reports DELIVERED, or the
+//     seller marks the order delivered by hand). Never on payment alone:
+//     on 2026-12-11 a verified payment queued "Confirmed! You have
+//     received 250MB" while the bundle was never delivered. When the
+//     executor reports UNKNOWN, the customer instead gets one plain
+//     "we're checking your order" SMS (kind CHECKING, also once per
+//     order) — it never claims a delivery. Both messages are gated by
+//     the shop's globalAutoConfirmationSms switch.
 //   Sender filter — STILL STORED-ONLY. Payments arrive as Daraja C2B
 //     callbacks, which carry no sender ID, and the executor does not
 //     observe SMS (no RECEIVE_SMS receiver, no SMS intake endpoint), so
@@ -3999,10 +4070,18 @@ export async function listDevicePermissionStates(userId: number) {
 //     labelled until that path exists.
 // ---------------------------------------------------------------------------
 
-export type AutoSmsKind = "WELCOME" | "CONFIRMATION";
+export type AutoSmsKind = "WELCOME" | "CONFIRMATION" | "CHECKING";
 
-/** The APK's standard confirmation text (offers__4.json), with {bundle} filled in from the order. */
+/** The APK's standard confirmation text (offers__4.json), with {bundle} filled in from the order. Sent only after delivery is confirmed. */
 export const CONFIRMATION_SMS_TEMPLATE = "Confirmed! You have received {bundle}. Thank you for choosing us.";
+
+/**
+ * Phase 29 — the honest message for an UNKNOWN fulfilment outcome.
+ * The payment was verified but the executor could not confirm the
+ * bundle arrived, so this says only that the order is being checked.
+ * It never claims a delivery. {bundle} is filled in from the order.
+ */
+export const ORDER_CHECKING_SMS_TEMPLATE = "We have received your payment for {bundle}. We are checking your order and will confirm once your bundle is sent. Thank you for choosing us.";
 
 /** Whether the website may control this shop's executor phone remotely. */
 export async function isRemoteControlEnabledWithDb(db: Database, storefrontId: number): Promise<boolean> {
@@ -4104,11 +4183,13 @@ export async function queueWelcomeSmsWithDb(
 
 /**
  * Queue the global auto-confirmation SMS for an order — once per order,
- * ever. Only call after a VERIFIED payment (Daraja STK callback or C2B
- * match); the caller is responsible for that, this function only checks
- * the shop's toggle. The message uses the offer's own confirmation
- * template when the offer has one enabled, otherwise the APK's standard
- * confirmation text, with {bundle} filled in from the order.
+ * ever. Only call after DELIVERY is confirmed (executor reports
+ * DELIVERED, or the seller marks the order delivered by hand); the
+ * caller is responsible for that, this function only checks the shop's
+ * toggle. A verified payment alone must never call this — see Phase 29.
+ * The message uses the offer's own confirmation template when the
+ * offer has one enabled, otherwise the APK's standard confirmation
+ * text, with {bundle} filled in from the order.
  */
 export async function queueOrderConfirmationSmsWithDb(
   db: Database,
@@ -4133,6 +4214,30 @@ export async function queueOrderConfirmationSmsWithDb(
   }
   const message = renderSmsTemplate(template, { bundle: bundleName });
   return queueAutoSmsWithDb(db, storefrontId, "CONFIRMATION", `order:${orderId}`, order.receivingPhone, message);
+}
+
+/**
+ * Phase 29 — queue the honest "we're checking your order" SMS for an
+ * order whose fulfilment outcome came back UNKNOWN — once per order,
+ * ever, and only while the shop's global auto-confirmation SMS switch
+ * is on. It uses its own CHECKING kind (and the migration-0026 enum
+ * value) so it can never consume the CONFIRMATION guard: when the
+ * order is later delivered, the delivery confirmation still goes out.
+ */
+export async function queueOrderCheckingSmsWithDb(
+  db: Database,
+  storefrontId: number,
+  orderId: number,
+): Promise<{ queued: boolean; campaignId: number | null }> {
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  if (!settings.globalAutoConfirmationSms) return { queued: false, campaignId: null };
+  const orderRows = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.storefrontId, storefrontId))).limit(1);
+  const order = orderRows[0];
+  if (!order) return { queued: false, campaignId: null };
+  const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
+  const bundleName = itemRows[0]?.productNameSnapshot?.trim() || "your bundle";
+  const message = renderSmsTemplate(ORDER_CHECKING_SMS_TEMPLATE, { bundle: bundleName });
+  return queueAutoSmsWithDb(db, storefrontId, "CHECKING", `order:${orderId}`, order.receivingPhone, message);
 }
 
 // ---------------------------------------------------------------------------
@@ -4269,6 +4374,10 @@ export type DeviceJobReport = {
 export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, report: DeviceJobReport) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
+  return reportDeviceJobWithDb(db, deviceLinkId, attemptKey, report);
+}
+
+export async function reportDeviceJobWithDb(db: Database, deviceLinkId: number, attemptKey: string, report: DeviceJobReport) {
   const linkRows = await db.select().from(deviceLinks).where(and(eq(deviceLinks.id, deviceLinkId), eq(deviceLinks.status, "active"))).limit(1);
   if (!linkRows[0]) throw new Error("Device link is not active.");
   const attemptRows = await db.select().from(fulfillmentAttempts).where(eq(fulfillmentAttempts.attemptKey, attemptKey)).limit(1);
@@ -4308,6 +4417,15 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
     } catch (error) {
       console.error("[USSD tokens] Token debit failed after delivery:", error instanceof Error ? error.message : error);
     }
+    // Phase 29 — delivery is confirmed, so now (and only now) the
+    // customer gets the confirmation SMS, once per order, when the
+    // shop has the global auto-confirmation SMS switch on. An SMS
+    // failure must never un-deliver the order.
+    try {
+      await queueOrderConfirmationSmsWithDb(db, attempt.storefrontId, order.id);
+    } catch (error) {
+      console.error("[auto-sms] confirmation SMS queueing failed after delivery", error);
+    }
     return { reused: false as const, status: "DELIVERED" as const };
   }
 
@@ -4324,6 +4442,15 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
       await releaseReservation(db, attempt.storefrontId, attemptKey);
     } catch (error) {
       console.error("[USSD tokens] Reservation release failed after unknown outcome:", error instanceof Error ? error.message : error);
+    }
+    // Phase 29 — the customer was told nothing yet, and must not be
+    // told the bundle arrived: send the plain "we're checking your
+    // order" SMS instead, once per order, when the shop has the global
+    // auto-confirmation SMS switch on. It never claims a delivery.
+    try {
+      await queueOrderCheckingSmsWithDb(db, attempt.storefrontId, order.id);
+    } catch (error) {
+      console.error("[auto-sms] checking SMS queueing failed after unknown outcome", error);
     }
     return { reused: false as const, status: "UNKNOWN" as const };
   }
@@ -4365,6 +4492,159 @@ export async function reportDeviceJob(deviceLinkId: number, attemptKey: string, 
   return { reused: false as const, status: "FAILED" as const, retried: willRetry };
 }
 
+// ---------------------------------------------------------------------------
+// Phase 29 — Manual-review resolution.
+//
+// Until now an order in MANUAL_REVIEW had no way out: the seller could
+// only watch it. Two explicit seller actions resolve it, both gated on
+// a VERIFIED (SUCCESS) payment — an order whose payment was never
+// verified can neither be retried nor marked delivered, so no bundle
+// is ever sent for money that did not arrive. There is no refund
+// mechanism: the money sits in the seller's Till, and neither action
+// touches it.
+// ---------------------------------------------------------------------------
+
+async function loadResolvableOrderWithDb(db: Database, storefrontId: number, orderId: number) {
+  const orderRows = await db.select().from(orders)
+    .where(and(eq(orders.id, orderId), eq(orders.storefrontId, storefrontId))).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order not found.");
+  if (order.status !== "MANUAL_REVIEW" && order.status !== "FAILED") {
+    throw new Error("Only an order in manual review or failed can be resolved.");
+  }
+  const paymentRows = await db.select().from(paymentTransactions)
+    .where(eq(paymentTransactions.orderId, orderId)).orderBy(desc(paymentTransactions.createdAt));
+  const paid = paymentRows.find(row => row.state === "SUCCESS");
+  if (!paid) throw new Error("This order has no verified payment, so it cannot be resolved yet.");
+  return order;
+}
+
+/**
+ * Retry fulfilment for a MANUAL_REVIEW / FAILED order: the order goes
+ * back to PAID and a fresh device attempt is queued. The new attempt
+ * reserves its own token when the executor claims it, exactly like a
+ * first attempt — the previous reservation was already released when
+ * the outcome came back unknown or failed, so the seller is never
+ * charged twice for the same delivery. The customer is never charged
+ * again: this re-queues fulfilment, it does not start a new payment.
+ */
+export async function retryManualReviewOrderWithDb(
+  db: Database,
+  storefrontId: number,
+  orderId: number,
+): Promise<{ orderId: number; publicId: string; queued: boolean; reused: boolean; attemptKey: string | null; reason?: string }> {
+  const order = await loadResolvableOrderWithDb(db, storefrontId, orderId);
+  const previousStatus = order.status;
+  const previousFulfillment = order.fulfillmentStatus;
+  await db.update(orders).set({ status: "PAID" }).where(eq(orders.id, orderId));
+  try {
+    const queued = await queueDeviceFulfilmentForOrderWithDb(db, orderId);
+    if ("reason" in queued) {
+      return { orderId, publicId: order.publicId, queued: false, reused: false, attemptKey: null, reason: queued.reason };
+    }
+    return { orderId, publicId: order.publicId, queued: queued.queued, reused: queued.reused, attemptKey: queued.attemptKey };
+  } catch (error) {
+    // Nothing was queued: put the order back where it was instead of
+    // leaving it PAID with no attempt behind it.
+    await db.update(orders).set({ status: previousStatus, fulfillmentStatus: previousFulfillment }).where(eq(orders.id, orderId));
+    throw error;
+  }
+}
+
+export async function retryManualReviewOrder(userId: number, orderId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return retryManualReviewOrderWithDb(db, access.storefront.id, orderId);
+}
+
+/**
+ * Mark a MANUAL_REVIEW / FAILED order delivered by hand: the seller
+ * has confirmed themselves that the bundle reached the customer. No
+ * token is charged — the held reservation was already released when
+ * the outcome came back unknown or failed — and the delivery
+ * confirmation SMS goes out now (once per order, toggle-gated), since
+ * delivery is finally confirmed. Who marked it and when is recorded
+ * on the order. Any still-open attempt for the order is closed as
+ * MANUAL_REVIEW so a late executor report for it cannot un-deliver
+ * the order or dial it again.
+ */
+export async function markOrderDeliveredWithDb(
+  db: Database,
+  storefrontId: number,
+  userId: number,
+  orderId: number,
+  now = new Date(),
+): Promise<{ orderId: number; publicId: string; status: string; fulfillmentStatus: string; manualDeliveredAt: Date }> {
+  const order = await loadResolvableOrderWithDb(db, storefrontId, orderId);
+  const attemptRows = await db.select().from(fulfillmentAttempts)
+    .where(eq(fulfillmentAttempts.orderId, orderId)).orderBy(desc(fulfillmentAttempts.id)).limit(1);
+  const attempt = attemptRows[0];
+  await db.transaction(async tx => {
+    await tx.update(orders).set({
+      status: "FULFILLED",
+      fulfillmentStatus: "SUCCESS",
+      manualDeliveredByUserId: userId,
+      manualDeliveredAt: now,
+    }).where(eq(orders.id, orderId));
+    if (attempt && (attempt.status === "UNKNOWN" || attempt.status === "FAILED" || attempt.status === "PENDING" || attempt.status === "PROCESSING")) {
+      await tx.update(fulfillmentAttempts).set({
+        status: "MANUAL_REVIEW",
+        errorMessage: `Seller confirmed delivery on ${now.toISOString()}.`,
+      }).where(eq(fulfillmentAttempts.id, attempt.id));
+    }
+  });
+  try {
+    await queueOrderConfirmationSmsWithDb(db, storefrontId, orderId);
+  } catch (error) {
+    console.error("[auto-sms] confirmation SMS queueing failed after manual delivery", error);
+  }
+  return { orderId, publicId: order.publicId, status: "FULFILLED", fulfillmentStatus: "SUCCESS", manualDeliveredAt: now };
+}
+
+export async function markOrderDelivered(userId: number, orderId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return markOrderDeliveredWithDb(db, access.storefront.id, userId, orderId);
+}
+
+/** The order detail a seller needs to resolve it from the track-order view: the public status plus the seller-only resolution fields. */
+export async function getSellerOrderForResolutionWithDb(db: Database, storefrontId: number, publicId: string) {
+  const orderRows = await db.select().from(orders)
+    .where(and(eq(orders.publicId, publicId), eq(orders.storefrontId, storefrontId))).limit(1);
+  const order = orderRows[0];
+  if (!order) throw new Error("Order not found.");
+  const [items, payments, attempts] = await Promise.all([
+    db.select().from(orderItems).where(eq(orderItems.orderId, order.id)),
+    db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, order.id)).orderBy(desc(paymentTransactions.createdAt)).limit(1),
+    db.select().from(fulfillmentAttempts).where(eq(fulfillmentAttempts.orderId, order.id)),
+  ]);
+  const latestAttempt = latestFulfillmentAttempt(attempts);
+  return {
+    id: order.id,
+    publicId: order.publicId,
+    status: order.status,
+    fulfillmentStatus: order.fulfillmentStatus,
+    totalKes: order.totalKes,
+    createdAt: order.createdAt,
+    manualDeliveredByUserId: order.manualDeliveredByUserId ?? null,
+    manualDeliveredAt: order.manualDeliveredAt ?? null,
+    paymentState: payments[0]?.state ?? null,
+    // Phase 29 — the exact screen the executor phone last saw, so the
+    // seller can see why fulfilment failed before deciding.
+    latestAttempt: latestAttempt ? { attemptKey: latestAttempt.attemptKey, status: latestAttempt.status, errorMessage: latestAttempt.errorMessage ?? null } : null,
+    items: items.map(item => ({ productName: item.productNameSnapshot, quantity: item.quantity })),
+  };
+}
+
+export async function getSellerOrderForResolution(userId: number, publicId: string) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return getSellerOrderForResolutionWithDb(db, access.storefront.id, publicId);
+}
+
 export async function getDeviceStatus(deviceLinkId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -4395,6 +4675,9 @@ export async function getDeviceStatusWithDb(db: Database, deviceLinkId: number) 
       .limit(6),
   ]);
   const ussdAccess = await getUssdAccessForStorefrontWithDb(db, link.storefrontId);
+  // Phase 29 — the executor token card shows available vs held, so the
+  // seller can see at a glance what is spendable right now.
+  const tokenAvailability = await getTokenAvailability(db, link.storefrontId);
   const settings = await getSellerSettingsForStorefrontWithDb(db, link.storefrontId);
   return {
     storefront: { name: storefront.name, slug: storefront.slug, status: storefront.status },
@@ -4403,6 +4686,8 @@ export async function getDeviceStatusWithDb(db: Database, deviceLinkId: number) 
       canUseUssd: ussdAccess.canUseUssd,
       accessReason: ussdAccess.accessReason,
       tokenBalance: ussdAccess.tokenBalance,
+      reservedTokens: tokenAvailability.reserved,
+      availableTokens: tokenAvailability.available,
       activeSubscription: ussdAccess.activeSubscription ? { planCode: ussdAccess.activeSubscription.planCode, expiresAt: ussdAccess.activeSubscription.expiresAt } : null,
     },
     counts: {

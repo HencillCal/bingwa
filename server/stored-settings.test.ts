@@ -5,15 +5,19 @@ import {
   claimNextDeviceJobWithDb,
   createCustomerOrderWithDb,
   getDeviceStatusWithDb,
+  getSellerOrderForResolutionWithDb,
   getSellerSettingsForStorefrontWithDb,
   isAutomationPausedEffectiveWithDb,
   listCustomersWithDb,
   listSellerTransactionsWithDb,
+  markOrderDeliveredWithDb,
   queueAutoSmsWithDb,
   queueOrderConfirmationSmsWithDb,
   queueWelcomeSmsWithDb,
   recordCustomerPurchaseWithDb,
+  reportDeviceJobWithDb,
   reportDevicePermissionsWithDb,
+  retryManualReviewOrderWithDb,
   setAutomationPausedWithDb,
   syncDeviceContactsWithDb,
   updateSellerSettingsWithDb,
@@ -34,10 +38,12 @@ import {
   sellerOffers,
   sellerSettings,
   storefronts,
+  tokenReservations,
   users,
   ussdPurchases,
   ussdSubscriptions,
   ussdTokenBalances,
+  ussdTokenDebits,
 } from "../drizzle/schema";
 import { STORED_ONLY_SETTING_KEYS } from "../shared/sellerSettings";
 
@@ -511,14 +517,17 @@ describe("welcome SMS (Phase 18)", () => {
     expect((emptyDb._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
   });
 
-  it("welcomes a contact synced from the phone for the first time, once", async () => {
+  it("Phase 29 — a contacts sync never creates a customer or a welcome SMS; it only fills a missing name", async () => {
     const db = createFakeDb(baseSeed());
     await updateSellerSettingsWithDb(db, 1, { welcomeSms: true, welcomeSmsText: "Karibu!" });
     const first = await syncDeviceContactsWithDb(db, 1, [{ phone: "0733333333", name: "Synced Person" }]);
-    expect(first.created).toBe(1);
+    expect(first.created).toBe(0);
+    expect(first.skippedUnknown).toBe(1);
+    expect((db._tables.get(customers) as Row[]).some(row => row.phone === "+254733333333")).toBe(false);
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
     const second = await syncDeviceContactsWithDb(db, 1, [{ phone: "0733333333", name: "Synced Person" }]);
     expect(second.created).toBe(0);
-    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
   });
 
   it("queueAutoSms is idempotent per target and never queues for a blacklisted phone", async () => {
@@ -555,9 +564,12 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
     });
   }
 
-  it("queues the APK confirmation text after a verified STK payment, once per order", async () => {
+  it("Phase 29 — a verified STK payment sends NO confirmation SMS; delivery does, once per order", async () => {
     const db = createFakeDb(baseSeed());
     await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    // The offer needs a USSD code so fulfilment queues instead of
+    // failing with NO_USSD_CODE.
+    (db._tables.get(sellerOffers) as Row[])[0].ussdCode = "*544*1#";
     seedPaidOrder(db, 1, 1, "1GB Daily");
     const callback = {
       checkoutRequestId: "ws_CO_1", merchantRequestId: "m1", resultCode: 0,
@@ -568,6 +580,17 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
     expect(first.status).toBe("SUCCESS");
     const second = await applyDarajaCallbackWithDb(db, callback);
     expect(second.status).toBe("DUPLICATE");
+    // Payment is verified, the bundle is not delivered yet: nothing.
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+    expect((db._tables.get(bulkSmsCampaigns) as Row[])).toHaveLength(0);
+    // The executor claimed the queued attempt and reports DELIVERED.
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    expect(attempt.attemptKey).toBe("device-1-1");
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    const delivered = await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "DELIVERED", message: null, receipt: null });
+    expect(delivered).toMatchObject({ status: "DELIVERED", reused: false });
+    expect((db._tables.get(orders) as Row[])[0].status).toBe("FULFILLED");
     const autoSms = db._tables.get(sellerAutoSms) as Row[];
     expect(autoSms).toHaveLength(1);
     expect(autoSms[0].kind).toBe("CONFIRMATION");
@@ -575,11 +598,17 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
     const campaigns = db._tables.get(bulkSmsCampaigns) as Row[];
     expect(campaigns).toHaveLength(1);
     expect(campaigns[0].message).toBe("Confirmed! You have received 1GB Daily. Thank you for choosing us.");
+    // A duplicate delivery report never resends.
+    const duplicate = await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "DELIVERED", message: null, receipt: null });
+    expect(duplicate.reused).toBe(true);
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+    expect((db._tables.get(bulkSmsCampaigns) as Row[])).toHaveLength(1);
   });
 
-  it("uses the offer's own confirmation template when the offer has one", async () => {
+  it("uses the offer's own confirmation template when the offer has one, sent on delivery", async () => {
     const db = createFakeDb(baseSeed());
     await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    (db._tables.get(sellerOffers) as Row[]).find(row => row.id === 2).ussdCode = "*544*2#";
     seedPaidOrder(db, 2, 2, "1GB Daily Tunukiwa");
     const result = await applyDarajaCallbackWithDb(db, {
       checkoutRequestId: "ws_CO_2", merchantRequestId: "m2", resultCode: 0,
@@ -587,6 +616,11 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
       receipt: "ABC1234568", amountKes: 50, phone: "+254711111111",
     });
     expect(result.status).toBe("SUCCESS");
+    expect((db._tables.get(bulkSmsCampaigns) as Row[])).toHaveLength(0);
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, attempt.attemptKey, { status: "DELIVERED", message: null, receipt: null });
     const campaigns = db._tables.get(bulkSmsCampaigns) as Row[];
     expect(campaigns).toHaveLength(1);
     expect(campaigns[0].message).toBe("Confirmed! You have received 1GB Daily Tunukiwa. Thank you for choosing us.");
@@ -613,9 +647,10 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
     expect((offDb._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
   });
 
-  it("queues a confirmation after a matched C2B till payment, and none when unmatched", async () => {
+  it("queues a confirmation after a matched C2B till payment is DELIVERED, and none when unmatched", async () => {
     const db = createFakeDb(baseSeed());
     await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    (db._tables.get(sellerOffers) as Row[])[0].ussdCode = "*544*1#";
     seedPaidOrder(db, 1, 1, "1GB Daily");
     const matched = await applyDarajaC2bCallbackWithDb(db, {
       transactionType: "Pay Bill", transId: "C2B-1", transTime: "20261204120000",
@@ -623,13 +658,19 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
       invoiceNumber: null, msisdn: "+254711111111", raw: "{}",
     });
     expect(matched.status).toBe("MATCHED");
-    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+    // Matched payment, bundle not delivered yet: still nothing.
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
     const duplicate = await applyDarajaC2bCallbackWithDb(db, {
       transactionType: "Pay Bill", transId: "C2B-1", transTime: "20261204120000",
       transAmount: 50, businessShortCode: "654321", billRefNumber: null,
       invoiceNumber: null, msisdn: "+254711111111", raw: "{}",
     });
     expect(duplicate.status).toBe("DUPLICATE");
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, attempt.attemptKey, { status: "DELIVERED", message: null, receipt: null });
     expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
 
     const unmatchedDb = createFakeDb(baseSeed());
@@ -654,6 +695,222 @@ describe("global auto-confirmation SMS (Phase 18)", () => {
     });
     expect(result.status).toBe("IGNORED");
     expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+  });
+
+  it("sends nothing on delivery when the switch is off", async () => {
+    const db = createFakeDb(baseSeed());
+    (db._tables.get(sellerOffers) as Row[])[0].ussdCode = "*544*1#";
+    seedPaidOrder(db, 1, 1, "1GB Daily");
+    await applyDarajaCallbackWithDb(db, {
+      checkoutRequestId: "ws_CO_1", merchantRequestId: "m1", resultCode: 0,
+      resultDescription: "The service request is processed successfully.",
+      receipt: "ABC1234567", amountKes: 50, phone: "+254711111111",
+    });
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "DELIVERED", message: null, receipt: null });
+    expect((db._tables.get(orders) as Row[])[0].status).toBe("FULFILLED");
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+  });
+});
+
+describe("unknown outcome and manual-review resolution (Phase 29)", () => {
+  function seedManualReviewOrder(db: any, orderId: number): void {
+    const now = new Date();
+    (db._tables.get(orders) as Row[]).push({
+      id: orderId, storefrontId: 1, publicId: `MB-ORDER-${orderId}`, userId: null,
+      payingPhone: "+254711111111", receivingPhone: "+254722222222", totalKes: 50,
+      status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN", createdAt: now, idempotencyKey: `key-${orderId}`,
+    });
+    (db._tables.get(orderItems) as Row[]).push({
+      id: orderId, orderId, offerId: 1, productNameSnapshot: "1GB Daily",
+      categorySnapshot: "Data", valueSnapshot: "1GB", validitySnapshot: "24 hours",
+      unitPriceKes: 50, quantity: 1,
+    });
+    (db._tables.get(paymentTransactions) as Row[]).push({
+      id: orderId, orderId, provider: "daraja", state: "SUCCESS", amountKes: 50,
+      checkoutRequestId: `ws_CO_${orderId}`, merchantRequestId: null, providerReference: "ABC1234567",
+    });
+    (db._tables.get(fulfillmentAttempts) as Row[]).push({
+      id: orderId, orderId, storefrontId: 1, attemptKey: `device-${orderId}-1`,
+      provider: "device-ussd", status: "UNKNOWN", deviceLinkId: 1,
+      errorMessage: "USSD outcome could not be confirmed.",
+    });
+  }
+
+  function seedPaidOrderWithAttempt(db: any, orderId: number): void {
+    (db._tables.get(sellerOffers) as Row[])[0].ussdCode = "*544*1#";
+    (db._tables.get(orders) as Row[]).push({
+      id: orderId, storefrontId: 1, publicId: `MB-ORDER-${orderId}`, userId: null,
+      payingPhone: "+254711111111", receivingPhone: "+254722222222", totalKes: 50,
+      status: "AWAITING_PAYMENT", fulfillmentStatus: "NOT_STARTED", createdAt: new Date(), idempotencyKey: `key-${orderId}`,
+    });
+    (db._tables.get(orderItems) as Row[]).push({
+      id: orderId, orderId, offerId: 1, productNameSnapshot: "1GB Daily",
+      categorySnapshot: "Data", valueSnapshot: "1GB", validitySnapshot: "24 hours",
+      unitPriceKes: 50, quantity: 1,
+    });
+    (db._tables.get(paymentTransactions) as Row[]).push({
+      id: orderId, orderId, provider: "daraja", state: "PENDING", amountKes: 50,
+      checkoutRequestId: `ws_CO_${orderId}`, merchantRequestId: null,
+    });
+  }
+
+  async function payOrder(db: any, orderId: number): Promise<void> {
+    const result = await applyDarajaCallbackWithDb(db, {
+      checkoutRequestId: `ws_CO_${orderId}`, merchantRequestId: "m1", resultCode: 0,
+      resultDescription: "The service request is processed successfully.",
+      receipt: "ABC1234567", amountKes: 50, phone: "+254711111111",
+    });
+    expect(result.status).toBe("SUCCESS");
+  }
+
+  it("UNKNOWN sends the honest checking SMS, never a delivery confirmation", async () => {
+    const db = createFakeDb(baseSeed());
+    await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    seedPaidOrderWithAttempt(db, 1);
+    await payOrder(db, 1);
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    const reported = await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "UNKNOWN", message: "USSD outcome could not be confirmed.", receipt: null });
+    expect(reported).toMatchObject({ status: "UNKNOWN", reused: false });
+    const order = (db._tables.get(orders) as Row[])[0];
+    expect(order.status).toBe("MANUAL_REVIEW");
+    expect(order.fulfillmentStatus).toBe("UNKNOWN");
+    const autoSms = db._tables.get(sellerAutoSms) as Row[];
+    expect(autoSms).toHaveLength(1);
+    expect(autoSms[0].kind).toBe("CHECKING");
+    expect(autoSms[0].targetKey).toBe("order:1");
+    const campaigns = db._tables.get(bulkSmsCampaigns) as Row[];
+    expect(campaigns).toHaveLength(1);
+    expect(campaigns[0].message).toBe("We have received your payment for 1GB Daily. We are checking your order and will confirm once your bundle is sent. Thank you for choosing us.");
+    expect(campaigns[0].message).not.toContain("You have received");
+    // A repeated UNKNOWN report never queues a second checking SMS.
+    await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "UNKNOWN", message: "USSD outcome could not be confirmed.", receipt: null });
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+  });
+
+  it("UNKNOWN sends nothing when the switch is off", async () => {
+    const db = createFakeDb(baseSeed());
+    seedPaidOrderWithAttempt(db, 1);
+    await payOrder(db, 1);
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    attempt.status = "PROCESSING";
+    attempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "UNKNOWN", message: null, receipt: null });
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+  });
+
+  it("UNKNOWN then retry then DELIVERED sends both messages, each once, on a fresh attempt", async () => {
+    const db = createFakeDb(baseSeed());
+    await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    seedPaidOrderWithAttempt(db, 1);
+    await payOrder(db, 1);
+    const firstAttempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    firstAttempt.status = "PROCESSING";
+    firstAttempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, "device-1-1", { status: "UNKNOWN", message: null, receipt: null });
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+    const retried = await retryManualReviewOrderWithDb(db, 1, 1);
+    expect(retried).toMatchObject({ orderId: 1, publicId: "MB-ORDER-1", queued: true, reused: false, attemptKey: "device-1-2" });
+    const attempts = db._tables.get(fulfillmentAttempts) as Row[];
+    expect(attempts).toHaveLength(2);
+    const secondAttempt = attempts.find(row => row.attemptKey === "device-1-2")!;
+    secondAttempt.status = "PROCESSING";
+    secondAttempt.deviceLinkId = 1;
+    await reportDeviceJobWithDb(db, 1, "device-1-2", { status: "DELIVERED", message: null, receipt: null });
+    expect((db._tables.get(orders) as Row[])[0].status).toBe("FULFILLED");
+    const autoSms = db._tables.get(sellerAutoSms) as Row[];
+    expect(autoSms.map(row => row.kind).sort()).toEqual(["CHECKING", "CONFIRMATION"]);
+    const campaigns = db._tables.get(bulkSmsCampaigns) as Row[];
+    expect(campaigns).toHaveLength(2);
+  });
+
+  it("retry refuses orders that are not in manual review or have no verified payment", async () => {
+    const db = createFakeDb(baseSeed());
+    seedPaidOrderWithAttempt(db, 1);
+    await payOrder(db, 1);
+    await expect(retryManualReviewOrderWithDb(db, 1, 1)).rejects.toThrow(/Only an order in manual review or failed/);
+    await expect(retryManualReviewOrderWithDb(db, 1, 999)).rejects.toThrow(/Order not found/);
+    const unpaidDb = createFakeDb(baseSeed());
+    seedManualReviewOrder(unpaidDb, 1);
+    (unpaidDb._tables.get(paymentTransactions) as Row[])[0].state = "FAILED";
+    await expect(retryManualReviewOrderWithDb(unpaidDb, 1, 1)).rejects.toThrow(/no verified payment/);
+    await expect(markOrderDeliveredWithDb(unpaidDb, 1, 1, 1)).rejects.toThrow(/no verified payment/);
+  });
+
+  it("mark as delivered records who and when, closes the attempt, and sends the confirmation once", async () => {
+    const db = createFakeDb(baseSeed());
+    await updateSellerSettingsWithDb(db, 1, { globalAutoConfirmationSms: true });
+    seedManualReviewOrder(db, 1);
+    const result = await markOrderDeliveredWithDb(db, 1, 7, 1);
+    expect(result).toMatchObject({ orderId: 1, publicId: "MB-ORDER-1", status: "FULFILLED", fulfillmentStatus: "SUCCESS" });
+    expect(result.manualDeliveredAt).toBeInstanceOf(Date);
+    const order = (db._tables.get(orders) as Row[])[0];
+    expect(order.manualDeliveredByUserId).toBe(7);
+    expect(order.manualDeliveredAt).toEqual(result.manualDeliveredAt);
+    const attempt = (db._tables.get(fulfillmentAttempts) as Row[])[0];
+    expect(attempt.status).toBe("MANUAL_REVIEW");
+    const autoSms = db._tables.get(sellerAutoSms) as Row[];
+    expect(autoSms).toHaveLength(1);
+    expect(autoSms[0].kind).toBe("CONFIRMATION");
+    // A second mark is refused: the order is already resolved.
+    await expect(markOrderDeliveredWithDb(db, 1, 7, 1)).rejects.toThrow(/Only an order in manual review or failed/);
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(1);
+  });
+
+  it("mark as delivered sends nothing when the switch is off and charges no token", async () => {
+    const db = createFakeDb(baseSeed());
+    seedManualReviewOrder(db, 1);
+    await markOrderDeliveredWithDb(db, 1, 7, 1);
+    expect((db._tables.get(orders) as Row[])[0].status).toBe("FULFILLED");
+    expect((db._tables.get(sellerAutoSms) as Row[])).toHaveLength(0);
+    expect((db._tables.get(ussdTokenDebits) as Row[] | undefined) ?? []).toHaveLength(0);
+    expect((db._tables.get(tokenReservations) as Row[] | undefined) ?? []).toHaveLength(0);
+  });
+
+  it("the seller's own order resolves, and another shop's order is not found", async () => {
+    const db = createFakeDb(baseSeed());
+    seedManualReviewOrder(db, 1);
+    const own = await getSellerOrderForResolutionWithDb(db, 1, "MB-ORDER-1");
+    expect(own).toMatchObject({ id: 1, publicId: "MB-ORDER-1", status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN", paymentState: "SUCCESS" });
+    await expect(getSellerOrderForResolutionWithDb(db, 2, "MB-ORDER-1")).rejects.toThrow(/Order not found/);
+    await expect(getSellerOrderForResolutionWithDb(db, 1, "MB-NOPE-1234")).rejects.toThrow(/Order not found/);
+  });
+
+  it("the orders list and the resolution view show the exact screen the phone last saw", async () => {
+    const db = createFakeDb(baseSeed());
+    seedManualReviewOrder(db, 1);
+    const listed = await listSellerTransactionsWithDb(db, 1, {});
+    expect(listed.orders).toHaveLength(1);
+    expect(listed.orders[0].latestAttemptError).toBe("USSD outcome could not be confirmed.");
+    const resolution = await getSellerOrderForResolutionWithDb(db, 1, "MB-ORDER-1");
+    expect(resolution.latestAttempt).toMatchObject({ attemptKey: "device-1-1", status: "UNKNOWN", errorMessage: "USSD outcome could not be confirmed." });
+    // A newer attempt replaces the screen shown: the seller always sees the latest one.
+    (db._tables.get(fulfillmentAttempts) as Row[]).push({
+      id: 2, orderId: 1, storefrontId: 1, attemptKey: "device-1-2",
+      provider: "device-ussd", status: "FAILED", deviceLinkId: 1,
+      errorMessage: "Invalid choice. Try again.",
+      createdAt: new Date(Date.now() + 60_000),
+    });
+    const listedAgain = await listSellerTransactionsWithDb(db, 1, {});
+    expect(listedAgain.orders[0].latestAttemptError).toBe("Invalid choice. Try again.");
+    const resolutionAgain = await getSellerOrderForResolutionWithDb(db, 1, "MB-ORDER-1");
+    expect(resolutionAgain.latestAttempt).toMatchObject({ attemptKey: "device-1-2", status: "FAILED", errorMessage: "Invalid choice. Try again." });
+  });
+
+  it("the device status reports available vs held tokens", async () => {
+    const db = createFakeDb(baseSeed());
+    (db._tables.get(ussdTokenBalances) as Row[]).push({ id: 1, storefrontId: 1, balance: 150 });
+    db._tables.set(tokenReservations, [
+      { id: 1, storefrontId: 1, attemptKey: "device-1-1", tokens: 1, status: "HELD" },
+      { id: 2, storefrontId: 1, attemptKey: "device-1-2", tokens: 1, status: "RELEASED" },
+    ]);
+    const status = await getDeviceStatusWithDb(db, 1);
+    expect(status.ussdAccess).toMatchObject({ tokenBalance: 150, reservedTokens: 1, availableTokens: 149 });
   });
 });
 
@@ -741,7 +998,11 @@ describe("cloud sync gate (Phase 18)", () => {
   it("accepts both uploads while Cloud Sync is on (the default)", async () => {
     const db = createFakeDb(baseSeed());
     const synced = await syncDeviceContactsWithDb(db, 1, [{ phone: "0733333333", name: "Synced Person" }]);
-    expect(synced.created).toBe(1);
+    // Phase 29 — the upload is accepted, but the unknown phone is
+    // skipped, never imported as a customer.
+    expect(synced.created).toBe(0);
+    expect(synced.skippedUnknown).toBe(1);
+    expect((db._tables.get(customers) as Row[]).some(row => row.phone === "+254733333333")).toBe(false);
     const reported = await reportDevicePermissionsWithDb(db, 1, { accessibility: true, callPhone: true });
     expect(reported).toEqual({ success: true });
     const link = (db._tables.get(deviceLinks) as Row[])[0];

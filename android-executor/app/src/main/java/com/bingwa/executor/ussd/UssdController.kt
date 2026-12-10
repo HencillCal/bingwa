@@ -58,7 +58,14 @@ class UssdController(private val context: Context) {
         return try {
             dial(code, slotIndex)
             val result = pending.await(timeoutMillis)
-            if (result is UssdResult.Unknown) UssdResult.Unknown(silenceReason(result.message)) else result
+            if (result is UssdResult.Unknown) {
+                // Phase 29 — a run that timed out leaves its USSD dialog
+                // open on the phone (the 2026-12-11 "Invalid choice"
+                // screen sat open with the keyboard up). End the session
+                // cleanly instead of leaving it for the seller to find.
+                if (pending.timedOut) UssdAccessibilityService.dismissOpenDialog()
+                UssdResult.Unknown(silenceReason(result.message))
+            } else result
         } catch (error: SecurityException) {
             UssdResult.Failure("CALL_PHONE permission was denied: ${error.message}")
         } catch (error: Exception) {
@@ -92,7 +99,10 @@ class UssdController(private val context: Context) {
 
     /** Explains a timed-out USSD session, including the case where the phone dialled a voice call. */
     private fun silenceReason(base: String): String {
-        if (callState() != TelephonyManager.CALL_STATE_IDLE) {
+        // Only blame a voice call when no USSD screen was seen at all:
+        // when a dialog text is in the message, that screen is the
+        // evidence and must not be replaced by a guess.
+        if (base.startsWith("No USSD dialog appeared") && callState() != TelephonyManager.CALL_STATE_IDLE) {
             return "The phone placed a voice call instead of opening the USSD menu. End the call and try again."
         }
         return "$base Check the code, the chosen line and the signal."

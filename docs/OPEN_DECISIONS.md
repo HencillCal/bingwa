@@ -155,3 +155,27 @@
 - **TLS.** `certbot` is installed; once DNS exists, `certbot --nginx -d bingwa.jinwiiltech.co.uk` issues the certificate. Cloudflare SSL mode should then be Full (strict). Session cookies already switch to `Secure; SameSite=None` from `x-forwarded-proto`, so HTTPS does not change application behaviour.
 - **Open items.** A DNS `A` record for `bingwa`; certificate issuance; rebuilding the executor with `-PbingwaServerUrl=https://bingwa.jinwiiltech.co.uk` and republishing `apks/`; a backup/restore policy for TiDB; and rotating the VPS root password, which was shared in plain text in chat.
 - **Verification.** Sign-up on the host returned 201 and wrote `users`/`storefronts`/`sellerMemberships` rows to TiDB; login returned 200 with a session cookie; `auth.me` returned the account; `admin.sellers` returned 403 for a non-owner; nginx served the Bingwa title, `/login` and hashed assets with 200 while the existing site kept answering; `/api/executor/version` reports `0.2.8`/`10` with the public `apkUrl` and the APK returns 3,097,164 bytes. The test account was deleted afterwards (TiDB back to 0 users). Runbook: `docs/DEPLOYMENT.md`.
+
+## 27. Current *180# menu path for the 250MB 24Hrs offer (added 2026-12-11, Phase 29)
+
+**Status:** unresolved — needs one hand walk on the executor phone.
+
+On 2026-12-11 the executor dialled offer b2's stored path `*180*5*2*pn*2*1#`
+and Safaricom answered "Invalid choice. Try again. … 98:MORE 0:BACK", so the
+stored step numbers do not match the menu as it stands today. Public sources
+confirm `*180#` is the Bingwa Sokoni menu and warn Safaricom moves menu
+options around, but no public source gives the exact current step numbering.
+The offer code was deliberately left unchanged in Phase 29 — a guessed
+correction would charge the next test to a wrong menu and fail the same way.
+
+**What settles it:** on the executor phone with the 0.4.3 build, open the
+executor → USSD console → "Show the *180# menu" and read the top menu it
+prints. Then dial `*180#` by hand and write down, screen by screen: (a) the
+number for the data/bundles list, (b) the number for "buy for another
+number" (or similarly worded), (c) the number for the 250MB 24Hrs bundle,
+(d) the number for the payment/confirm step — noting any screen that says
+"98:MORE" (the choice needed is on the next page; reply `98` first, then the
+choice). Compare those numbers with the offer's current path
+5 → 2 → number → 2 → 1. If any number differs, the offer's USSD code needs
+those exact new numbers. If the hand walk matches, the code was right and the
+2026-12-11 failure was the executor's interim-dialog bug, fixed in Phase 29.

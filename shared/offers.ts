@@ -56,6 +56,10 @@ export interface ExternalOffer {
   alternativeOfferId?: string;
   schedules?: ExternalOfferSchedule[];
   active?: boolean;
+  // Phase 29 — the offer's own delivery-confirmation text. It is sent
+  // only after delivery is confirmed (executor reports DELIVERED, or
+  // the seller marks the order delivered); a verified payment alone
+  // never sends it (server/db.ts queueOrderConfirmationSmsWithDb).
   confirmationSmsEnabled?: boolean;
   confirmationSmsTemplate?: string;
   confirmationSmsSimSlot?: number | string;

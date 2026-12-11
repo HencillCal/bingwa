@@ -41,6 +41,13 @@ export interface SeoMeta {
   ogType: "website";
   /** True for pages that must never be indexed (login-gated / admin). */
   noIndex: boolean;
+  /** HTTP status the shell is served with: real 404s for unknown routes. */
+  httpStatus: 200 | 404;
+  /**
+   * True when the shell HTML is identical for every visitor and may be
+   * edge-cached (public pages only — never seller/admin/login/order).
+   */
+  cacheable: boolean;
   /** JSON-LD value (without the <script> wrapper); null when none applies. */
   jsonLd: Record<string, unknown> | null;
 }
@@ -87,11 +94,28 @@ function shopJsonLd(shopName: string, slug: string): Record<string, unknown> {
   };
 }
 
+/**
+ * Cache-Control for cacheable public shells. Browsers always revalidate
+ * (max-age=0); the Cloudflare edge may serve the shell for 5 minutes
+ * (s-maxage) with a short stale-while-revalidate window. The shell holds
+ * no per-visitor data — plans, prices and auth state load via the API —
+ * so a cached shell can never show one visitor another's data. The short
+ * edge TTL also bounds how long a cached shell can reference pre-deploy
+ * hashed assets.
+ */
+export const PUBLIC_HTML_CACHE_CONTROL =
+  "public, max-age=0, s-maxage=300, stale-while-revalidate=30";
+
 function meta(
   title: string,
   description: string,
   path: string,
-  options: { noIndex?: boolean; jsonLd?: Record<string, unknown> | null } = {},
+  options: {
+    noIndex?: boolean;
+    httpStatus?: 200 | 404;
+    cacheable?: boolean;
+    jsonLd?: Record<string, unknown> | null;
+  } = {},
 ): SeoMeta {
   return {
     title,
@@ -100,6 +124,8 @@ function meta(
     ogImage: OG_IMAGE,
     ogType: "website",
     noIndex: options.noIndex ?? false,
+    httpStatus: options.httpStatus ?? 200,
+    cacheable: options.cacheable ?? false,
     jsonLd: options.jsonLd ?? null,
   };
 }
@@ -124,18 +150,23 @@ const SELLER_TITLES: Record<string, string> = {
 
 /**
  * SEO tags for a request path. `shop` is the open storefront for
- * /store/:slug when the database lookup succeeded; without it the shop
- * page gets generic shop tags (never an error).
+ * /store/:slug when the database lookup succeeded. `shopMissing` is true
+ * only when the lookup succeeded and no open shop has that slug — that is
+ * a real 404. When neither is set (lookup failed or not attempted) the
+ * shop page gets generic shop tags with a 200, never an error and never
+ * a false 404 for a shop that may exist.
  */
 export function getSeoMeta(
   rawPath: string,
   shop?: { name: string; slug: string } | null,
+  shopMissing = false,
 ): SeoMeta {
   const path = (rawPath || "/").split("?")[0].split("#")[0] || "/";
   const clean = path.length > 1 ? path.replace(/\/+$/, "") : path;
 
   if (clean === "/") {
     return meta(HOME_TITLE, HOME_DESCRIPTION, "/", {
+      cacheable: true,
       jsonLd: {
         "@context": "https://schema.org",
         "@graph": [organizationJsonLd(), websiteJsonLd()],
@@ -155,6 +186,7 @@ export function getSeoMeta(
       "Create a seller account — Bingwa",
       "Open your Bingwa seller shop: sell data bundles, airtime, minutes and SMS and get paid with M-Pesa.",
       "/signup",
+      { cacheable: true },
     );
   }
   if (clean === "/privacy") {
@@ -162,6 +194,7 @@ export function getSeoMeta(
       "Privacy Policy — Bingwa",
       "How Bingwa collects, uses and protects your personal information when you buy or sell data, airtime and SMS.",
       "/privacy",
+      { cacheable: true },
     );
   }
   if (clean === "/terms") {
@@ -169,6 +202,7 @@ export function getSeoMeta(
       "Terms of Service — Bingwa",
       "The terms that apply when you use Bingwa to buy or sell data bundles, airtime, minutes and SMS.",
       "/terms",
+      { cacheable: true },
     );
   }
   if (clean === "/refund") {
@@ -176,6 +210,7 @@ export function getSeoMeta(
       "Refund Policy — Bingwa",
       "When Bingwa refunds a purchase, how refunds are requested, and how long they take.",
       "/refund",
+      { cacheable: true },
     );
   }
   if (clean === "/order/status") {
@@ -207,19 +242,30 @@ export function getSeoMeta(
         `${shop.name} — Buy data, airtime & SMS on Bingwa`,
         `Buy data bundles, airtime, minutes and SMS from ${shop.name} on Bingwa. Pay with M-Pesa.`,
         `/store/${slug}`,
-        { jsonLd: shopJsonLd(shop.name, slug) },
+        { cacheable: true, jsonLd: shopJsonLd(shop.name, slug) },
       );
     }
+    if (shopMissing) {
+      // The lookup succeeded and no open shop has this slug: a real 404,
+      // so crawlers drop the URL instead of indexing a soft-404 shell.
+      return meta("Shop not found — Bingwa", "This Bingwa shop does not exist.", clean, {
+        noIndex: true,
+        httpStatus: 404,
+      });
+    }
+    // Lookup failed: generic tags, 200, not cacheable — never cache a
+    // generic shell over a real shop's name.
     return meta(
       "Shop on Bingwa — data, airtime & SMS",
       "Buy data bundles, airtime, minutes and SMS from a Bingwa seller. Pay with M-Pesa.",
       `/store/${slug}`,
     );
   }
-  // Unknown path: the SPA shows its not-found page (served with a 200 by
-  // the catch-all, or a real 404 on /404). Never index it.
+  // Unknown path: the SPA shows its not-found page; serve it with a real
+  // 404 status so crawlers treat it as gone, not as a soft-404.
   return meta("Page not found — Bingwa", "This Bingwa page does not exist.", clean, {
     noIndex: true,
+    httpStatus: 404,
   });
 }
 
@@ -283,16 +329,12 @@ export function injectSeoTags(html: string, metaValue: SeoMeta): string {
   return html;
 }
 
-/** Public pages crawlers may fetch. Seller/admin/account/order pages are login-gated. */
-export const SITEMAP_STATIC_PATHS = [
-  "/",
-  "/login",
-  "/signup",
-  "/privacy",
-  "/terms",
-  "/refund",
-  "/order/status",
-] as const;
+/**
+ * Indexable public pages for the sitemap. Login and order tracking are
+ * noindex (and /order/ is robots-disallowed), so they must not be listed:
+ * a sitemap that names noindex pages sends crawlers contradictory signals.
+ */
+export const SITEMAP_STATIC_PATHS = ["/", "/signup", "/privacy", "/terms", "/refund"] as const;
 
 const AI_TRAINING_CRAWLERS = [
   "Amazonbot",
@@ -373,12 +415,7 @@ export function buildSitemapXml(shops: SitemapShop[]): string {
   const urls = [
     sitemapUrl(`${SITE_URL}/`, today, "daily", "1.0"),
     ...SITEMAP_STATIC_PATHS.filter(p => p !== "/").map(p =>
-      sitemapUrl(
-        `${SITE_URL}${p}`,
-        today,
-        p === "/order/status" ? "weekly" : "monthly",
-        p === "/login" || p === "/signup" ? "0.7" : "0.5",
-      ),
+      sitemapUrl(`${SITE_URL}${p}`, today, "monthly", p === "/signup" ? "0.7" : "0.5"),
     ),
     ...shops.map(shop =>
       sitemapUrl(

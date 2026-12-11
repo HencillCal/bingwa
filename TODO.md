@@ -262,6 +262,15 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Store WebView scrollbar: `isVerticalScrollBarEnabled` + no fading + inside-overlay on the WebView in `MainActivity.kt`; styled visible scrollbar in `client/src/index.css`.
 - [x] Executor bumped to 0.4.4 / versionCode 21.
 - [x] Tests: 20 new in `server/seo.test.ts`; full suite 357/357, `tsc --noEmit` clean, production build passes; local production server curled as a crawler (per-page titles/canonicals, noindex on seller/login, clean robots, real sitemap, scrollbar CSS in the built bundle).
-- [ ] Post-deploy curl verification: `/store/onginjo` title must show the shop name (local check could only show the no-DB fallback), `/robots.txt` must stay clean with no Cloudflare template appended, `/sitemap.xml` must list open shops.
-- [ ] Build executor 0.4.4 on the VPS (back up the live 0.4.3 APK first), publish `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME=0.4.4` / `EXECUTOR_VERSION_CODE=21` in the VPS `.env`, restart, verify `/api/executor/version` returns 0.4.4/21 and the public download bytes + sha256 match the built APK exactly. Blocked: VPS password is not stored anywhere (key login fails) — needs Osijo to re-send it.
+- [x] Post-deploy curl verification (2026-12-11 evening): `/store/onginjo` title shows JinwiilTech; sitemap lists the shop; robots.txt needed a Cloudflare bot-management change (bot_preference_sync_enabled=false, cf_robots_variant=off) before the origin file served — verified clean afterwards.
+- [x] Executor 0.4.4 built on the VPS and published 2026-12-11 (3,139,350 bytes, sha256 d76f267f…; /api/executor/version 0.4.4/21; public download byte/sha exact match; 0.4.3 backed up on the VPS).
 - [ ] Osijo updates the phone to 0.4.4 and opens the store (Online Store / Your shop) to confirm the scroll line is visible. No live paid test in this phase.
+
+## Phase 31 — SEO quick fixes: sitemap, real 404s, public-page caching (2026-12-11)
+
+- [x] Live SEO measurement after Phase 30: titles/descriptions/canonicals/OG/JSON-LD/robots/sitemap all correct; weak points were sitemap listing noindex /login + /order/status, soft-404s (unknown path and unknown shop slug returned 200), and uncached public shells (~0.7–1.0s first byte measured).
+- [x] Sitemap lists indexable pages only (/, /signup, /privacy, /terms, /refund + open shops).
+- [x] Unknown routes and confirmed-missing shop slugs serve a real 404; a failed shop lookup still serves generic tags with 200 (never a false 404).
+- [x] Public shells (home, signup, legal, open shops) carry edge-cache headers; seller/admin/login/order shells are `private, no-store`. Cloudflare cache rule for the public paths respects origin headers.
+- [x] Tests: full suite 359/359, tsc clean, production build passes. Evidence: `docs/phases/PHASE-31-SEO-QUICK-FIXES.md`.
+- [ ] Google Search Console verification (needs Osijo's Google account) to measure indexing/rankings and submit the sitemap.

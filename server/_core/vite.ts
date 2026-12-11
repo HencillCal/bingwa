@@ -4,23 +4,38 @@ import { type Server } from "http";
 import { nanoid } from "nanoid";
 import path from "path";
 import { getPublicStorefrontBySlug } from "../db";
-import { getSeoMeta, injectSeoTags } from "../seo";
+import { getSeoMeta, injectSeoTags, PUBLIC_HTML_CACHE_CONTROL } from "../seo";
 
 // Phase 30 — SEO: the SPA shell carries the home tags; every other public
 // route gets its own title/meta/OG/canonical injected into the served
 // HTML so a crawler (curl) sees them without JavaScript. /store/:slug
-// looks the shop name up — best-effort only: any failure serves the shell
-// with generic shop tags, never an error page.
-async function serveSeoHtml(res: Response, requestPath: string, html: string, status = 200) {
+// looks the shop name up — best-effort only: a lookup failure serves the
+// shell with generic shop tags and a 200, never an error page and never
+// a false 404. Phase 31: unknown routes and unknown shop slugs serve a
+// real 404, and public shells carry edge-cache headers (the Cloudflare
+// cache rule for the public paths respects them); every other shell is
+// explicitly no-store so seller/admin/login/order pages — including the
+// executor app's WebView — are always fresh.
+async function serveSeoHtml(res: Response, requestPath: string, html: string, status?: number) {
   let meta = getSeoMeta(requestPath);
-  const storeMatch = /^\/store\/([^/]+)$/.exec(requestPath);
+  const storeMatch = /^\/store\/([^/]+)$/.exec(requestPath.split("?")[0]);
   if (storeMatch) {
     try {
       const shop = await getPublicStorefrontBySlug(decodeURIComponent(storeMatch[1]));
-      if (shop) meta = getSeoMeta(requestPath, { name: shop.name, slug: shop.slug });
-    } catch { /* generic shop tags */ }
+      meta = shop
+        ? getSeoMeta(requestPath, { name: shop.name, slug: shop.slug })
+        : getSeoMeta(requestPath, null, true);
+    } catch { /* generic shop tags, 200 */ }
   }
-  res.status(status).set({ "Content-Type": "text/html" }).end(injectSeoTags(html, meta));
+  const finalStatus = status ?? meta.httpStatus;
+  res
+    .status(finalStatus)
+    .set({
+      "Content-Type": "text/html",
+      "Cache-Control":
+        meta.cacheable && finalStatus === 200 ? PUBLIC_HTML_CACHE_CONTROL : "private, no-store",
+    })
+    .end(injectSeoTags(html, meta));
 }
 
 export async function setupVite(app: Express, server: Server) {

@@ -52,7 +52,7 @@ function formatDate(value: string | Date | null | undefined) {
 }
 
 function shopPill(status: ShopStatus | null) {
-  if (status === "open") return { label: "Open", className: "bg-[#eaf6ee] text-[#0b7a52]", dot: "bg-[#0aa468]" };
+  if (status === "open") return { label: "Open", className: "bg-[#eaf6ee] text-[#0b7a52]", dot: "bg-[#087e58]" };
   if (status === "paused") return { label: "Paused", className: "bg-[#fff7df] text-[#80651f]", dot: "bg-[#d29b1f]" };
   if (status === "draft") return { label: "Draft", className: "bg-[#eef1f0] text-[#53635d]", dot: "bg-[#9aa9a3]" };
   return { label: "No shop", className: "bg-[#f4f0ee] text-[#8a6a5f]", dot: "bg-[#c9a99e]" };
@@ -66,7 +66,7 @@ function googleSignInAvailable() {
 function TextField({ label, value, onChange, placeholder, disabled, hint }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean; hint?: string }) {
   return <label className="grid gap-1.5 text-sm">
     <span className="font-semibold text-[#2b3f39]">{label}</span>
-    <input value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} disabled={disabled} className="h-11 rounded-xl border border-[#cfe0d6] bg-white px-3 text-sm text-[#172321] outline-none focus:border-[#0aa468] focus:ring-2 focus:ring-[#0aa468]/30 disabled:bg-[#f4f8f5] disabled:text-[#8b9892]" />
+    <input value={value} onChange={event => onChange(event.target.value)} placeholder={placeholder} disabled={disabled} className="h-11 rounded-xl border border-[#cfe0d6] bg-white px-3 text-sm text-[#172321] outline-none focus:border-[#087e58] focus:ring-2 focus:ring-[#087e58]/30 disabled:bg-[#f4f8f5] disabled:text-[#8b9892]" />
     {hint && <span className="text-[11px] leading-4 text-[#8b9892]">{hint}</span>}
   </label>;
 }
@@ -186,7 +186,7 @@ export default function AdminSellers() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8b9892]" />
-          <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by shop, seller, email or phone" className="h-11 w-full rounded-xl border border-[#cfe0d6] bg-white pl-10 pr-3 text-sm outline-none focus:border-[#0aa468] focus:ring-2 focus:ring-[#0aa468]/30" />
+          <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by shop, seller, email or phone" className="h-11 w-full rounded-xl border border-[#cfe0d6] bg-white pl-10 pr-3 text-sm outline-none focus:border-[#087e58] focus:ring-2 focus:ring-[#087e58]/30" />
         </div>
         <button type="button" onClick={() => sellersQuery.refetch()} className="h-11 rounded-xl border border-[#cfe0d6] px-4 text-sm font-bold text-[#2b3f39] hover:bg-[#f6f8f7]">Refresh</button>
       </div>
@@ -240,7 +240,7 @@ export default function AdminSellers() {
                 <SelectField label="Account role" value={draft.role} onChange={value => setDraft({ ...draft, role: value as "seller" | "admin" })} disabled={seller.userId === auth.user?.id} options={[{ value: "seller", label: "Seller" }, { value: "admin", label: "Admin (owner console)" }]} hint={seller.userId === auth.user?.id ? "You cannot change your own role." : "Admins can open this directory."} />
               </div>
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={pending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Save className="size-4" /> {pending ? "Saving…" : "Save changes"}</Button>
+                <Button type="submit" disabled={pending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Save className="size-4" /> {pending ? "Saving…" : "Save changes"}</Button>
               </div>
               {updateMutation.error && <p className="mt-3 rounded-xl border border-[#e3c7bf] bg-[#fff7f4] px-4 py-3 text-sm text-[#9b503d]">{updateMutation.error.message}</p>}
             </form>}

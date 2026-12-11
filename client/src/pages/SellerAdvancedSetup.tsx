@@ -75,11 +75,11 @@ function NumberField(props: {
         max={props.max}
         value={props.value}
         onChange={event => props.onChange(Number(event.target.value))}
-        className="h-11 w-24 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]"
+        className="h-11 w-24 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
       />
       <span className="font-normal text-[#66736f]">{props.suffix} ({props.min}–{props.max})</span>
     </span>
-    <span className="text-xs font-normal text-[#8a9791]">{props.hint}</span>
+    <span className="text-xs font-normal text-[#5f7168]">{props.hint}</span>
   </label>;
 }
 
@@ -137,7 +137,7 @@ export default function SellerAdvancedSetup() {
       }}>
         <div className="grid gap-6 lg:grid-cols-2">
           <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
-            <div className="flex items-center gap-2"><SlidersHorizontal className="size-4 text-[#0aa468]" /><h2 className="text-lg font-bold">USSD dialling</h2></div>
+            <div className="flex items-center gap-2"><SlidersHorizontal className="size-4 text-[#087e58]" /><h2 className="text-lg font-bold">USSD dialling</h2></div>
             <div className="mt-4 grid gap-2">
               <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
                 SIM to run USSDs
@@ -151,7 +151,7 @@ export default function SellerAdvancedSetup() {
                   ]}
                   ariaLabel="SIM to run USSDs"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Used when a data plan does not pin its own SIM. Plans always win over this setting.</span>
+                <span className="text-xs font-normal text-[#5f7168]">Used when a data plan does not pin its own SIM. Plans always win over this setting.</span>
               </div>
               <NumberField
                 label="USSD timeout"
@@ -170,7 +170,7 @@ export default function SellerAdvancedSetup() {
                   options={(Object.keys(SPEED_LABELS) as SpeedMode[]).map(mode => ({ value: mode, label: SPEED_LABELS[mode] }))}
                   ariaLabel="Speed"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Speed is how often the executor checks for the next paid order — {POLL_INTERVAL_MS[form.speedMode] / 1000} seconds between checks right now. Faster uses more battery.</span>
+                <span className="text-xs font-normal text-[#5f7168]">Speed is how often the executor checks for the next paid order — {POLL_INTERVAL_MS[form.speedMode] / 1000} seconds between checks right now. Faster uses more battery.</span>
               </div>
               <NumberField
                 label="Delay after payment"
@@ -215,9 +215,9 @@ export default function SellerAdvancedSetup() {
                   value={form.senderFilter}
                   onChange={event => set("senderFilter", event.target.value)}
                   placeholder="MPESA,Paybill"
-                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]"
+                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Comma-separated sender IDs, e.g. MPESA. This filter is saved for a future SMS payment check and does not change anything yet.</span>
+                <span className="text-xs font-normal text-[#5f7168]">Comma-separated sender IDs, e.g. MPESA. This filter is saved for a future SMS payment check and does not change anything yet.</span>
               </label>
             </div>
 
@@ -253,9 +253,9 @@ export default function SellerAdvancedSetup() {
                   rows={3}
                   maxLength={500}
                   placeholder="Karibu! Thank you for buying from us."
-                  className="rounded-xl border border-[#d7e3dc] px-3 py-2 font-normal outline-none focus:border-[#0aa468]"
+                  className="rounded-xl border border-[#d7e3dc] px-3 py-2 font-normal outline-none focus:border-[#087e58]"
                 />
-                <span className="text-xs font-normal text-[#8a9791]">Sent with the Welcome SMS switch above. Nothing is sent while the switch is off or this text is empty.</span>
+                <span className="text-xs font-normal text-[#5f7168]">Sent with the Welcome SMS switch above. Nothing is sent while the switch is off or this text is empty.</span>
               </label>
               <ToggleRow
                 title="Global auto-confirmation SMS"
@@ -284,10 +284,10 @@ export default function SellerAdvancedSetup() {
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={updateMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]">
+          <Button type="submit" disabled={updateMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]">
             {updateMutation.isPending ? "Saving…" : "Save settings"}
           </Button>
-          {notice && <p className="text-sm font-semibold text-[#128a3e]">{notice}</p>}
+          {notice && <p className="text-sm font-semibold text-[#15803d]">{notice}</p>}
           {updateMutation.error && <p className="text-sm font-semibold text-[#b14e38]">{updateMutation.error.message}</p>}
         </div>
       </form>

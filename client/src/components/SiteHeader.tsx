@@ -109,7 +109,7 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
           {trailing}
           {/* Phase 17 — the header help button opens Support & Help (FAQ,
               setup guide, WhatsApp) instead of seller onboarding. */}
-          <Link href="/seller/support" aria-label="Support and help" className="grid size-10 place-items-center rounded-full bg-[#16a34a] text-white shadow-sm hover:bg-[#128a3e]">
+          <Link href="/seller/support" aria-label="Support and help" className="grid size-10 place-items-center rounded-full bg-[#15803d] text-white shadow-sm hover:bg-[#166534]">
             <Headphones className="size-4" />
           </Link>
         </div>
@@ -118,11 +118,11 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
 
     <button type="button" tabIndex={open ? 0 : -1} aria-label="Close menu" onClick={() => setOpen(false)} className={`fixed inset-0 z-40 bg-black/30 transition-opacity duration-200 ${open ? "opacity-100" : "pointer-events-none opacity-0"}`} />
 
-    <aside aria-label="Site navigation" aria-hidden={!open} className={`fixed inset-y-0 left-0 z-50 flex w-[290px] max-w-[85vw] flex-col bg-white shadow-[0_0_48px_rgba(15,23,18,0.18)] transition-transform duration-200 ${open ? "translate-x-0" : "-translate-x-full"}`}>
+    <aside aria-label="Site navigation" aria-hidden={!open} inert={!open} className={`fixed inset-y-0 left-0 z-50 flex w-[290px] max-w-[85vw] flex-col bg-white shadow-[0_0_48px_rgba(15,23,18,0.18)] transition-transform duration-200 ${open ? "translate-x-0" : "-translate-x-full"}`}>
       <div className="flex items-start justify-between gap-3 border-b border-[#eef1ef] px-5 py-4">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-[#1b2a26]">Bingwa Store</p>
-          <p className="mt-0.5 truncate text-[11px] text-[#98a4a0]">Commerce for mobile sellers</p>
+          <p className="mt-0.5 truncate text-[11px] text-[#5f7168]">Commerce for mobile sellers</p>
         </div>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close menu" className="grid size-8 shrink-0 place-items-center rounded-lg text-[#7b8a85] hover:bg-[#f3f5f4]">
           <X className="size-4" />
@@ -130,7 +130,7 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
       </div>
 
       {!auth.isAuthenticated && <div className="grid gap-1 border-b border-[#eef1ef] px-3 py-3">
-        <Link href="/login" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#128a3e] hover:bg-[#eaf6ef]">
+        <Link href="/login" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-[#15803d] hover:bg-[#eaf6ef]">
           <LogIn className="size-[18px]" /> Sign in
         </Link>
         <Link href="/signup" className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-[#42554f] hover:bg-[#f3f5f4]">
@@ -140,13 +140,13 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
 
       <div className="flex-1 overflow-y-auto px-3 py-4">
         {visibleSections.map((section, index) => <Fragment key={section.label}>
-          <p className={`px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#a4afaa] ${index === 0 ? "" : "pt-5"}`}>{section.label}</p>
+          <p className={`px-3 pb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#5f7168] ${index === 0 ? "" : "pt-5"}`}>{section.label}</p>
           <nav className="grid gap-0.5">
             {section.items.map(item => {
               const Icon = item.icon;
               const active = isActive(item.href);
-              return <Link key={item.href} href={item.href} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? "bg-[#eaf6ef] text-[#128a3e]" : "text-[#42554f] hover:bg-[#f3f5f4]"}`} aria-current={active ? "page" : undefined}>
-                <Icon className={`size-[18px] ${active ? "text-[#16a34a]" : "text-[#7b8a85]"}`} /> {item.label}
+              return <Link key={item.href} href={item.href} className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active ? "bg-[#eaf6ef] text-[#15803d]" : "text-[#42554f] hover:bg-[#f3f5f4]"}`} aria-current={active ? "page" : undefined}>
+                <Icon className={`size-[18px] ${active ? "text-[#15803d]" : "text-[#7b8a85]"}`} /> {item.label}
               </Link>;
             })}
           </nav>

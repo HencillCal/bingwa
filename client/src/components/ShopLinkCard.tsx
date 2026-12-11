@@ -43,7 +43,7 @@ export function ShopLinkCard({ slug, name, status, compact = false }: { slug?: s
   return <section className={`rounded-3xl border border-[#dfe9e2] bg-white shadow-sm ${compact ? "p-5" : "p-6"}`}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">Your shop link</p>
+        <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0a7a52]">Your shop link</p>
         <h2 className={`mt-2 font-bold ${compact ? "text-base" : "text-lg"}`}>Send it to customers to start selling</h2>
         <p className="mt-2 max-w-xl text-sm leading-6 text-[#66736f]">Anyone who opens this link sees your live plans, picks one and pays by M-Pesa on their own phone. Share it on WhatsApp, SMS or your status.</p>
       </div>
@@ -58,13 +58,13 @@ export function ShopLinkCard({ slug, name, status, compact = false }: { slug?: s
         placeholder="Loading your shop address…"
         onFocus={event => event.currentTarget.select()}
         onClick={event => event.currentTarget.select()}
-        className="h-11 min-w-0 flex-1 rounded-xl bg-[#f4f8f5] px-4 font-mono text-xs text-[#31524a] outline-none focus:ring-2 focus:ring-[#0aa468]/40"
+        className="h-11 min-w-0 flex-1 rounded-xl bg-[#f4f8f5] px-4 font-mono text-xs text-[#31524a] outline-none focus:ring-2 focus:ring-[#087e58]/40"
       />
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={copy} disabled={!shopUrl} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#cfe0d6] px-4 text-sm font-bold text-[#2b3f39] hover:bg-[#f6f8f7] disabled:opacity-50">
-          {state === "copied" ? <Check className="size-4 text-[#0aa468]" /> : <Copy className="size-4" />}{state === "copied" ? "Link copied" : "Copy link"}
+          {state === "copied" ? <Check className="size-4 text-[#087e58]" /> : <Copy className="size-4" />}{state === "copied" ? "Link copied" : "Copy link"}
         </button>
-        {shopUrl && <a href={whatsappShareUrl(shopUrl, name)} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#0aa468] px-4 text-sm font-bold text-white hover:bg-[#087e58]"><MessageCircle className="size-4" /> Send on WhatsApp</a>}
+        {shopUrl && <a href={whatsappShareUrl(shopUrl, name)} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#087e58] px-4 text-sm font-bold text-white hover:bg-[#065f43]"><MessageCircle className="size-4" /> Send on WhatsApp</a>}
       </div>
     </div>
 

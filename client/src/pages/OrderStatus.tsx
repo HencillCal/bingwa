@@ -92,13 +92,13 @@ export default function OrderStatus() {
       <SiteHeader />
       <main className="mx-auto max-w-3xl px-5 py-12 sm:px-8 sm:py-16">
         <div className="max-w-xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#128a3e]">Order status</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#15803d]">Order status</p>
           <h1 className="mt-3 text-4xl font-semibold tracking-[-0.05em]">Track an order reference.</h1>
           <p className="mt-4 text-sm leading-6 text-[#5c6b63]">Enter the reference from checkout to see your payment and delivery status.</p>
         </div>
         <form className="mt-8 flex flex-col gap-3 sm:flex-row" onSubmit={event => { event.preventDefault(); setSubmittedReference(reference.trim()); }}>
-          <input required value={reference} onChange={event => setReference(event.target.value)} className="h-12 flex-1 rounded-full border border-[#e2e6e3] bg-white px-5 text-sm outline-none placeholder:text-[#a4afaa] focus:border-[#16a34a] focus:ring-2 focus:ring-[#16a34a]/15" placeholder="MB-AB12CD34EF56" aria-label="Order reference" />
-          <Button type="submit" className="h-12 rounded-full bg-[#16a34a] text-white hover:bg-[#128a3e]"><Search className="size-4" /> Look up</Button>
+          <input required value={reference} onChange={event => setReference(event.target.value)} className="h-12 flex-1 rounded-full border border-[#e2e6e3] bg-white px-5 text-sm outline-none placeholder:text-[#5f7168] focus:border-[#15803d] focus:ring-2 focus:ring-[#15803d]/15" placeholder="MB-AB12CD34EF56" aria-label="Order reference" />
+          <Button type="submit" className="h-12 rounded-full bg-[#15803d] text-white hover:bg-[#166534]"><Search className="size-4" /> Look up</Button>
         </form>
         {statusQuery.isFetching && <p className="mt-6 text-sm text-[#5c6b63]">Looking up the order…</p>}
         {statusQuery.error && <div className="mt-6 rounded-2xl border border-[#f0d5cd] bg-[#fdf3f0] p-4 text-sm text-[#b14e38]">{statusQuery.error.message}</div>}
@@ -107,11 +107,11 @@ export default function OrderStatus() {
           <section className="mt-8 rounded-3xl border border-[#e2e6e3] bg-white p-7 shadow-sm">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#128a3e]">{order.reference}</p>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#15803d]">{order.reference}</p>
                 <h2 className="mt-2 text-2xl font-semibold">KES {order.totalKes.toLocaleString()}</h2>
                 <p className="mt-1 text-sm text-[#5c6b63]">{order.items.length} item{order.items.length === 1 ? "" : "s"} · receiving {order.receivingPhone}</p>
               </div>
-              <div className={`grid size-11 place-items-center rounded-2xl ${delivered ? "bg-[#e8f5ec] text-[#16a34a]" : "bg-[#fdf7e7] text-[#8a6d1f]"}`}>{delivered ? <CheckCircle2 className="size-5" /> : <Clock3 className="size-5" />}</div>
+              <div className={`grid size-11 place-items-center rounded-2xl ${delivered ? "bg-[#e8f5ec] text-[#15803d]" : "bg-[#fdf7e7] text-[#8a6d1f]"}`}>{delivered ? <CheckCircle2 className="size-5" /> : <Clock3 className="size-5" />}</div>
             </div>
             <div className="mt-7 grid gap-3 sm:grid-cols-3">
               <StatusCard label="Order" value={order.status} />
@@ -132,7 +132,7 @@ export default function OrderStatus() {
                       if (!window.confirm(`Retry fulfilment for ${ownerOrder.publicId}? The executor will dial the USSD code again. The customer is not charged again.`)) return;
                       retryMutation.mutate({ orderId: ownerOrder.id });
                     }}
-                    className="inline-flex h-10 items-center rounded-lg bg-[#16a34a] px-4 text-sm font-bold text-white hover:bg-[#128a3e] disabled:opacity-60"
+                    className="inline-flex h-10 items-center rounded-lg bg-[#15803d] px-4 text-sm font-bold text-white hover:bg-[#166534] disabled:opacity-60"
                   >
                     {retryMutation.isPending ? "Working…" : "Retry fulfilment"}
                   </button>
@@ -152,7 +152,7 @@ export default function OrderStatus() {
                 {actionError ? <p className="mt-3 text-sm font-semibold text-[#b34037]">{actionError}</p> : null}
               </div>
             )}
-            <div className="mt-6 flex items-center gap-2 text-xs text-[#5c6b63]"><ShieldCheck className="size-4 text-[#16a34a]" /> Public lookup — no account required.</div>
+            <div className="mt-6 flex items-center gap-2 text-xs text-[#5c6b63]"><ShieldCheck className="size-4 text-[#15803d]" /> Public lookup — no account required.</div>
           </section>
         )}
       </main>

@@ -61,7 +61,7 @@ export default function SellerDashboard() {
   return <SellerShell
     title="Overview"
     subtitle={storefront?.name ? `${storefront.name} — everything about your shop, one page per task.` : "Everything about your shop is split into pages — open a card to manage just that part."}
-    actions={storefront && <a href={`/store/${storefront.slug}`} className="inline-flex items-center gap-2 rounded-full bg-[#16a34a] px-5 py-3 text-sm font-bold text-white hover:bg-[#128a3e]"><ExternalLink className="size-4" /> View customer shop</a>}
+    actions={storefront && <a href={`/store/${storefront.slug}`} className="inline-flex items-center gap-2 rounded-full bg-[#15803d] px-5 py-3 text-sm font-bold text-white hover:bg-[#166534]"><ExternalLink className="size-4" /> View customer shop</a>}
   >
     <section className="grid gap-4 sm:grid-cols-3">
       <Metric icon={<Package className="size-4" />} label="Packages" value={String(catalogue.length)} />
@@ -79,7 +79,7 @@ export default function SellerDashboard() {
           <p className="mt-1 text-sm text-[#66736f]">The executor claims no USSD jobs and sends no Bulk SMS batches. Scheduled sales stay scheduled — they do not promote while paused.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" disabled={resumeMutation.isPending} onClick={() => resumeMutation.mutate({ paused: false })} className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58] disabled:opacity-60"><Play className="size-4" /> Resume automation</button>
+          <button type="button" disabled={resumeMutation.isPending} onClick={() => resumeMutation.mutate({ paused: false })} className="inline-flex items-center gap-2 rounded-full bg-[#087e58] px-4 py-2 text-sm font-bold text-white hover:bg-[#065f43] disabled:opacity-60"><Play className="size-4" /> Resume automation</button>
           <Link href="/seller/profile" className="inline-flex items-center gap-2 rounded-full border border-[#b9d6c4] px-4 py-2 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Profile</Link>
         </div>
       </div>
@@ -101,7 +101,7 @@ export default function SellerDashboard() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Link href="/seller/support" className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58]">Open setup guide <ArrowRight className="size-4" /></Link>
+          <Link href="/seller/support" className="inline-flex items-center gap-2 rounded-full bg-[#087e58] px-4 py-2 text-sm font-bold text-white hover:bg-[#065f43]">Open setup guide <ArrowRight className="size-4" /></Link>
           <button type="button" aria-label="Dismiss setup banner" onClick={dismissSetupBanner} className="grid size-9 place-items-center rounded-full text-[#7b8a85] hover:bg-[#f3f5f4]"><X className="size-4" /></button>
         </div>
       </div>
@@ -111,7 +111,7 @@ export default function SellerDashboard() {
     <section className={`mt-4 rounded-3xl border p-6 shadow-sm ${subscriptionQuery.data && !subscriptionQuery.data.canUseUssd ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]"><Coins className="size-4" /> Subscription</p>
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0a7a52]"><Coins className="size-4" /> Subscription</p>
           <p className="mt-2 text-lg font-bold">
             {subscriptionQuery.data
               ? subscriptionQuery.data.activeSubscription
@@ -142,7 +142,7 @@ export default function SellerDashboard() {
     <section className={`mt-4 rounded-3xl border p-6 shadow-sm ${executorQuery.data && executorQuery.data.devices.some(d => d.appVersionCode !== null && d.appVersionCode < executorQuery.data.latest.versionCode) ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]"><Smartphone className="size-4" /> Executor app</p>
+          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-[#0a7a52]"><Smartphone className="size-4" /> Executor app</p>
           <p className="mt-2 text-lg font-bold">
             {executorQuery.data
               ? executorQuery.data.devices.some(d => d.appVersionCode !== null && d.appVersionCode < executorQuery.data.latest.versionCode)
@@ -162,7 +162,7 @@ export default function SellerDashboard() {
               : ""}
           </p>
         </div>
-        <a href="/api/executor/apk" download className="inline-flex items-center gap-2 rounded-full bg-[#0aa468] px-4 py-2 text-sm font-bold text-white hover:bg-[#087e58]"><Download className="size-4" /> Download executor</a>
+        <a href="/api/executor/apk" download className="inline-flex items-center gap-2 rounded-full bg-[#087e58] px-4 py-2 text-sm font-bold text-white hover:bg-[#065f43]"><Download className="size-4" /> Download executor</a>
       </div>
     </section>
 
@@ -178,7 +178,7 @@ export default function SellerDashboard() {
             key={filter}
             type="button"
             onClick={() => setOverviewTimeFilter(filter)}
-            className={`h-8 rounded-full px-3 text-xs font-semibold ${overviewTimeFilter === filter ? "bg-[#eaf6ef] text-[#128a3e] ring-1 ring-[#16a34a]" : "bg-white text-[#5d6f68] ring-1 ring-[#d7e3dc] hover:bg-[#f6f8f7]"}`}
+            className={`h-8 rounded-full px-3 text-xs font-semibold ${overviewTimeFilter === filter ? "bg-[#eaf6ef] text-[#15803d] ring-1 ring-[#15803d]" : "bg-white text-[#5d6f68] ring-1 ring-[#d7e3dc] hover:bg-[#f6f8f7]"}`}
           >
             {TRANSACTION_TIME_FILTER_LABELS[filter]}
           </button>)}
@@ -186,14 +186,14 @@ export default function SellerDashboard() {
       </div>
 
       {overviewQuery.isLoading
-        ? <p className="mt-4 text-sm text-[#8a9791]">Loading sales overview…</p>
+        ? <p className="mt-4 text-sm text-[#5f7168]">Loading sales overview…</p>
         : overviewQuery.error
           ? <p className="mt-4 text-sm text-[#b34037]">Sales overview is unavailable: {overviewQuery.error.message}</p>
           : overviewQuery.data && <>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-2xl border border-[#e4ece6] p-4">
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#7b8983]">Successful</p>
-                <p className="mt-2 text-2xl font-bold text-[#128a3e]">{overviewQuery.data.counts.successful}</p>
+                <p className="mt-2 text-2xl font-bold text-[#15803d]">{overviewQuery.data.counts.successful}</p>
                 <p className="mt-1 text-xs text-[#66736f]">Paid orders in this period</p>
               </div>
               <div className="rounded-2xl border border-[#e4ece6] p-4">
@@ -224,9 +224,9 @@ export default function SellerDashboard() {
                   {overviewQuery.data.weekly.map(day => <div key={day.date} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
                     <span className="text-[10px] font-bold text-[#5d6f68]">{day.successfulAmountKes > 0 ? day.successfulAmountKes.toLocaleString() : ""}</span>
                     <div className="flex h-24 w-full items-end rounded-lg bg-[#f3f5f4]">
-                      <div className="w-full rounded-lg bg-[#16a34a]" style={{ height: `${Math.max(day.successfulAmountKes > 0 ? 6 : 0, (day.successfulAmountKes / max) * 100)}%` }} />
+                      <div className="w-full rounded-lg bg-[#15803d]" style={{ height: `${Math.max(day.successfulAmountKes > 0 ? 6 : 0, (day.successfulAmountKes / max) * 100)}%` }} />
                     </div>
-                    <span className="text-[10px] text-[#8a9791]">{day.label}</span>
+                    <span className="text-[10px] text-[#5f7168]">{day.label}</span>
                   </div>)}
                 </div>;
               })()}
@@ -235,7 +235,7 @@ export default function SellerDashboard() {
             <div className="mt-6">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold">Recent transactions</h3>
-                <Link href="/seller/orders" className="text-xs font-semibold text-[#16a34a] hover:underline">View all</Link>
+                <Link href="/seller/orders" className="text-xs font-semibold text-[#15803d] hover:underline">View all</Link>
               </div>
               {overviewQuery.data.recentTransactions.length === 0
                 ? <p className="mt-4 rounded-2xl border border-dashed border-[#bfd4c8] p-6 text-center text-sm text-[#66736f]">No orders in this period. Share your shop link to start selling.</p>
@@ -256,7 +256,7 @@ export default function SellerDashboard() {
     <section className="mt-6 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">Shop status</p>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0a7a52]">Shop status</p>
           <p className="mt-2 text-lg font-bold">{storefront ? statusLabels[storefront.status] ?? storefront.status : "Loading…"}</p>
           <p className="mt-1 text-sm text-[#66736f]">{storefront?.tillNumber ? `Payments go to till ${storefront.tillNumber}` : "No till number set yet — customers cannot pay until you add one."}</p>
         </div>
@@ -273,8 +273,8 @@ export default function SellerDashboard() {
         const Icon = item.icon;
         return <Link key={item.href} href={item.href} className="group rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm transition hover:border-[#9fd3b6] hover:shadow-md">
           <div className="flex items-center justify-between">
-            <span className="grid size-11 place-items-center rounded-2xl bg-[#eef7f1] text-[#0aa468]"><Icon className="size-5" /></span>
-            <ArrowRight className="size-4 text-[#9aa8a2] transition group-hover:translate-x-1 group-hover:text-[#0aa468]" />
+            <span className="grid size-11 place-items-center rounded-2xl bg-[#eef7f1] text-[#087e58]"><Icon className="size-5" /></span>
+            <ArrowRight className="size-4 text-[#9aa8a2] transition group-hover:translate-x-1 group-hover:text-[#087e58]" />
           </div>
           <h2 className="mt-4 text-lg font-bold">{item.title}</h2>
           <p className="mt-2 text-sm leading-6 text-[#66736f]">{item.body}</p>

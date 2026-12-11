@@ -56,7 +56,7 @@ export default function SellerTill() {
             <Select ariaLabel="Shop status" value={storeStatus} onChange={value => setStoreStatus(value as typeof storeStatus)} options={statusOptions} />
           </div>
           <div className="flex items-center gap-3">
-            <Button disabled={storefrontMutation.isPending} type="submit" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Save className="size-4" /> Save till settings</Button>
+            <Button disabled={storefrontMutation.isPending} type="submit" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Save className="size-4" /> Save till settings</Button>
             {saved && !storefrontMutation.isPending && <span className="text-xs font-semibold text-[#0b7a52]">Saved</span>}
           </div>
           {storefrontMutation.error && <p className="text-xs text-[#b14e38]">{storefrontMutation.error.message}</p>}

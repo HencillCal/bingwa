@@ -38,7 +38,7 @@ const RefundPolicy = lazy(() => import("./pages/Legal").then(m => ({ default: m.
 function PageLoading() {
   return <div className="grid min-h-[60vh] place-items-center bg-[#f7f9f7]">
     <div className="flex flex-col items-center gap-3 text-sm font-semibold text-[#5d6d66]">
-      <span className="size-8 animate-spin rounded-full border-[3px] border-[#cfe3d7] border-t-[#0aa468]" />
+      <span className="size-8 animate-spin rounded-full border-[3px] border-[#cfe3d7] border-t-[#087e58]" />
       Loading…
     </div>
   </div>;

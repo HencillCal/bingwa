@@ -148,7 +148,7 @@ export default function SellerDevices() {
       variant="outline"
       disabled={!available || revoking}
       onClick={() => { setMethod(value); setSecret(""); setActionError(null); }}
-      className={`rounded-full ${method === value ? "border-[#0aa468] bg-[#eef7f1] text-[#0d6b5d]" : ""}`}
+      className={`rounded-full ${method === value ? "border-[#087e58] bg-[#eef7f1] text-[#0d6b5d]" : ""}`}
     >
       <Icon className="size-4" /> {label}
     </Button>
@@ -163,8 +163,8 @@ export default function SellerDevices() {
           event.preventDefault();
           deviceCreateMutation.mutate({ label: deviceLabel }, { onSuccess: data => { setFreshToken(data); setDeviceLabel(""); } });
         }}>
-          <input required value={deviceLabel} onChange={event => setDeviceLabel(event.target.value)} placeholder="e.g. Shop phone 1" className="h-11 min-w-48 flex-1 rounded-xl border border-[#d7e3dc] px-3 text-sm outline-none focus:border-[#0aa468]" />
-          <Button type="submit" disabled={deviceCreateMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Plus className="size-4" /> Generate key</Button>
+          <input required value={deviceLabel} onChange={event => setDeviceLabel(event.target.value)} placeholder="e.g. Shop phone 1" className="h-11 min-w-48 flex-1 rounded-xl border border-[#d7e3dc] px-3 text-sm outline-none focus:border-[#087e58]" />
+          <Button type="submit" disabled={deviceCreateMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Plus className="size-4" /> Generate key</Button>
         </form>
         {deviceCreateMutation.error && <p className="mt-2 text-xs text-[#b14e38]">{deviceCreateMutation.error.message}</p>}
         {freshToken && <div className="mt-4 rounded-2xl border border-[#b9d6c4] bg-[#eef7f1] p-4">
@@ -172,7 +172,7 @@ export default function SellerDevices() {
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <code className="min-w-0 flex-1 break-all rounded-xl bg-white px-3 py-2 text-xs">{freshToken.token}</code>
             <Button type="button" variant="outline" className="rounded-full" onClick={async () => setCopied(await copyText(freshToken.token) ? "done" : "failed")}>
-              {copied === "done" ? <><Check className="size-4 text-[#0aa468]" /> Copied</> : <><Copy className="size-4" /> Copy</>}
+              {copied === "done" ? <><Check className="size-4 text-[#087e58]" /> Copied</> : <><Copy className="size-4" /> Copy</>}
             </Button>
           </div>
           {copied === "failed" && <p className="mt-2 text-xs font-semibold text-[#b14e38]">Could not copy automatically — press and hold the key to copy it.</p>}
@@ -186,12 +186,12 @@ export default function SellerDevices() {
             ? <p className="rounded-2xl border border-dashed border-[#bfd4c8] p-6 text-center text-sm text-[#66736f]">No phones paired yet. Generate a key to start.</p>
             : devices.map(link => <div key={link.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e4ece6] p-4">
               <div className="flex items-start gap-3">
-                <span className="grid size-10 place-items-center rounded-xl bg-[#eef7f1] text-[#0aa468]"><Smartphone className="size-4" /></span>
+                <span className="grid size-10 place-items-center rounded-xl bg-[#eef7f1] text-[#087e58]"><Smartphone className="size-4" /></span>
                 <div>
                   <p className="font-bold">{link.label}</p>
                   <p className="text-xs text-[#66736f]">{link.tokenPrefix}… · {link.status}{link.lastSeenAt ? ` · last seen ${new Date(link.lastSeenAt).toLocaleString()}` : " · never connected"}</p>
                   {link.status === "revoked" && link.removeAfter && <p className="mt-1 text-xs font-semibold text-[#8a4634]">This revoked phone will disappear by {new Date(link.removeAfter).toLocaleString()}.</p>}
-                  {link.status === "active" && !link.canReveal && <p className="mt-1 text-xs text-[#8a9791]">Older key: it cannot be shown again. Generate a new key if you need to pair this phone again.</p>}
+                  {link.status === "active" && !link.canReveal && <p className="mt-1 text-xs text-[#5f7168]">Older key: it cannot be shown again. Generate a new key if you need to pair this phone again.</p>}
                 </div>
               </div>
               {link.status === "active" && <div className="flex flex-wrap gap-2">
@@ -222,7 +222,7 @@ export default function SellerDevices() {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <code className="min-w-0 flex-1 break-all rounded-xl bg-white px-3 py-2 text-xs">{revealed.token}</code>
               <Button type="button" variant="outline" className="rounded-full" onClick={async () => setCopied(await copyText(revealed.token) ? "done" : "failed")}>
-                {copied === "done" ? <><Check className="size-4 text-[#0aa468]" /> Copied</> : <><Copy className="size-4" /> Copy</>}
+                {copied === "done" ? <><Check className="size-4 text-[#087e58]" /> Copied</> : <><Copy className="size-4" /> Copy</>}
               </Button>
             </div>
           </div>
@@ -241,18 +241,18 @@ export default function SellerDevices() {
 
               {!passkeyAvailable && !hasPassword && !emailCodeAvailable && <div className="mt-4 rounded-2xl border border-[#f0c9bb] bg-[#fdf1ec] p-4 text-sm leading-6 text-[#8a4634]">
                 Set an account password in Profile first. You can then use that password here and set up a passkey.
-                <div className="mt-3"><Button type="button" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => { window.location.href = "/seller/profile"; }}>Open Profile</Button></div>
+                <div className="mt-3"><Button type="button" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => { window.location.href = "/seller/profile"; }}>Open Profile</Button></div>
               </div>}
 
               {method === "passkey" && passkeyAvailable && <div className="mt-5">
-                <Button type="button" disabled={passkeyBusy} className="w-full rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={submitPasskey}>
+                <Button type="button" disabled={passkeyBusy} className="w-full rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={submitPasskey}>
                   <Fingerprint className="size-4" /> {passkeyBusy ? "Waiting for passkey…" : "Confirm with passkey"}
                 </Button>
               </div>}
 
               {method === "password" && hasPassword && <label className="mt-5 grid gap-2 text-sm font-semibold text-[#31524a]">
                 Your account password
-                <input autoFocus type="password" autoComplete="current-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="Password" className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]" />
+                <input autoFocus type="password" autoComplete="current-password" value={secret} onChange={event => setSecret(event.target.value)} placeholder="Password" className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]" />
               </label>}
 
               {method === "email" && emailCodeAvailable && <div className="mt-5 grid gap-3">
@@ -266,22 +266,22 @@ export default function SellerDevices() {
                 {emailNotice && <p className="text-xs font-semibold text-[#0d6b5d]">{emailNotice}</p>}
                 <label className="grid gap-2 text-sm font-semibold text-[#31524a]">
                   6-digit email code
-                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={secret} onChange={event => setSecret(event.target.value.replace(/\D/g, ""))} placeholder="123456" className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]" />
+                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={secret} onChange={event => setSecret(event.target.value.replace(/\D/g, ""))} placeholder="123456" className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]" />
                 </label>
               </div>}
 
-              {!emailCodeAvailable && <p className="mt-3 text-xs leading-5 text-[#8a9791]">Email codes will appear here after Bingwa email sending is configured. Password and passkey confirmation work without email.</p>}
+              {!emailCodeAvailable && <p className="mt-3 text-xs leading-5 text-[#5f7168]">Email codes will appear here after Bingwa email sending is configured. Password and passkey confirmation work without email.</p>}
               {actionError && <p className="mt-3 text-xs font-semibold text-[#b14e38]">{actionError}</p>}
             </>}
 
         <div className="mt-6 flex flex-wrap justify-end gap-2">
           {revoking
-            ? <Button type="button" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => { setCountdown(null); pendingConfirmationRef.current = null; }}>Undo — keep this phone</Button>
+            ? <Button type="button" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => { setCountdown(null); pendingConfirmationRef.current = null; }}>Undo — keep this phone</Button>
             : <>
               <Button type="button" variant="outline" className="rounded-full" onClick={closeAction}>{revealed ? "Done" : "Cancel"}</Button>
               {!revealed && method !== "passkey" && <Button
                 type="button"
-                className={`rounded-full text-white ${action.type === "revoke" ? "bg-[#b14e38] hover:bg-[#943f2d]" : "bg-[#0aa468] hover:bg-[#087e58]"}`}
+                className={`rounded-full text-white ${action.type === "revoke" ? "bg-[#b14e38] hover:bg-[#943f2d]" : "bg-[#087e58] hover:bg-[#065f43]"}`}
                 disabled={(method === "password" && !secret) || (method === "email" && secret.length !== 6) || deviceRevealMutation.isPending}
                 onClick={submitSecret}
               >{action.type === "reveal" ? "Show key" : `Revoke in ${REVOKE_SECONDS} s`}</Button>}

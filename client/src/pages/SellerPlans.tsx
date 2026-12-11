@@ -246,7 +246,7 @@ export default function SellerPlans() {
       </div>
       <input ref={importOffersInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) void importJsonFile(file, "offers"); event.target.value = ""; }} />
       <input ref={importSignaturesInputRef} type="file" accept=".json,application/json" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) void importJsonFile(file, "signatures"); event.target.value = ""; }} />
-      <Button type="button" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={openNew}><Plus className="size-4" /> Add plan</Button>
+      <Button type="button" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={openNew}><Plus className="size-4" /> Add plan</Button>
     </>}
   >
     {importSummary && <section className="mb-5 rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
@@ -266,7 +266,7 @@ export default function SellerPlans() {
         <h2 className="text-xl font-bold">Insert Default Catalog &amp; Signatures</h2>
         <p className="mt-3 text-sm text-[#53635d]">This adds the default Bingwa catalog (30 offers) and its verified USSD signatures (17) to your shop. Existing offers are not deleted: offers already in your catalog are updated in place, and running this again adds nothing new. One default offer (1000SMS - 7Days) has a malformed USSD code and will be reported instead of imported.</p>
         <div className="mt-5 flex gap-2">
-          <Button type="button" disabled={insertDefaultMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => insertDefaultMutation.mutate()}>Insert default catalog</Button>
+          <Button type="button" disabled={insertDefaultMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => insertDefaultMutation.mutate()}>Insert default catalog</Button>
           <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmDefault(false)}>Cancel</Button>
         </div>
       </div>
@@ -278,7 +278,7 @@ export default function SellerPlans() {
           <h2 className="font-bold text-[#80651f]">Your shop is {dashboardQuery.data.storefront.status} — customers cannot see your plans yet</h2>
           <p className="mt-1 text-sm text-[#66736f]">You have {catalogue.filter(row => row.offer.available).length} enabled plan(s). Open the shop to show them on your public shop page.</p>
         </div>
-        <Button type="button" disabled={openShopMutation.isPending} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => {
+        <Button type="button" disabled={openShopMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => {
           const shop = dashboardQuery.data!.storefront;
           openShopMutation.mutate({
             name: shop.name,
@@ -295,14 +295,14 @@ export default function SellerPlans() {
 
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">
-        {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#0aa468] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category}</button>)}
+        {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#087e58] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category}</button>)}
       </div>
       <Link href="/seller/devices" className="inline-flex items-center gap-2 rounded-full border border-[#cfe0d4] bg-white px-4 py-2 text-sm font-semibold text-[#0d6b5d] hover:bg-[#eef7f1]"><Smartphone className="size-4" /> Executor phones</Link>
     </div>
 
     {visible.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-[#dfe9e2] bg-white px-4 py-3 shadow-sm">
       <label className="inline-flex items-center gap-2 text-sm font-semibold text-[#31524a]">
-        <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} className="size-4 accent-[#0aa468]" />
+        <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} className="size-4 accent-[#087e58]" />
         Select all {categoryFilter === "All" ? "plans" : `${categoryFilter} plans`} ({visible.length})
       </label>
       <span className="text-sm text-[#66736f]">{selectedIds.length} selected</span>
@@ -319,10 +319,10 @@ export default function SellerPlans() {
         {visible.map(row => <article key={row.product.id} className="relative rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <input type="checkbox" aria-label={`Select ${row.product.name}`} checked={selectedIds.includes(row.product.id)} onChange={() => toggleSelected(row.product.id)} className="mt-1 size-4 shrink-0 accent-[#0aa468]" />
+              <input type="checkbox" aria-label={`Select ${row.product.name}`} checked={selectedIds.includes(row.product.id)} onChange={() => toggleSelected(row.product.id)} className="mt-1 size-4 shrink-0 accent-[#087e58]" />
               <div>
               <h2 className="text-lg font-bold">{row.product.name}</h2>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#0b9563]">
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#0a7a52]">
                 {row.product.category}
                 {row.product.value && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.value}</span>}
                 {row.product.validity && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.validity}</span>}
@@ -359,7 +359,7 @@ export default function SellerPlans() {
             <Fact icon={<RefreshCw className="size-4" />} label="Auto Retry" value={row.offer.autoRetry ? `On · ${row.offer.autoRetryMax}× · Pending/Failed` : "Off"} />
             <Fact icon={<ShieldCheck className="size-4" />} label="Type" value="Simple" />
           </dl>
-          <p className="mt-4 text-xs text-[#8a9791]">Last updated: {new Date(row.offer.updatedAt).toLocaleString()}</p>
+          <p className="mt-4 text-xs text-[#5f7168]">Last updated: {new Date(row.offer.updatedAt).toLocaleString()}</p>
         </article>)}
     </section>
 
@@ -390,17 +390,17 @@ export default function SellerPlans() {
           <Field label="Safaricom Price (KES)" value={draft.referencePriceKes} type="number" onChange={value => setDraft({ ...draft, referencePriceKes: value })} placeholder="20" hint="Reference network price" />
           <label className="grid gap-2 text-sm font-semibold text-[#31524a]">Payment Mode
             <Select value={draft.paymentMode} onValueChange={value => setDraft({ ...draft, paymentMode: value as PlanDraft["paymentMode"] })}>
-              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#0aa468] focus:ring-[#0aa468]/20 data-[state=open]:border-[#0aa468]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#087e58] focus:ring-[#087e58]/20 data-[state=open]:border-[#087e58]"><SelectValue /></SelectTrigger>
               <SelectContent position="popper" className="rounded-xl border-[#d7e3dc] p-1 shadow-xl shadow-black/10">
                 <SelectItem value="TILL_SIM" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">Till SIM</SelectItem>
                 <SelectItem value="ALL" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">All</SelectItem>
               </SelectContent>
             </Select>
-            <span className="text-xs font-normal text-[#8a9791]">Where the user should send payment</span>
+            <span className="text-xs font-normal text-[#5f7168]">Where the user should send payment</span>
           </label>
           <label className="grid gap-2 text-sm font-semibold text-[#31524a]">Auto Retry
             <Select value={draft.autoRetry ? String(draft.autoRetryMax) : "0"} onValueChange={value => { const next = Number(value); setDraft({ ...draft, autoRetry: next > 0, autoRetryMax: Math.max(1, next) }); }}>
-              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#0aa468] focus:ring-[#0aa468]/20 data-[state=open]:border-[#0aa468]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#087e58] focus:ring-[#087e58]/20 data-[state=open]:border-[#087e58]"><SelectValue /></SelectTrigger>
               <SelectContent position="popper" className="rounded-xl border-[#d7e3dc] p-1 shadow-xl shadow-black/10">
                 <SelectItem value="0" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">Off</SelectItem>
                 <SelectItem value="1" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">On · 1 retry</SelectItem>
@@ -408,52 +408,52 @@ export default function SellerPlans() {
                 <SelectItem value="3" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">On · 3 retries</SelectItem>
               </SelectContent>
             </Select>
-            <span className="text-xs font-normal text-[#8a9791]">Retries pending/failed executions automatically</span>
+            <span className="text-xs font-normal text-[#5f7168]">Retries pending/failed executions automatically</span>
           </label>
           <label className="grid gap-2 text-sm font-semibold text-[#31524a]">Execute on SIM
             <Select value={draft.executeSim} onValueChange={value => setDraft({ ...draft, executeSim: value as PlanDraft["executeSim"] })}>
-              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#0aa468] focus:ring-[#0aa468]/20 data-[state=open]:border-[#0aa468]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#087e58] focus:ring-[#087e58]/20 data-[state=open]:border-[#087e58]"><SelectValue /></SelectTrigger>
               <SelectContent position="popper" className="rounded-xl border-[#d7e3dc] p-1 shadow-xl shadow-black/10">
                 <SelectItem value="SIM1" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">SIM 1</SelectItem>
                 <SelectItem value="SIM2" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">SIM 2</SelectItem>
               </SelectContent>
             </Select>
-            <span className="text-xs font-normal text-[#8a9791]">SIM that dials the USSD code</span>
+            <span className="text-xs font-normal text-[#5f7168]">SIM that dials the USSD code</span>
           </label>
           <label className="grid gap-2 text-sm font-semibold text-[#31524a]">Notification SIM
             <Select value={draft.notificationSim} onValueChange={value => setDraft({ ...draft, notificationSim: value as PlanDraft["notificationSim"] })}>
-              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#0aa468] focus:ring-[#0aa468]/20 data-[state=open]:border-[#0aa468]"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#087e58] focus:ring-[#087e58]/20 data-[state=open]:border-[#087e58]"><SelectValue /></SelectTrigger>
               <SelectContent position="popper" className="rounded-xl border-[#d7e3dc] p-1 shadow-xl shadow-black/10">
                 <SelectItem value="SIM1" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">SIM 1</SelectItem>
                 <SelectItem value="SIM2" className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">SIM 2</SelectItem>
               </SelectContent>
             </Select>
-            <span className="text-xs font-normal text-[#8a9791]">SIM that receives delivery SMS</span>
+            <span className="text-xs font-normal text-[#5f7168]">SIM that receives delivery SMS</span>
           </label>
-          <label className="flex items-center gap-2 text-sm text-[#53635d] sm:col-span-2"><input type="checkbox" checked={draft.available} onChange={event => setDraft({ ...draft, available: event.target.checked })} /> Enable plan <span className="text-xs text-[#8a9791]">— when disabled, purchases of this plan are marked as failed</span></label>
-          <label className="flex items-center gap-2 text-sm text-[#53635d] sm:col-span-2"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable points for this plan <span className="text-xs text-[#8a9791]">— award points on purchase (rules pending, see open decisions)</span></label>
+          <label className="flex items-center gap-2 text-sm text-[#53635d] sm:col-span-2"><input type="checkbox" checked={draft.available} onChange={event => setDraft({ ...draft, available: event.target.checked })} /> Enable plan <span className="text-xs text-[#5f7168]">— when disabled, purchases of this plan are marked as failed</span></label>
+          <label className="flex items-center gap-2 text-sm text-[#53635d] sm:col-span-2"><input type="checkbox" checked={draft.pointsEnabled} onChange={event => setDraft({ ...draft, pointsEnabled: event.target.checked })} /> Enable points for this plan <span className="text-xs text-[#5f7168]">— award points on purchase (rules pending, see open decisions)</span></label>
         </div>
         {formError && <p className="mt-3 text-xs text-[#b14e38]">{formError}</p>}
-        <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="mt-5 w-full rounded-full bg-[#0aa468] text-white hover:bg-[#087e58] sm:w-fit">{editingProductId ? "Save plan" : "Add plan"}</Button>
+        <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="mt-5 w-full rounded-full bg-[#087e58] text-white hover:bg-[#065f43] sm:w-fit">{editingProductId ? "Save plan" : "Add plan"}</Button>
       </form>
     </div>}
   </SellerShell>;
 }
 
 function ToggleChip({ active, onClick, activeLabel, inactiveLabel }: { active: boolean; onClick: () => void; activeLabel: string; inactiveLabel: string }) {
-  return <button type="button" onClick={onClick} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${active ? "bg-[#e2f4e9] text-[#0b7a52]" : "bg-[#f1f3f2] text-[#8a9791]"}`}>
-    <span className={`grid size-4 place-items-center rounded-full ${active ? "bg-[#0aa468] text-white" : "bg-[#c9d2cd]"}`}>{active ? <Check className="size-3" /> : <X className="size-3" />}</span>
+  return <button type="button" onClick={onClick} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${active ? "bg-[#e2f4e9] text-[#0b7a52]" : "bg-[#f1f3f2] text-[#5f7168]"}`}>
+    <span className={`grid size-4 place-items-center rounded-full ${active ? "bg-[#087e58] text-white" : "bg-[#c9d2cd]"}`}>{active ? <Check className="size-3" /> : <X className="size-3" />}</span>
     {active ? activeLabel : inactiveLabel}
   </button>;
 }
 
 function Fact({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
-  return <div className="rounded-2xl border border-[#e9f0eb] p-3"><div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#8a9791]">{icon}{label}</div><p className="mt-1.5 text-sm font-semibold text-[#172321]">{value}</p></div>;
+  return <div className="rounded-2xl border border-[#e9f0eb] p-3"><div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.1em] text-[#5f7168]">{icon}{label}</div><p className="mt-1.5 text-sm font-semibold text-[#172321]">{value}</p></div>;
 }
 
 function Field({ label, value, onChange, placeholder, type = "text", hint }: { label: string; value: string; onChange: (value: string) => void; placeholder: string; type?: string; hint?: string }) {
   return <label className="grid gap-2 text-sm font-semibold text-[#31524a]">{label}
-    <input required value={value} type={type} onChange={event => onChange(event.target.value)} placeholder={placeholder} className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#0aa468]" />
-    {hint && <span className="text-xs font-normal text-[#8a9791]">{hint}</span>}
+    <input required value={value} type={type} onChange={event => onChange(event.target.value)} placeholder={placeholder} className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]" />
+    {hint && <span className="text-xs font-normal text-[#5f7168]">{hint}</span>}
   </label>;
 }

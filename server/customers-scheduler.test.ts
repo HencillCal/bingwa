@@ -451,6 +451,31 @@ describe("customers (Phase 13)", () => {
     expect(db._tables.get(customers)).toHaveLength(2);
   });
 
+  it("backfill counts a MANUAL_REVIEW order as a purchase only when its payment verified SUCCESS", async () => {
+    const db = createFakeDb(baseSeed());
+    db._tables.get(orders).push(
+      { id: 1, storefrontId: 1, publicId: "MB-1", payingPhone: "+254712345678", receivingPhone: "+254712345678", totalKes: 20, status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN", createdAt: new Date("2026-12-01T09:00:00.000Z") },
+      { id: 2, storefrontId: 1, publicId: "MB-2", payingPhone: "+254711111111", receivingPhone: "+254711111111", totalKes: 99, status: "MANUAL_REVIEW", fulfillmentStatus: "UNKNOWN", createdAt: new Date("2026-12-02T09:00:00.000Z") },
+    );
+    db._tables.get(paymentTransactions).push(
+      { id: 1, orderId: 1, state: "SUCCESS", amountKes: 20 },
+      { id: 2, orderId: 2, state: "FAILED", amountKes: 99 },
+    );
+    const first = await backfillCustomersWithDb(db, 1);
+    expect(first).toEqual({ customers: 2, purchases: 1, totalSpentKes: 20 });
+    const rows = db._tables.get(customers);
+    const paid = rows.find((row: Row) => row.phone === "+254712345678");
+    expect(paid.totalPurchases).toBe(1);
+    expect(paid.totalSpentKes).toBe(20);
+    expect(paid.lastPurchaseAt).toEqual(new Date("2026-12-01T09:00:00.000Z"));
+    const unpaid = rows.find((row: Row) => row.phone === "+254711111111");
+    expect(unpaid.totalPurchases).toBe(0);
+    expect(unpaid.totalSpentKes).toBe(0);
+
+    const second = await backfillCustomersWithDb(db, 1);
+    expect(second).toEqual(first);
+  });
+
   it("lists customers with name/phone search and status filter plus per-status counts", async () => {
     const db = createFakeDb(baseSeed());
     await ensureCustomerWithDb(db, 1, "0712345678", "Wanjiru", "order");

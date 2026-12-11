@@ -74,12 +74,36 @@ describe("getSeoMeta", () => {
     expect(meta.title).toContain("Bingwa");
     expect(meta.noIndex).toBe(false);
     expect(meta.canonical).toBe(`${SITE_URL}/store/no-such-shop`);
+    // Lookup not attempted/failed: 200 (never a false 404), not cacheable.
+    expect(meta.httpStatus).toBe(200);
+    expect(meta.cacheable).toBe(false);
+  });
+
+  it("a confirmed-missing shop slug is a real 404", () => {
+    const meta = getSeoMeta("/store/no-such-shop", null, true);
+    expect(meta.httpStatus).toBe(404);
+    expect(meta.noIndex).toBe(true);
+    expect(meta.cacheable).toBe(false);
   });
 
   it("unknown paths are noindex not-found pages", () => {
     const meta = getSeoMeta("/nope");
     expect(meta.title).toContain("not found");
     expect(meta.noIndex).toBe(true);
+    expect(meta.httpStatus).toBe(404);
+    expect(meta.cacheable).toBe(false);
+  });
+
+  it("only public shells are edge-cacheable", () => {
+    for (const path of ["/", "/signup", "/privacy", "/terms", "/refund"]) {
+      expect(getSeoMeta(path).cacheable).toBe(true);
+      expect(getSeoMeta(path).httpStatus).toBe(200);
+    }
+    expect(getSeoMeta("/store/onginjo", { name: "Onginjo Shop", slug: "onginjo" }).cacheable).toBe(true);
+    for (const path of ["/login", "/order/status", "/account/orders", "/seller/dashboard", "/admin"]) {
+      expect(getSeoMeta(path).cacheable).toBe(false);
+      expect(getSeoMeta(path).httpStatus).toBe(200);
+    }
   });
 
   it("a trailing slash does not change the page", () => {
@@ -178,9 +202,12 @@ describe("buildSitemapXml", () => {
     const xml = buildSitemapXml([]);
     expect(xml).not.toContain("<!doctype html>");
     expect(xml).toContain("<urlset");
-    for (const path of ["/", "/login", "/signup", "/privacy", "/terms", "/refund", "/order/status"]) {
+    for (const path of ["/", "/signup", "/privacy", "/terms", "/refund"]) {
       expect(xml).toContain(`<loc>${SITE_URL}${path === "/" ? "/" : path}</loc>`);
     }
+    // Noindex pages never appear: listing them contradicts their robots meta.
+    expect(xml).not.toContain(`${SITE_URL}/login</loc>`);
+    expect(xml).not.toContain("/order/status");
     // Gated routes never appear.
     expect(xml).not.toContain("/seller/");
     expect(xml).not.toContain("/admin/");

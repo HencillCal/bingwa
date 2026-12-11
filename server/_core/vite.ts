@@ -1,8 +1,27 @@
-import express, { type Express } from "express";
+import express, { type Express, type Response } from "express";
 import fs from "fs";
 import { type Server } from "http";
 import { nanoid } from "nanoid";
 import path from "path";
+import { getPublicStorefrontBySlug } from "../db";
+import { getSeoMeta, injectSeoTags } from "../seo";
+
+// Phase 30 — SEO: the SPA shell carries the home tags; every other public
+// route gets its own title/meta/OG/canonical injected into the served
+// HTML so a crawler (curl) sees them without JavaScript. /store/:slug
+// looks the shop name up — best-effort only: any failure serves the shell
+// with generic shop tags, never an error page.
+async function serveSeoHtml(res: Response, requestPath: string, html: string, status = 200) {
+  let meta = getSeoMeta(requestPath);
+  const storeMatch = /^\/store\/([^/]+)$/.exec(requestPath);
+  if (storeMatch) {
+    try {
+      const shop = await getPublicStorefrontBySlug(decodeURIComponent(storeMatch[1]));
+      if (shop) meta = getSeoMeta(requestPath, { name: shop.name, slug: shop.slug });
+    } catch { /* generic shop tags */ }
+  }
+  res.status(status).set({ "Content-Type": "text/html" }).end(injectSeoTags(html, meta));
+}
 
 export async function setupVite(app: Express, server: Server) {
   // Dev-only deps stay out of the production bundle's import graph, so the
@@ -43,7 +62,10 @@ export async function setupVite(app: Express, server: Server) {
         `src="/src/main.tsx?v=${nanoid()}"`
       );
       const page = await vite.transformIndexHtml(url, template);
-      res.status(200).set({ "Content-Type": "text/html" }).end(page);
+      // originalUrl, not req.path: req.path is unreliable inside the "*"
+      // catch-all (live check showed every route injected the home tags),
+      // while originalUrl always carries the full request path.
+      await serveSeoHtml(res, url, page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
       next(e);
@@ -62,15 +84,31 @@ export function serveStatic(app: Express) {
     );
   }
 
-  app.use(express.static(distPath));
+  // index:false so "/" also goes through the catch-all below: express.static
+  // would otherwise serve dist/public/index.html directly and the home page
+  // would never get its (identical, but canonical) injected tags.
+  app.use(express.static(distPath, { index: false }));
+
+  const indexPath = path.resolve(distPath, "index.html");
 
   // the app's not-found page keeps a real 404 status for crawlers
-  app.get("/404", (_req, res) => {
-    res.status(404).sendFile(path.resolve(distPath, "index.html"));
+  app.get("/404", async (_req, res) => {
+    try {
+      await serveSeoHtml(res, "/404", await fs.promises.readFile(indexPath, "utf-8"), 404);
+    } catch {
+      res.status(404).sendFile(indexPath);
+    }
   });
 
   // fall through to index.html if the file doesn't exist
-  app.use("*", (_req, res) => {
-    res.sendFile(path.resolve(distPath, "index.html"));
+  app.use("*", async (req, res) => {
+    try {
+      // originalUrl, not req.path: req.path is unreliable inside the "*"
+      // catch-all (live check showed every route injected the home tags),
+      // while originalUrl always carries the full request path.
+      await serveSeoHtml(res, req.originalUrl, await fs.promises.readFile(indexPath, "utf-8"));
+    } catch {
+      res.sendFile(indexPath);
+    }
   });
 }

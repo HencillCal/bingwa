@@ -54,6 +54,22 @@
 
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; }
+/* Phase 30 — a permanent, visible scroll line on every page. The executor
+   renders the store in a WebView, which shows no scrollbar of its own:
+   the site must draw one, and the WebView must not fade it out (see
+   MainActivity.kt). Same styling in desktop browsers. */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: #0d6b5d var(--muted);
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--muted); }
+::-webkit-scrollbar-thumb {
+  background: #0d6b5d;
+  border-radius: 8px;
+  border: 2px solid var(--muted);
+}
+::-webkit-scrollbar-thumb:hover { background: #0a554a; }
 body {
   margin: 0;
   min-width: 320px;

@@ -253,3 +253,15 @@ Advance only after the current phase is completed and the user explicitly says `
 - [ ] Osijo walks the `*180#` menu once on the phone (executor USSD console → "Show the *180# menu", then by hand) and confirms 5→2→number→2→1 for the 250MB 24Hrs offer (open decision 27).
 - [ ] Live retest with a real small purchase: pay, confirm the customer gets the checking SMS (not a delivery claim) while fulfilment is unknown, and the delivery confirmation only after DELIVERED.
 - [ ] Ask Osijo whether to delete the 2,000 zero-purchase Customers rows.
+
+## Phase 30 — SEO pass + store WebView scrollbar, executor 0.4.4 (2026-12-11)
+
+- [x] Re-audited live with curl: every page served the generic title, no description/OG/canonical/JSON-LD; robots.txt was the Cloudflare template + SPA shell; sitemap.xml was the shell HTML; store WebView had no scroll line.
+- [x] Per-page SEO tags injected server-side (`server/seo.ts`): home, login/signup, seller pages (noindex), legal pages, order/account pages, `/store/:slug` with the shop name when the storefront is open; OG/Twitter cards with the existing `/brand/icon-512.png`; JSON-LD Organization + WebSite (home) and Store (shop pages); template comment block removed from `client/index.html`.
+- [x] Real `GET /robots.txt` (allow public, disallow seller/admin/api/account/order, AI-training crawlers disallowed, Sitemap line) and `GET /sitemap.xml` (static public pages + one entry per open shop), served before the SPA catch-all; sitemap degrades to static pages only when the DB is unreachable.
+- [x] Store WebView scrollbar: `isVerticalScrollBarEnabled` + no fading + inside-overlay on the WebView in `MainActivity.kt`; styled visible scrollbar in `client/src/index.css`.
+- [x] Executor bumped to 0.4.4 / versionCode 21.
+- [x] Tests: 20 new in `server/seo.test.ts`; full suite 357/357, `tsc --noEmit` clean, production build passes; local production server curled as a crawler (per-page titles/canonicals, noindex on seller/login, clean robots, real sitemap, scrollbar CSS in the built bundle).
+- [ ] Post-deploy curl verification: `/store/onginjo` title must show the shop name (local check could only show the no-DB fallback), `/robots.txt` must stay clean with no Cloudflare template appended, `/sitemap.xml` must list open shops.
+- [ ] Build executor 0.4.4 on the VPS (back up the live 0.4.3 APK first), publish `apks/bingwa-executor.apk`, set `EXECUTOR_VERSION_NAME=0.4.4` / `EXECUTOR_VERSION_CODE=21` in the VPS `.env`, restart, verify `/api/executor/version` returns 0.4.4/21 and the public download bytes + sha256 match the built APK exactly. Blocked: VPS password is not stored anywhere (key login fails) — needs Osijo to re-send it.
+- [ ] Osijo updates the phone to 0.4.4 and opens the store (Online Store / Your shop) to confirm the scroll line is visible. No live paid test in this phase.

@@ -2310,6 +2310,16 @@ class MainActivity : Activity() {
         }
         val view = WebView(this).apply {
             setBackgroundColor(Ui.BG)
+            // Phase 30 — the store renders in this WebView, and Phase 29's
+            // permanent scrollbars only covered the native ScrollViews
+            // (drawer ~line 278, page ~line 441), so the store showed no
+            // scroll line at all. A WebView draws no scrollbar of its own
+            // unless asked: keep the vertical bar always visible, never
+            // faded, overlaid inside the content so it reads against the
+            // page background; the site CSS (index.css) styles the thumb.
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true

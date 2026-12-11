@@ -463,6 +463,30 @@ export async function listItemsForOrders(orderIds: number[]) {
   return listItemsForOrdersWithDb(db, orderIds);
 }
 
+export async function getPublicStorefrontBySlug(slug: string) {
+  // Phase 30 — SEO: the shop name for /store/:slug tags. Returns null for
+  // a missing, draft or paused shop; the caller falls back to generic tags.
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db
+    .select({ id: storefronts.id, slug: storefronts.slug, name: storefronts.name, status: storefronts.status })
+    .from(storefronts)
+    .where(and(eq(storefronts.slug, slug), eq(storefronts.status, "open")))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function listOpenStorefrontSlugs() {
+  // Phase 30 — SEO: one sitemap entry per open shop.
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select({ slug: storefronts.slug, updatedAt: storefronts.updatedAt })
+    .from(storefronts)
+    .where(eq(storefronts.status, "open"))
+    .orderBy(asc(storefronts.slug));
+}
+
 export async function listPublicCatalogueBySlug(slug: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");

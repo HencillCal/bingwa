@@ -30,14 +30,14 @@ export default function NotFound() {
     <main className="mx-auto w-full max-w-xl px-4 pb-16 pt-12 sm:px-6 sm:pt-16">
       <div className="rounded-2xl border border-[#e2e6e3] bg-white p-8 text-center shadow-[0_10px_30px_rgba(24,134,67,0.06)] sm:p-10">
         <img src="/brand/icon-192.png" alt="" width={56} height={56} className="mx-auto size-14 rounded-2xl shadow-[0_8px_24px_rgba(24,134,67,0.25)]" />
-        <p className="mt-6 text-5xl font-semibold tracking-[-0.04em] text-[#128a3e]">404</p>
+        <p className="mt-6 text-5xl font-semibold tracking-[-0.04em] text-[#15803d]">404</p>
         <h1 className="mt-2 text-xl font-semibold">This page does not exist</h1>
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[#66736f]">The link may be out of date or the page may have been removed.</p>
         <div className="mt-7 grid gap-3">
-          <button type="button" onClick={() => setLocation("/")} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#16a34a] text-sm font-semibold text-white shadow-sm transition hover:bg-[#128a3e]">
+          <button type="button" onClick={() => setLocation("/")} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#15803d] text-sm font-semibold text-white shadow-sm transition hover:bg-[#166534]">
             Go to the home page
           </button>
-          <Link href="/order/status" className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#128a3e] hover:underline">
+          <Link href="/order/status" className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#15803d] hover:underline">
             <Compass className="size-4" /> Track an order instead <ArrowLeft className="size-3.5 rotate-180" />
           </Link>
         </div>

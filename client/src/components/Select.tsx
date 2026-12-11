@@ -84,10 +84,10 @@ export function Select({ value, onChange, options, placeholder = "Select", ariaL
       onClick={() => { if (!disabled) setOpen(isOpen => !isOpen); }}
       onKeyDown={onKeyDown}
       disabled={disabled}
-      className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 text-left outline-none transition ${size === "sm" ? "h-9 text-xs" : "h-11 text-sm"} ${disabled ? "cursor-not-allowed border-[#d7e3dc] bg-[#f4f8f5] text-[#8b9892]" : open ? "border-[#16a34a] ring-2 ring-[#16a34a]/15" : "border-[#d7e3dc] hover:border-[#b9d6c4]"}`}
+      className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 text-left outline-none transition ${size === "sm" ? "h-9 text-xs" : "h-11 text-sm"} ${disabled ? "cursor-not-allowed border-[#d7e3dc] bg-[#f4f8f5] text-[#8b9892]" : open ? "border-[#15803d] ring-2 ring-[#15803d]/15" : "border-[#d7e3dc] hover:border-[#b9d6c4]"}`}
     >
-      <span className={`truncate ${selected ? "text-[#1b2a26]" : "text-[#a4afaa]"}`}>{selected?.label ?? placeholder}</span>
-      <ChevronDown className={`size-4 shrink-0 transition-transform duration-150 ${open ? "rotate-180 text-[#16a34a]" : "text-[#7b8a85]"}`} />
+      <span className={`truncate ${selected ? "text-[#1b2a26]" : "text-[#5f7168]"}`}>{selected?.label ?? placeholder}</span>
+      <ChevronDown className={`size-4 shrink-0 transition-transform duration-150 ${open ? "rotate-180 text-[#15803d]" : "text-[#7b8a85]"}`} />
     </button>
 
     {open && <div
@@ -109,10 +109,10 @@ export function Select({ value, onChange, options, placeholder = "Select", ariaL
           onPointerDown={event => event.preventDefault()}
           onMouseEnter={() => setActive(index)}
           onClick={() => choose(option)}
-          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm transition ${isSelected ? "bg-[#eaf6ef] font-semibold text-[#128a3e]" : index === active ? "bg-[#f1f6f3] text-[#1b2a26]" : "text-[#42554f]"}`}
+          className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm transition ${isSelected ? "bg-[#eaf6ef] font-semibold text-[#15803d]" : index === active ? "bg-[#f1f6f3] text-[#1b2a26]" : "text-[#42554f]"}`}
         >
           <span className="truncate">{option.label}</span>
-          {isSelected && <Check className="size-4 shrink-0 text-[#16a34a]" />}
+          {isSelected && <Check className="size-4 shrink-0 text-[#15803d]" />}
         </button>;
       })}
     </div>}

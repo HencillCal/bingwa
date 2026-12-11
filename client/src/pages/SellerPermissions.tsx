@@ -71,7 +71,7 @@ const PERMISSIONS: PermissionRow[] = [
 ];
 
 const stateTone: Record<"granted" | "missing" | "unknown", string> = {
-  granted: "bg-[#eaf6ef] text-[#128a3e]",
+  granted: "bg-[#eaf6ef] text-[#15803d]",
   missing: "bg-[#fdf4f2] text-[#b34037]",
   unknown: "bg-[#f3f5f4] text-[#7b8a85]",
 };
@@ -109,7 +109,7 @@ export default function SellerPermissions() {
       <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
         <h2 className="text-lg font-bold">No executor phone paired yet</h2>
         <p className="mt-2 text-sm leading-6 text-[#66736f]">Pair a phone first. Once it checks in, its permissions appear here.</p>
-        <Button type="button" className="mt-4 rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]" onClick={() => { window.location.href = "/seller/devices"; }}>
+        <Button type="button" className="mt-4 rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => { window.location.href = "/seller/devices"; }}>
           <Smartphone className="size-4" /> Pair a phone
         </Button>
       </section>
@@ -138,7 +138,7 @@ export default function SellerPermissions() {
         {selected && (
           <section className="mt-4 rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm">
             <div className="flex flex-wrap items-center gap-3">
-              <span className="grid size-10 place-items-center rounded-xl bg-[#eef7f1] text-[#0aa468]"><ShieldCheck className="size-4" /></span>
+              <span className="grid size-10 place-items-center rounded-xl bg-[#eef7f1] text-[#087e58]"><ShieldCheck className="size-4" /></span>
               <div className="flex-1">
                 <h2 className="text-lg font-bold">{selected.label}</h2>
                 <p className="text-xs text-[#66736f]">
@@ -160,11 +160,11 @@ export default function SellerPermissions() {
                     <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${stateTone[state]}`}>{stateLabel[state]}</span>
                   </div>
                   <p className="mt-1 text-sm leading-6 text-[#66736f]">{row.breaks}</p>
-                  {state !== "granted" && <p className="mt-1 text-xs leading-5 text-[#8a9791]">How to grant: {row.howToGrant}</p>}
+                  {state !== "granted" && <p className="mt-1 text-xs leading-5 text-[#5f7168]">How to grant: {row.howToGrant}</p>}
                 </div>;
               })}
             </div>
-            <p className="mt-4 text-xs leading-5 text-[#8a9791]">
+            <p className="mt-4 text-xs leading-5 text-[#5f7168]">
               The executor does not use draw-over-apps (overlay) permission — it never draws over other apps — so it is not listed here.
             </p>
           </section>

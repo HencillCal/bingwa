@@ -50,12 +50,12 @@ export default function SellerQr() {
         <div className="grid aspect-square place-items-center rounded-xl border border-[#eef1ef] bg-white p-3">
           {dataUrl
             ? <img src={dataUrl} alt={storefront ? `QR code for ${storefront.name}` : "Shop QR code"} className="size-full" />
-            : <div className="grid place-items-center gap-2 text-center text-xs text-[#8a9791]">
+            : <div className="grid place-items-center gap-2 text-center text-xs text-[#5f7168]">
               <QrCode className="size-8 text-[#b6c2bc]" />
               {qrError ? "The QR code could not be generated." : "Generating your QR code…"}
             </div>}
         </div>
-        <p className="mt-3 truncate text-center font-mono text-[11px] text-[#8a9791]">{shopPath ?? "/store/…"}</p>
+        <p className="mt-3 truncate text-center font-mono text-[11px] text-[#5f7168]">{shopPath ?? "/store/…"}</p>
       </div>
 
       <div className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
@@ -66,7 +66,7 @@ export default function SellerQr() {
 
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" onClick={copy} disabled={!shopUrl} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#e2e6e3] px-4 text-sm font-semibold text-[#2b3f39] hover:bg-[#f6f8f7] disabled:opacity-50">
-            {copied === "done" ? <Check className="size-4 text-[#16a34a]" /> : <Copy className="size-4" />} {copied === "done" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy link"}
+            {copied === "done" ? <Check className="size-4 text-[#15803d]" /> : <Copy className="size-4" />} {copied === "done" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy link"}
           </button>
           {shopUrl && <a href={whatsappShareUrl(shopUrl, storefront?.name)} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#cfe0d6] bg-[#eef7f1] px-4 text-sm font-semibold text-[#0d6b5d] hover:bg-[#e2f2e8]">
             <MessageCircle className="size-4" /> Send on WhatsApp
@@ -74,7 +74,7 @@ export default function SellerQr() {
           {dataUrl && <a href={dataUrl} download={`${storefront?.slug ?? "shop"}-qr.png`} className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#e2e6e3] px-4 text-sm font-semibold text-[#2b3f39] hover:bg-[#f6f8f7]">
             <Download className="size-4" /> Download PNG
           </a>}
-          {shopPath && <a href={shopPath} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e]">
+          {shopPath && <a href={shopPath} className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#15803d] px-4 text-sm font-semibold text-white hover:bg-[#166534]">
             <ExternalLink className="size-4" /> Open shop
           </a>}
         </div>

@@ -107,7 +107,7 @@ export default function SellerSupport() {
     <div className="grid gap-6 lg:grid-cols-[1fr_0.85fr]">
       <div className="grid content-start gap-6">
         <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm sm:p-8">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><CircleHelp className="size-5 text-[#0aa468]" /> Frequently asked questions</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><CircleHelp className="size-5 text-[#087e58]" /> Frequently asked questions</h2>
           <ul className="mt-4 grid gap-2">
             {FAQS.map((faq, index) => {
               const open = openIndex === index;
@@ -126,10 +126,10 @@ export default function SellerSupport() {
         </section>
 
         <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm sm:p-8">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><ClipboardCheck className="size-5 text-[#0aa468]" /> Setup guide</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><ClipboardCheck className="size-5 text-[#087e58]" /> Setup guide</h2>
           <p className="mt-2 text-sm leading-6 text-[#66736f]">Each step is checked against your shop's real state. A step that says “Check manually” cannot be verified from the website — the phone has to report it first.</p>
           {setupGuideQuery.isLoading
-            ? <p className="mt-4 text-sm text-[#8a9791]">Checking your shop…</p>
+            ? <p className="mt-4 text-sm text-[#5f7168]">Checking your shop…</p>
             : setupGuideQuery.error
               ? <p className="mt-4 text-sm text-[#b34037]">The setup guide is unavailable: {setupGuideQuery.error.message}</p>
               : guide && <>
@@ -138,7 +138,7 @@ export default function SellerSupport() {
                   {guide.steps.map(step => <li key={step.key} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#e4ece6] px-4 py-3 text-sm">
                     <span className="flex min-w-0 items-start gap-2">
                       {step.status === "done"
-                        ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#128a3e]" />
+                        ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#15803d]" />
                         : <span className={`mt-1.5 size-2.5 shrink-0 rounded-full ${step.status === "todo" ? "bg-[#d9a441]" : "bg-[#9aa8a2]"}`} />}
                       <span className="min-w-0">
                         <span className="font-semibold">{step.title}</span>
@@ -159,10 +159,10 @@ export default function SellerSupport() {
 
       <div className="grid content-start gap-6">
         <section className="rounded-3xl border border-[#dfe9e2] bg-[#f2f8f4] p-6 shadow-sm sm:p-8">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><MessageCircle className="size-5 text-[#0aa468]" /> Talk to us</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><MessageCircle className="size-5 text-[#087e58]" /> Talk to us</h2>
           <p className="mt-2 text-sm leading-6 text-[#53635d]">Call or WhatsApp {BINGWA_SUPPORT_PHONE}, or email {BINGWA_SUPPORT_EMAIL}. Tell us your shop name and what went wrong — a screenshot of the page helps.</p>
           <div className="mt-5 grid gap-3">
-            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0aa468] px-5 py-3 text-sm font-bold text-white hover:bg-[#087e58]">
+            <a href={WHATSAPP_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full bg-[#087e58] px-5 py-3 text-sm font-bold text-white hover:bg-[#065f43]">
               <MessageCircle className="size-4" /> Chat on WhatsApp
             </a>
             <a href={REPORT_PROBLEM_URL} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-full border border-[#b9d6c4] bg-white px-5 py-3 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">

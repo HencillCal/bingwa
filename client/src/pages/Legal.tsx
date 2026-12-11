@@ -6,7 +6,7 @@ function LegalLayout({ title, updated, children }: { title: string; updated: str
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
       <Link href="/" className="text-sm font-semibold text-[#0d6b5d] hover:underline">← Back to Bingwa</Link>
       <h1 className="mt-4 text-3xl font-bold text-[#172321]">{title}</h1>
-      <p className="mt-1 text-sm text-[#8a9791]">Last updated: {updated}</p>
+      <p className="mt-1 text-sm text-[#5f7168]">Last updated: {updated}</p>
       <div className="mt-6 grid gap-5 rounded-3xl border border-[#dfe9e2] bg-white p-6 text-sm leading-6 text-[#42554f] shadow-sm sm:p-8">
         {children}
       </div>

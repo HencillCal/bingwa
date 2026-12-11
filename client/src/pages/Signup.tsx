@@ -114,12 +114,12 @@ export default function Signup() {
     points={["Your shop gets its own link", "Prices always in KES", "Payment and delivery shown separately"]}
     footer={<>
       Already have an account?{" "}
-      <Link href="/login" className="font-semibold text-[#128a3e] hover:underline">Sign in</Link>
+      <Link href="/login" className="font-semibold text-[#15803d] hover:underline">Sign in</Link>
     </>}
   >
     <AuthCard>
       <StepHeader />
-      <p className="mt-3 text-xs leading-5 text-[#98a4a0]">Email verification is not enforced yet — your seller dashboard opens as soon as the account is created.</p>
+      <p className="mt-3 text-xs leading-5 text-[#5f7168]">Email verification is not enforced yet — your seller dashboard opens as soon as the account is created.</p>
 
       <form onSubmit={submit} noValidate className="mt-7 grid gap-x-5 gap-y-6 sm:grid-cols-2">
         <SectionDivider label="Your shop" className="sm:col-span-2" />
@@ -209,12 +209,12 @@ export default function Signup() {
           />
         </FieldShell>
 
-        <label className="flex w-fit items-center gap-2 text-xs text-[#8a9791] sm:col-start-2">
+        <label className="flex w-fit items-center gap-2 text-xs text-[#5f7168] sm:col-start-2">
           <input
             type="checkbox"
             checked={form.sameNumber}
             onChange={event => update({ sameNumber: event.target.checked, notificationNumber: event.target.checked ? form.phone : form.notificationNumber })}
-            className="size-4 rounded border-[#c9d3ce] accent-[#16a34a]"
+            className="size-4 rounded border-[#c9d3ce] accent-[#15803d]"
           />
           Same as your phone number
         </label>

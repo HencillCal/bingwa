@@ -82,7 +82,7 @@ body {
 
 button:not(:disabled),
 a[href] { cursor: pointer; }
-:focus-visible { outline: 3px solid #16a34a; outline-offset: 3px; }
+:focus-visible { outline: 3px solid #15803d; outline-offset: 3px; }
 
 @layer base {
   * { @apply border-border outline-ring/50; }

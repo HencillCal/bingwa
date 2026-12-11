@@ -83,7 +83,7 @@ export default function SellerProfile() {
     <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]">
       <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm sm:p-8">
         <div className="flex items-center gap-4">
-          <div className="grid size-16 place-items-center rounded-full bg-[#0aa468] text-xl font-bold text-white">
+          <div className="grid size-16 place-items-center rounded-full bg-[#087e58] text-xl font-bold text-white">
             {(storeName || auth.user?.name || "B").slice(0, 2).toUpperCase()}
           </div>
           <div>
@@ -109,7 +109,7 @@ export default function SellerProfile() {
           <Field label="Contact email" value={contactEmail} onChange={setContactEmail} placeholder="orders@your-shop.co.ke" hint="Where order questions are sent. Kept separate from your sign-in email." />
           <Field label="Support phone" value={supportPhone} onChange={setSupportPhone} placeholder="0712 345 678" hint="The number customers call when an order needs help." />
           <div className="flex items-center gap-3">
-            <Button disabled={storefrontMutation.isPending} type="submit" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Save className="size-4" /> Save profile</Button>
+            <Button disabled={storefrontMutation.isPending} type="submit" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Save className="size-4" /> Save profile</Button>
             {saved && !storefrontMutation.isPending && <span className="text-xs font-semibold text-[#0b7a52]">Saved</span>}
           </div>
           {storefrontMutation.error && <p className="text-xs text-[#b14e38]">{storefrontMutation.error.message}</p>}
@@ -121,9 +121,9 @@ export default function SellerProfile() {
             Profile sign-out pauses automation; the repo's sign-out used to
             end only the web session while the executor kept dialling. */}
         <section className={`rounded-3xl border p-6 shadow-sm ${profileQuery.data?.storefront.automationPaused ? "border-[#f0d9a8] bg-[#fffaf0]" : "border-[#dfe9e2] bg-white"}`}>
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Pause className="size-4 text-[#0aa468]" /> Automation</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Pause className="size-4 text-[#087e58]" /> Automation</h2>
           {profileQuery.isLoading
-            ? <p className="mt-2 text-sm text-[#8a9791]">Loading automation state…</p>
+            ? <p className="mt-2 text-sm text-[#5f7168]">Loading automation state…</p>
             : profileQuery.data && <>
               <p className="mt-2 text-sm leading-6 text-[#66736f]">
                 {profileQuery.data.storefront.automationPaused
@@ -132,7 +132,7 @@ export default function SellerProfile() {
               </p>
               <div className="mt-4 grid gap-3">
                 {profileQuery.data.storefront.automationPaused
-                  ? <Button disabled={pauseMutation.isPending} onClick={() => pauseMutation.mutate({ paused: false })} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Play className="size-4" /> Resume automation</Button>
+                  ? <Button disabled={pauseMutation.isPending} onClick={() => pauseMutation.mutate({ paused: false })} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Play className="size-4" /> Resume automation</Button>
                   : <Button disabled={pauseMutation.isPending} onClick={() => pauseMutation.mutate({ paused: true })} className="rounded-full border border-[#b9d6c4] bg-white text-[#0d6b5d] hover:bg-[#eef7f1]"><Pause className="size-4" /> Pause automation</Button>}
                 <Button disabled={signingOutPaused || pauseMutation.isPending} onClick={signOutAndPause} className="rounded-full bg-[#b34037] text-white hover:bg-[#9a3227]"><LogOut className="size-4" /> {signingOutPaused ? "Signing out…" : "Sign out & pause automation"}</Button>
               </div>
@@ -141,7 +141,7 @@ export default function SellerProfile() {
             </>}
         </section>
         <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><ShieldCheck className="size-4 text-[#0aa468]" /> Account security</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><ShieldCheck className="size-4 text-[#087e58]" /> Account security</h2>
           <p className="mt-2 text-sm leading-6 text-[#66736f]">Your passkey, password or email code confirms sensitive actions, including showing or revoking a paired executor phone key.</p>
           <p className={`mt-3 rounded-xl px-3 py-2 text-xs font-semibold ${securityQuery.data?.hasPassword ? "bg-[#eef7f1] text-[#0d6b5d]" : "bg-[#fdf1ec] text-[#8a4634]"}`}>
             {securityQuery.data?.hasPassword ? "Password set. Showing or revoking a pairing key can ask for it." : "No password yet — set one below so you can confirm showing or revoking a pairing key and set up a passkey."}
@@ -154,13 +154,13 @@ export default function SellerProfile() {
             {securityQuery.data?.hasPassword && <Field label="Current password" value={currentPassword} onChange={setCurrentPassword} placeholder="Current password" type="password" />}
             <Field label={securityQuery.data?.hasPassword ? "New password" : "Password"} value={newPassword} onChange={setNewPassword} placeholder="At least 8 characters" type="password" hint="Used to confirm showing or revoking a pairing key. Sign-in stays as it is." />
             <div className="flex items-center gap-3">
-              <Button disabled={setPasswordMutation.isPending} type="submit" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]"><Save className="size-4" /> Save password</Button>
+              <Button disabled={setPasswordMutation.isPending} type="submit" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"><Save className="size-4" /> Save password</Button>
               {passwordSaved && !setPasswordMutation.isPending && <span className="text-xs font-semibold text-[#0b7a52]">Password set</span>}
             </div>
             {setPasswordMutation.error && <p className="text-xs text-[#b14e38]">{setPasswordMutation.error.message}</p>}
           </form>
           <div className="mt-5 border-t border-[#e4ece6] pt-5">
-            <h3 className="inline-flex items-center gap-2 font-bold"><Fingerprint className="size-4 text-[#0aa468]" /> Passkey</h3>
+            <h3 className="inline-flex items-center gap-2 font-bold"><Fingerprint className="size-4 text-[#087e58]" /> Passkey</h3>
             <p className="mt-2 text-sm leading-6 text-[#66736f]">
               {(securityQuery.data?.passkeyCount ?? 0) > 0
                 ? `${securityQuery.data?.passkeyCount} passkey${securityQuery.data?.passkeyCount === 1 ? "" : "s"} set up. Use fingerprint, face or device PIN to show or revoke a pairing key.`
@@ -171,7 +171,7 @@ export default function SellerProfile() {
               : !securityQuery.data?.hasPassword
                 ? <p className="mt-3 text-xs font-semibold text-[#8a4634]">Set a password above first, then enter it as your current password to add a passkey.</p>
                 : <div className="mt-3 flex items-center gap-3">
-                  <Button type="button" disabled={passkeyBusy || !currentPassword} onClick={setupPasskey} className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58]">
+                  <Button type="button" disabled={passkeyBusy || !currentPassword} onClick={setupPasskey} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]">
                     <Fingerprint className="size-4" /> {passkeyBusy ? "Waiting for passkey…" : "Set up passkey"}
                   </Button>
                   {passkeySaved && <span className="text-xs font-semibold text-[#0b7a52]">Passkey set</span>}
@@ -188,14 +188,14 @@ export default function SellerProfile() {
         <section className="rounded-3xl border border-[#dfe9e2] bg-[#f2f8f4] p-6">
           <h2 className="text-lg font-bold">How customers reach you</h2>
           <ul className="mt-4 grid gap-3 text-sm leading-6 text-[#53635d]">
-            <li className="flex gap-3"><Store className="mt-0.5 size-4 shrink-0 text-[#0aa468]" /> {storeName || "Your shop"} appears on every order page.</li>
-            <li className="flex gap-3"><Phone className="mt-0.5 size-4 shrink-0 text-[#0aa468]" /> {supportPhone || "Add a support phone"} is shown when a payment needs attention.</li>
-            <li className="flex gap-3"><Mail className="mt-0.5 size-4 shrink-0 text-[#0aa468]" /> {contactEmail || "Add a contact email"} receives order questions.</li>
-            <li className="flex gap-3"><MapPin className="mt-0.5 size-4 shrink-0 text-[#0aa468]" /> Kenya · prices in KES</li>
+            <li className="flex gap-3"><Store className="mt-0.5 size-4 shrink-0 text-[#087e58]" /> {storeName || "Your shop"} appears on every order page.</li>
+            <li className="flex gap-3"><Phone className="mt-0.5 size-4 shrink-0 text-[#087e58]" /> {supportPhone || "Add a support phone"} is shown when a payment needs attention.</li>
+            <li className="flex gap-3"><Mail className="mt-0.5 size-4 shrink-0 text-[#087e58]" /> {contactEmail || "Add a contact email"} receives order questions.</li>
+            <li className="flex gap-3"><MapPin className="mt-0.5 size-4 shrink-0 text-[#087e58]" /> Kenya · prices in KES</li>
           </ul>
         </section>
         <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6">
-          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Smartphone className="size-4 text-[#0aa468]" /> Executor phone</h2>
+          <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Smartphone className="size-4 text-[#087e58]" /> Executor phone</h2>
           <p className="mt-2 text-sm leading-6 text-[#66736f]">The executor app detects this phone's SIM lines. Open <span className="font-semibold text-[#31524a]">Executor phones</span> to pair it, then pick the line that dials USSD in the app.</p>
           <a href="/seller/devices" className="mt-4 inline-flex text-sm font-bold text-[#0d6b5d] underline underline-offset-4">Open executor phones</a>
         </section>

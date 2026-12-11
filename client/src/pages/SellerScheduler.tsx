@@ -12,7 +12,7 @@ type Tab = "pending" | "history";
 
 const saleTone: Record<string, string> = {
   PENDING: "bg-[#fff7df] text-[#80651f]",
-  EXECUTED: "bg-[#eaf6ef] text-[#128a3e]",
+  EXECUTED: "bg-[#eaf6ef] text-[#15803d]",
   CANCELLED: "bg-[#f3f5f4] text-[#7b8a85]",
   FAILED: "bg-[#fdf4f2] text-[#b34037]",
 };
@@ -101,7 +101,7 @@ export default function SellerScheduler() {
     <div className="mb-4 flex flex-wrap items-center gap-2">
       <button
         type="button"
-        className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e]"
+        className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#15803d] px-4 text-sm font-semibold text-white hover:bg-[#166534]"
         onClick={() => setFormOpen(open => !open)}
       >
         <Plus className="size-4" /> {formOpen ? "Close form" : "Schedule Future Sale"}
@@ -134,7 +134,7 @@ export default function SellerScheduler() {
               placeholder="0712345678"
               inputMode="tel"
               required
-              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
           </label>
           <label className="block">
@@ -144,7 +144,7 @@ export default function SellerScheduler() {
               onChange={event => setCustomerName(event.target.value)}
               placeholder="e.g. Wanjiru"
               maxLength={120}
-              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
           </label>
           <div className="block sm:col-span-2">
@@ -171,7 +171,7 @@ export default function SellerScheduler() {
               value={date}
               onChange={event => setDate(event.target.value)}
               required
-              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
           </label>
           <label className="block">
@@ -181,7 +181,7 @@ export default function SellerScheduler() {
               value={time}
               onChange={event => setTime(event.target.value)}
               required
-              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="mt-1 h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
           </label>
           <label className="block sm:col-span-2">
@@ -192,12 +192,12 @@ export default function SellerScheduler() {
               placeholder="Anything to remember about this sale"
               maxLength={500}
               rows={2}
-              className="mt-1 w-full rounded-lg border border-[#dfe6e1] px-3 py-2 text-sm outline-none focus:border-[#16a34a]"
+              className="mt-1 w-full rounded-lg border border-[#dfe6e1] px-3 py-2 text-sm outline-none focus:border-[#15803d]"
             />
           </label>
         </div>
         <div className="mt-4 flex gap-2">
-          <button type="submit" disabled={createMutation.isPending} className="inline-flex h-10 items-center rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e] disabled:opacity-60">
+          <button type="submit" disabled={createMutation.isPending} className="inline-flex h-10 items-center rounded-lg bg-[#15803d] px-4 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-60">
             {createMutation.isPending ? "Scheduling…" : "Schedule Sale"}
           </button>
           <button type="button" className="inline-flex h-10 items-center rounded-lg border border-[#dfe6e1] px-4 text-sm font-semibold text-[#1b2a26] hover:bg-[#f3f5f4]" onClick={() => setFormOpen(false)}>Cancel</button>
@@ -217,16 +217,16 @@ export default function SellerScheduler() {
             {t === "pending" ? "Pending Orders" : "Order History"}
           </button>
         ))}
-        <span className="ml-auto text-xs text-[#8a9791]">{sales.length} sale{sales.length === 1 ? "" : "s"}</span>
+        <span className="ml-auto text-xs text-[#5f7168]">{sales.length} sale{sales.length === 1 ? "" : "s"}</span>
       </div>
 
       {salesQuery.isLoading
-        ? <p className="px-5 py-10 text-center text-sm text-[#8a9791]">Loading scheduled sales…</p>
+        ? <p className="px-5 py-10 text-center text-sm text-[#5f7168]">Loading scheduled sales…</p>
         : sales.length === 0
           ? <div className="px-5 py-12 text-center">
             <CalendarClock className="mx-auto size-8 text-[#b6c2bc]" />
             <p className="mt-3 text-sm font-semibold text-[#3f544d]">{tab === "pending" ? "No pending sales" : "No sales history yet"}</p>
-            <p className="mx-auto mt-1 max-w-sm text-sm text-[#8a9791]">{tab === "pending" ? "Schedule a future sale and it will appear here until it runs." : "Executed, cancelled and failed sales appear here."}</p>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-[#5f7168]">{tab === "pending" ? "Schedule a future sale and it will appear here until it runs." : "Executed, cancelled and failed sales appear here."}</p>
           </div>
           : <ul className="divide-y divide-[#f0f3f1]">
             {sales.map(sale => (
@@ -234,9 +234,9 @@ export default function SellerScheduler() {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#1b2a26]">
-                      {sale.offerName ?? "Package"} {sale.offerPriceKes !== null ? <span className="text-[#8a9791]">· KES {sale.offerPriceKes.toLocaleString()}</span> : null}
+                      {sale.offerName ?? "Package"} {sale.offerPriceKes !== null ? <span className="text-[#5f7168]">· KES {sale.offerPriceKes.toLocaleString()}</span> : null}
                     </p>
-                    <p className="mt-1 text-xs text-[#8a9791]">
+                    <p className="mt-1 text-xs text-[#5f7168]">
                       {sale.customerName ? `${sale.customerName} · ` : ""}{sale.customerPhone} · {format(new Date(sale.scheduledFor), "d MMM yyyy, HH:mm")}
                     </p>
                     {sale.notes ? <p className="mt-1 text-xs text-[#5d6f68]">{sale.notes}</p> : null}
@@ -247,7 +247,7 @@ export default function SellerScheduler() {
                     ) : null}
                     {sale.failureReason ? <p className="mt-2 text-xs text-[#b34037]">{sale.failureReason}</p> : null}
                     {sale.executedOrderPublicId ? (
-                      <Link href={`/order/status?reference=${sale.executedOrderPublicId}`} className="mt-2 inline-block text-xs font-semibold text-[#16a34a] hover:underline">
+                      <Link href={`/order/status?reference=${sale.executedOrderPublicId}`} className="mt-2 inline-block text-xs font-semibold text-[#15803d] hover:underline">
                         Track order {sale.executedOrderPublicId}
                       </Link>
                     ) : null}
@@ -270,7 +270,7 @@ export default function SellerScheduler() {
             ))}
           </ul>}
     </section>
-    <p className="mt-4 text-xs text-[#8a9791]">
+    <p className="mt-4 text-xs text-[#5f7168]">
       A scheduled sale never charges the customer on its own: at the scheduled time we send an M-Pesa payment request, and the bundle is delivered only after the customer approves and pays. A sale marked “Executed” means the payment request was sent, not that the bundle was delivered.
     </p>
   </SellerShell>;

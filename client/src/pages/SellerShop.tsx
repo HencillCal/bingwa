@@ -65,7 +65,7 @@ export default function SellerShop() {
             </div>
             <Field label="Price in KES" value={newPackage.priceKes} onChange={value => setNewPackage({ ...newPackage, priceKes: value })} placeholder="110" type="number" />
             <label className="flex items-center gap-2 text-sm text-[#53635d]"><input type="checkbox" checked={newPackage.available} onChange={event => setNewPackage({ ...newPackage, available: event.target.checked })} /> Show this package in my shop</label>
-            <Button disabled={createMutation.isPending} type="submit" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58] sm:w-fit">{createMutation.isPending ? "Adding…" : "Add package"}</Button>
+            <Button disabled={createMutation.isPending} type="submit" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43] sm:w-fit">{createMutation.isPending ? "Adding…" : "Add package"}</Button>
             {createMutation.error && <p className="text-xs text-[#b14e38]">{createMutation.error.message}</p>}
           </form>
         </section>
@@ -80,13 +80,13 @@ export default function SellerShop() {
             </div>
             <Field label="Card headline" value={cardDraft.title} onChange={value => setCardDraft({ ...cardDraft, title: value })} placeholder="Affordable daily data" />
             <label className="grid gap-2 text-sm font-semibold text-[#31524a]">Card description
-              <textarea required value={cardDraft.description} onChange={event => setCardDraft({ ...cardDraft, description: event.target.value })} placeholder="Choose from all my daily and weekly bundles." className="min-h-20 rounded-xl border border-[#d7e3dc] p-3 font-normal outline-none focus:border-[#0aa468]" />
+              <textarea required value={cardDraft.description} onChange={event => setCardDraft({ ...cardDraft, description: event.target.value })} placeholder="Choose from all my daily and weekly bundles." className="min-h-20 rounded-xl border border-[#d7e3dc] p-3 font-normal outline-none focus:border-[#087e58]" />
             </label>
             <label className="flex items-center gap-2 text-sm text-[#53635d]"><input type="checkbox" checked={cardDraft.active} onChange={event => setCardDraft({ ...cardDraft, active: event.target.checked })} /> Show this card</label>
-            <Button disabled={cardMutation.isPending} type="submit" className="rounded-full bg-[#0aa468] text-white hover:bg-[#087e58] sm:w-fit">{cardMutation.isPending ? "Saving…" : "Save plan card"}</Button>
+            <Button disabled={cardMutation.isPending} type="submit" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43] sm:w-fit">{cardMutation.isPending ? "Saving…" : "Save plan card"}</Button>
             {cardMutation.error && <p className="text-xs text-[#b14e38]">{cardMutation.error.message}</p>}
           </form>
-          <div className="mt-5 grid gap-2">{(cardsQuery.data || []).map(card => <div key={card.category} className="rounded-2xl border border-[#e4ece6] p-4"><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#0b9563]">{card.category}</p><p className="mt-2 font-bold">{card.title}</p><p className="mt-1 text-xs text-[#66736f]">{card.description}</p></div>)}</div>
+          <div className="mt-5 grid gap-2">{(cardsQuery.data || []).map(card => <div key={card.category} className="rounded-2xl border border-[#e4ece6] p-4"><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#0a7a52]">{card.category}</p><p className="mt-2 font-bold">{card.title}</p><p className="mt-1 text-xs text-[#66736f]">{card.description}</p></div>)}</div>
         </section>
       </div>
 
@@ -102,9 +102,9 @@ export default function SellerShop() {
               const edit = edits[row.product.id] || { priceKes: String(row.offer.priceKes), available: row.offer.available };
               return <div key={row.product.id} className="rounded-2xl border border-[#e4ece6] p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0b9563]">{row.product.category}</p><h3 className="mt-1 font-bold">{row.product.name}</h3><p className="mt-1 text-sm text-[#66736f]">{row.product.value} · {row.product.validity}</p></div>
+                  <div><p className="text-xs font-bold uppercase tracking-[0.14em] text-[#0a7a52]">{row.product.category}</p><h3 className="mt-1 font-bold">{row.product.name}</h3><p className="mt-1 text-sm text-[#66736f]">{row.product.value} · {row.product.validity}</p></div>
                   <div className="flex flex-wrap items-center gap-3">
-                    <label className="text-sm text-[#53635d]">KES <input type="number" min="1" value={edit.priceKes} onChange={event => setEdits({ ...edits, [row.product.id]: { ...edit, priceKes: event.target.value } })} className="h-10 w-24 rounded-xl border border-[#d7e3dc] px-3 font-semibold outline-none focus:border-[#0aa468]" /></label>
+                    <label className="text-sm text-[#53635d]">KES <input type="number" min="1" value={edit.priceKes} onChange={event => setEdits({ ...edits, [row.product.id]: { ...edit, priceKes: event.target.value } })} className="h-10 w-24 rounded-xl border border-[#d7e3dc] px-3 font-semibold outline-none focus:border-[#087e58]" /></label>
                     <label className="flex items-center gap-2 text-sm text-[#53635d]"><input type="checkbox" checked={edit.available} onChange={event => setEdits({ ...edits, [row.product.id]: { ...edit, available: event.target.checked } })} /> Visible</label>
                     <Button type="button" variant="outline" className="rounded-full border-[#b9d6c4] text-[#0d6b5d]" onClick={() => updateMutation.mutate({ productId: row.product.id, category: row.product.category, name: row.product.name, value: row.product.value, validity: row.product.validity, description: row.product.description, ussdCode: row.offer.ussdCode, referencePriceKes: row.offer.referencePriceKes, paymentMode: row.offer.paymentMode, executeSim: row.offer.executeSim, notificationSim: row.offer.notificationSim, autoRetry: row.offer.autoRetry, autoRetryMax: row.offer.autoRetryMax, pointsEnabled: row.offer.pointsEnabled, priceKes: Number(edit.priceKes), available: edit.available })}><Check className="size-4" /> Save</Button>
                   </div>

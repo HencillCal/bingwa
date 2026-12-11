@@ -274,3 +274,10 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Public shells (home, signup, legal, open shops) carry edge-cache headers; seller/admin/login/order shells are `private, no-store`. Cloudflare cache rule for the public paths respects origin headers.
 - [x] Tests: full suite 359/359, tsc clean, production build passes. Evidence: `docs/phases/PHASE-31-SEO-QUICK-FIXES.md`.
 - [ ] Google Search Console verification (needs Osijo's Google account) to measure indexing/rankings and submit the sitemap.
+
+## Phase 32 — Accessibility: contrast palette, viewport zoom, drawer focus (2026-12-11)
+
+- [x] PageSpeed (Osijo's run): Performance 100, Best Practices 100, SEO 100, Accessibility 83 mobile / 85 desktop. API quota exhausted, so audited from source with computed WCAG ratios.
+- [x] Palette darkened site-wide to pass 4.5:1 (primary green #15803d, storefront green #087e58, muted text #5f7168, eyebrow #0a7a52); viewport maximum-scale removed (zoom works); drawer inert while closed; step links 24px targets; footer links underlined.
+- [x] Tests 359/359, tsc clean, build passes. Evidence: `docs/phases/PHASE-32-ACCESSIBILITY.md`.
+- [ ] Osijo re-runs PageSpeed to confirm the Accessibility score.

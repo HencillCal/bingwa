@@ -31,7 +31,7 @@ export default function AccountOrders() {
       <SiteHeader />
       <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
         <div className="max-w-2xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#128a3e]">My orders</p>
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#15803d]">My orders</p>
           <h1 className="mt-3 text-4xl font-semibold tracking-[-0.05em] sm:text-5xl">Your purchases, in one place.</h1>
           <p className="mt-5 text-base leading-7 text-[#5c6b63]">Orders stay scoped to your account. Payment and fulfilment states remain separate as the live checkout phases are enabled.</p>
         </div>
@@ -39,13 +39,13 @@ export default function AccountOrders() {
         <section className="mt-10">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
             <div className="flex items-center gap-3">
-              <div className="grid size-10 place-items-center rounded-full bg-[#e8f5ec] text-[#16a34a]"><UserRound className="size-5" /></div>
+              <div className="grid size-10 place-items-center rounded-full bg-[#e8f5ec] text-[#15803d]"><UserRound className="size-5" /></div>
               <div>
                 <p className="text-sm font-semibold">{auth.user?.name || auth.user?.email || "Signed-in customer"}</p>
                 <p className="mt-1 text-xs text-[#8b9892]">{auth.user?.email || "Signed in"}</p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-2 text-xs text-[#5c6b63]"><ShieldCheck className="size-4 text-[#16a34a]" /> Orders are account-scoped</span>
+            <span className="inline-flex items-center gap-2 text-xs text-[#5c6b63]"><ShieldCheck className="size-4 text-[#15803d]" /> Orders are account-scoped</span>
           </div>
 
           {ordersQuery.isLoading ? (
@@ -57,7 +57,7 @@ export default function AccountOrders() {
               <ReceiptText className="mx-auto size-8 text-[#8b9892]" />
               <h2 className="mt-4 text-xl font-semibold">No purchases yet</h2>
               <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#5c6b63]">Once a live order is created and payment is confirmed, it will appear here with its package, amount, date, and status.</p>
-              <Button asChild className="mt-6 rounded-full bg-[#16a34a] text-white hover:bg-[#128a3e]"><a href="/order/status">Track an order</a></Button>
+              <Button asChild className="mt-6 rounded-full bg-[#15803d] text-white hover:bg-[#166534]"><a href="/order/status">Track an order</a></Button>
             </div>
           ) : (
             <div className="mt-6 space-y-3">
@@ -65,7 +65,7 @@ export default function AccountOrders() {
                 <article key={order.id} className="rounded-3xl border border-[#e2e6e3] bg-white p-5 shadow-sm">
                   <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#128a3e]">Order {order.publicId}</p>
+                      <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#15803d]">Order {order.publicId}</p>
                       <p className="mt-2 text-sm text-[#5c6b63]">{formatDate(order.createdAt)}</p>
                     </div>
                     <div className="flex items-center gap-3">

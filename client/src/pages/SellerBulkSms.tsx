@@ -28,7 +28,7 @@ const filterHints: Record<RecipientFilter, string> = {
 const statusTone: Record<string, string> = {
   QUEUED: "bg-[#fff7df] text-[#80651f]",
   RUNNING: "bg-[#e8f1fb] text-[#1d5fae]",
-  COMPLETED: "bg-[#eaf6ef] text-[#128a3e]",
+  COMPLETED: "bg-[#eaf6ef] text-[#15803d]",
   FAILED: "bg-[#fdf4f2] text-[#b34037]",
   CANCELLED: "bg-[#f3f5f4] text-[#7b8a85]",
   DRAFT: "bg-[#f3f5f4] text-[#7b8a85]",
@@ -36,7 +36,7 @@ const statusTone: Record<string, string> = {
 
 const recipientTone: Record<string, string> = {
   PENDING: "bg-[#fff7df] text-[#80651f]",
-  SENT: "bg-[#eaf6ef] text-[#128a3e]",
+  SENT: "bg-[#eaf6ef] text-[#15803d]",
   FAILED: "bg-[#fdf4f2] text-[#b34037]",
   SKIPPED: "bg-[#f3f5f4] text-[#7b8a85]",
 };
@@ -135,7 +135,7 @@ export default function SellerBulkSms() {
     <div className="grid gap-4 lg:grid-cols-3">
       {/* Step 1 — Compose Message */}
       <section className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
-        <p className="text-xs font-bold uppercase tracking-wide text-[#8a9791]">Step 1</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-[#5f7168]">Step 1</p>
         <h2 className="mt-1 text-base font-bold text-[#1b2a26]">Compose Message</h2>
         <span className="mt-4 block text-xs font-semibold text-[#5d6f68]">Template</span>
         <Select
@@ -153,9 +153,9 @@ export default function SellerBulkSms() {
           rows={5}
           maxLength={2000}
           placeholder="Write your message…"
-          className="mt-1 w-full rounded-lg border border-[#dfe6e1] px-3 py-2 text-sm outline-none focus:border-[#16a34a]"
+          className="mt-1 w-full rounded-lg border border-[#dfe6e1] px-3 py-2 text-sm outline-none focus:border-[#15803d]"
         />
-        <p className="mt-2 text-xs text-[#8a9791]">
+        <p className="mt-2 text-xs text-[#5f7168]">
           {parts.characters} characters · {parts.parts} SMS {parts.parts === 1 ? "part" : "parts"} per recipient ({parts.encoding === "GSM_7BIT" ? "GSM" : "Unicode"} · {parts.charsPerPart} chars/part)
         </p>
         {parts.parts > 5 ? <p className="mt-1 text-xs font-semibold text-[#b34037]">Message is too long — shorten it to {5} parts or fewer.</p> : null}
@@ -163,15 +163,15 @@ export default function SellerBulkSms() {
 
       {/* Step 2 — Choose Recipients */}
       <section className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
-        <p className="text-xs font-bold uppercase tracking-wide text-[#8a9791]">Step 2</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-[#5f7168]">Step 2</p>
         <h2 className="mt-1 text-base font-bold text-[#1b2a26]">Choose Recipients</h2>
         <div className="mt-4 flex flex-col gap-2">
           {(Object.keys(filterLabels) as RecipientFilter[]).map(option => (
-            <label key={option} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${filter === option ? "border-[#16a34a] bg-[#eaf6ef]" : "border-[#dfe6e1]"}`}>
-              <input type="radio" name="bulk-sms-filter" value={option} checked={filter === option} onChange={() => setFilter(option)} className="mt-0.5 accent-[#16a34a]" />
+            <label key={option} className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-sm ${filter === option ? "border-[#15803d] bg-[#eaf6ef]" : "border-[#dfe6e1]"}`}>
+              <input type="radio" name="bulk-sms-filter" value={option} checked={filter === option} onChange={() => setFilter(option)} className="mt-0.5 accent-[#15803d]" />
               <span>
                 <span className="font-semibold text-[#1b2a26]">{filterLabels[option]}</span>
-                <span className="block text-xs text-[#8a9791]">{filterHints[option]}</span>
+                <span className="block text-xs text-[#5f7168]">{filterHints[option]}</span>
               </span>
             </label>
           ))}
@@ -182,7 +182,7 @@ export default function SellerBulkSms() {
               value={search}
               onChange={event => setSearch(event.target.value)}
               placeholder="Search name or phone…"
-              className="h-10 min-w-0 flex-1 rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="h-10 min-w-0 flex-1 rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
             <Select
               value={filterStatus}
@@ -205,22 +205,22 @@ export default function SellerBulkSms() {
               value={search}
               onChange={event => setSearch(event.target.value)}
               placeholder="Search customers to tick…"
-              className="h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+              className="h-10 w-full rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
             />
             <ul className="mt-2 max-h-56 divide-y divide-[#f0f3f1] overflow-y-auto rounded-lg border border-[#eef1ef]">
-              {manualCustomers.length === 0 ? <li className="px-3 py-3 text-xs text-[#8a9791]">No customers match. Add customers from your orders first.</li> : manualCustomers.map(customer => (
+              {manualCustomers.length === 0 ? <li className="px-3 py-3 text-xs text-[#5f7168]">No customers match. Add customers from your orders first.</li> : manualCustomers.map(customer => (
                 <li key={customer.id}>
                   <label className="flex cursor-pointer items-center gap-2 px-3 py-2 text-sm hover:bg-[#f7f9f7]">
-                    <input type="checkbox" checked={manualIds.includes(customer.id)} onChange={() => toggleManual(customer.id)} className="accent-[#16a34a]" />
+                    <input type="checkbox" checked={manualIds.includes(customer.id)} onChange={() => toggleManual(customer.id)} className="accent-[#15803d]" />
                     <span className="min-w-0">
                       <span className="block truncate font-semibold text-[#1b2a26]">{customer.name ?? "Unnamed customer"}</span>
-                      <span className="block font-mono text-xs text-[#8a9791]">{customer.phone}</span>
+                      <span className="block font-mono text-xs text-[#5f7168]">{customer.phone}</span>
                     </span>
                   </label>
                 </li>
               ))}
             </ul>
-            <p className="mt-1 text-xs text-[#8a9791]">{manualIds.length} selected</p>
+            <p className="mt-1 text-xs text-[#5f7168]">{manualIds.length} selected</p>
           </div>
         ) : null}
         <p className="mt-4 rounded-lg bg-[#f3f5f4] px-3 py-2 text-sm font-semibold text-[#1b2a26]">
@@ -231,7 +231,7 @@ export default function SellerBulkSms() {
 
       {/* Step 3 — Send */}
       <section className="rounded-2xl border border-[#e7ebe8] bg-white p-5 shadow-sm">
-        <p className="text-xs font-bold uppercase tracking-wide text-[#8a9791]">Step 3</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-[#5f7168]">Step 3</p>
         <h2 className="mt-1 text-base font-bold text-[#1b2a26]">Send</h2>
         <span className="mt-4 block text-xs font-semibold text-[#5d6f68]">SIM to Use — Bulk SMS only</span>
         <Select
@@ -248,12 +248,12 @@ export default function SellerBulkSms() {
         <p className="mt-4 text-sm text-[#5d6f68]">
           {recipientCount.toLocaleString()} recipient{recipientCount === 1 ? "" : "s"} · {parts.parts} SMS {parts.parts === 1 ? "part" : "parts"} per recipient · about {recipientCount * parts.parts} SMS in total.
         </p>
-        <p className="mt-1 text-xs text-[#8a9791]">Your executor phone sends each message one by one. SMS charges apply per recipient, charged by your carrier — no USSD tokens are used.</p>
+        <p className="mt-1 text-xs text-[#5f7168]">Your executor phone sends each message one by one. SMS charges apply per recipient, charged by your carrier — no USSD tokens are used.</p>
         <button
           type="button"
           disabled={!canSend}
           onClick={send}
-          className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-bold text-white hover:bg-[#128a3e] disabled:cursor-not-allowed disabled:opacity-50"
+          className="mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#15803d] px-4 text-sm font-bold text-white hover:bg-[#166534] disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Send className="size-4" /> {createMutation.isPending ? "Queueing…" : message.trim().length === 0 ? "Write a message first" : "Send Bulk SMS"}
         </button>
@@ -267,7 +267,7 @@ export default function SellerBulkSms() {
           <div>
             <h2 className="text-base font-bold text-[#1b2a26]">Campaign #{detail.id}</h2>
             <p className="mt-1 text-sm text-[#5d6f68]">{detail.message}</p>
-            <p className="mt-1 text-xs text-[#8a9791]">
+            <p className="mt-1 text-xs text-[#5f7168]">
               {detail.sentCount} sent · {detail.failedCount} failed · {detail.pendingCount} pending of {detail.recipientCount} · SIM {detail.simSlot} · created {format(new Date(detail.createdAt), "d MMM yyyy, HH:mm")}
             </p>
           </div>
@@ -288,7 +288,7 @@ export default function SellerBulkSms() {
             <li key={recipient.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
               <span className="min-w-0">
                 <span className="block font-semibold text-[#1b2a26]">{recipient.name ?? "Unnamed customer"}</span>
-                <span className="block font-mono text-xs text-[#8a9791]">{recipient.phone}</span>
+                <span className="block font-mono text-xs text-[#5f7168]">{recipient.phone}</span>
                 {recipient.error ? <span className="block text-xs text-[#b34037]">{recipient.error}</span> : null}
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${recipientTone[recipient.status] ?? ""}`}>{recipient.status}</span>
@@ -301,14 +301,14 @@ export default function SellerBulkSms() {
     {/* Campaign history */}
     <section className="mt-4 overflow-hidden rounded-2xl border border-[#e7ebe8] bg-white shadow-sm">
       <div className="flex items-center gap-2 border-b border-[#eef1ef] px-5 py-4">
-        <MessageSquareText className="size-4 text-[#8a9791]" />
+        <MessageSquareText className="size-4 text-[#5f7168]" />
         <h2 className="text-base font-bold text-[#1b2a26]">Campaigns</h2>
       </div>
       {campaigns.length === 0 ? (
         <div className="px-5 py-12 text-center">
           <UsersRound className="mx-auto size-8 text-[#b6c2bc]" />
           <p className="mt-3 text-sm font-semibold text-[#3f544d]">No bulk SMS campaigns yet</p>
-          <p className="mx-auto mt-1 max-w-sm text-sm text-[#8a9791]">Write a message, pick your recipients and send — campaigns and their results will appear here.</p>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-[#5f7168]">Write a message, pick your recipients and send — campaigns and their results will appear here.</p>
         </div>
       ) : (
         <ul className="divide-y divide-[#f0f3f1]">
@@ -317,7 +317,7 @@ export default function SellerBulkSms() {
               <button type="button" onClick={() => setSelectedCampaignId(campaign.id)} className="flex w-full flex-wrap items-center justify-between gap-3 px-5 py-4 text-left hover:bg-[#f7f9f7]">
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-[#1b2a26]">{campaign.message}</span>
-                  <span className="mt-1 block text-xs text-[#8a9791]">
+                  <span className="mt-1 block text-xs text-[#5f7168]">
                     #{campaign.id} · {campaign.recipientCount} recipients · {campaign.sentCount} sent · {campaign.failedCount} failed · {campaign.pendingCount} pending · {format(new Date(campaign.createdAt), "d MMM yyyy, HH:mm")}
                   </span>
                 </span>

@@ -19,7 +19,7 @@ const statusLabels: Record<StatusFilter, string> = {
 };
 
 const statusTone: Record<CustomerStatus, string> = {
-  ACTIVE: "bg-[#eaf6ef] text-[#128a3e]",
+  ACTIVE: "bg-[#eaf6ef] text-[#15803d]",
   AUTO_OFF: "bg-[#fff7df] text-[#80651f]",
   BLACKLISTED: "bg-[#fdf4f2] text-[#b34037]",
 };
@@ -78,7 +78,7 @@ export default function SellerCustomers() {
 
   return <SellerShell title="Customers" subtitle="Only buyers appear here — every customer number is saved automatically when they purchase a plan. Blacklisted customers are excluded from scheduled sales.">
     <div className="mb-4 flex flex-wrap items-center gap-2">
-      <Link href="/seller/scheduler" className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#16a34a] px-4 text-sm font-semibold text-white hover:bg-[#128a3e]">
+      <Link href="/seller/scheduler" className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#15803d] px-4 text-sm font-semibold text-white hover:bg-[#166534]">
         <CalendarClock className="size-4" /> Schedule a sale
       </Link>
       <button
@@ -98,7 +98,7 @@ export default function SellerCustomers() {
       >
         {backfillMutation.isPending ? "Backfilling…" : "Backfill from orders"}
       </button>
-      <span className="text-xs text-[#8a9791]">
+      <span className="text-xs text-[#5f7168]">
         {lastSyncedAt ? `Contact names last refreshed ${format(lastSyncedAt, "d MMM yyyy, HH:mm")}` : syncRequested ? "Names refresh requested — waiting for your executor phone" : "Contact names never refreshed"}
       </span>
     </div>
@@ -109,12 +109,12 @@ export default function SellerCustomers() {
     <section className="overflow-hidden rounded-2xl border border-[#e7ebe8] bg-white shadow-sm">
       <div className="flex flex-wrap items-center gap-3 border-b border-[#eef1ef] px-5 py-4">
         <div className="relative min-w-56 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#8a9791]" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#5f7168]" />
           <input
             value={search}
             onChange={event => setSearch(event.target.value)}
             placeholder="Search by name or phone…"
-            className="h-10 w-full rounded-lg border border-[#dfe6e1] bg-white pl-9 pr-3 text-sm outline-none focus:border-[#16a34a]"
+            className="h-10 w-full rounded-lg border border-[#dfe6e1] bg-white pl-9 pr-3 text-sm outline-none focus:border-[#15803d]"
           />
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -139,7 +139,7 @@ export default function SellerCustomers() {
               key={filter.key}
               type="button"
               onClick={() => setPurchased(filter.value)}
-              className={`h-9 rounded-full px-3 text-xs font-bold ${purchased === filter.value ? "bg-[#128a3e] text-white" : "bg-[#f3f5f4] text-[#5d6f68] hover:bg-[#e7ebe8]"}`}
+              className={`h-9 rounded-full px-3 text-xs font-bold ${purchased === filter.value ? "bg-[#15803d] text-white" : "bg-[#f3f5f4] text-[#5d6f68] hover:bg-[#e7ebe8]"}`}
             >
               {filter.label} ({filter.count})
             </button>
@@ -148,12 +148,12 @@ export default function SellerCustomers() {
       </div>
 
       {customersQuery.isLoading
-        ? <p className="px-5 py-10 text-center text-sm text-[#8a9791]">Loading customers…</p>
+        ? <p className="px-5 py-10 text-center text-sm text-[#5f7168]">Loading customers…</p>
         : customers.length === 0
           ? <div className="px-5 py-12 text-center">
             <UsersRound className="mx-auto size-8 text-[#b6c2bc]" />
             <p className="mt-3 text-sm font-semibold text-[#3f544d]">No customers yet</p>
-            <p className="mx-auto mt-1 max-w-sm text-sm text-[#8a9791]">Customer numbers appear here automatically when they purchase a plan.</p>
+            <p className="mx-auto mt-1 max-w-sm text-sm text-[#5f7168]">Customer numbers appear here automatically when they purchase a plan.</p>
           </div>
           : <ul className="divide-y divide-[#f0f3f1]">
             {customers.map(customer => (
@@ -167,26 +167,26 @@ export default function SellerCustomers() {
                           onChange={event => setNameDraft(event.target.value)}
                           placeholder="Customer name"
                           maxLength={120}
-                          className="h-9 rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#16a34a]"
+                          className="h-9 rounded-lg border border-[#dfe6e1] px-3 text-sm outline-none focus:border-[#15803d]"
                         />
-                        <button type="button" className="h-9 rounded-lg bg-[#16a34a] px-3 text-xs font-bold text-white disabled:opacity-60" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate({ customerId: customer.id, name: nameDraft })}>Save</button>
+                        <button type="button" className="h-9 rounded-lg bg-[#15803d] px-3 text-xs font-bold text-white disabled:opacity-60" disabled={updateMutation.isPending} onClick={() => updateMutation.mutate({ customerId: customer.id, name: nameDraft })}>Save</button>
                         <button type="button" className="h-9 rounded-lg border border-[#dfe6e1] px-3 text-xs font-bold text-[#5d6f68]" onClick={() => setEditingId(null)}>Cancel</button>
                       </span>
                     ) : (
                       <p className="text-sm font-semibold text-[#1b2a26]">
                         {customer.name ?? "Unnamed customer"}
-                        <button type="button" className="ml-2 text-xs font-semibold text-[#16a34a] hover:underline" onClick={() => { setEditingId(customer.id); setNameDraft(customer.name ?? ""); }}>Edit name</button>
+                        <button type="button" className="ml-2 text-xs font-semibold text-[#15803d] hover:underline" onClick={() => { setEditingId(customer.id); setNameDraft(customer.name ?? ""); }}>Edit name</button>
                       </p>
                     )}
-                    <p className="mt-1 font-mono text-xs text-[#8a9791]">{customer.phone}</p>
-                    <p className="mt-1 text-xs text-[#8a9791]">
+                    <p className="mt-1 font-mono text-xs text-[#5f7168]">{customer.phone}</p>
+                    <p className="mt-1 text-xs text-[#5f7168]">
                       {customer.totalPurchases} purchase{customer.totalPurchases === 1 ? "" : "s"} · KES {customer.totalSpentKes.toLocaleString()} total
                       {customer.lastPurchaseAt ? ` · last ${format(new Date(customer.lastPurchaseAt), "d MMM yyyy")}` : ""}
                     </p>
                   </div>
                   <div className="flex flex-col items-end gap-2">
                     <span className="flex items-center gap-1.5">
-                      {customer.totalPurchases > 0 ? <span className="rounded-full bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-bold text-[#128a3e]">Purchased</span> : null}
+                      {customer.totalPurchases > 0 ? <span className="rounded-full bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-bold text-[#15803d]">Purchased</span> : null}
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusTone[customer.status]}`}>{statusLabels[customer.status]}</span>
                     </span>
                     <span className="flex items-center gap-2">

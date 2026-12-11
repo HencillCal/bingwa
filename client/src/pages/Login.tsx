@@ -47,7 +47,7 @@ export default function Login() {
     points={["Plans, orders and the executor phone in one dashboard", "Prices always in KES", "Payment and delivery shown separately"]}
     footer={<>
       New to Bingwa?{" "}
-      <Link href="/signup" className="font-semibold text-[#128a3e] hover:underline">Create a seller account</Link>
+      <Link href="/signup" className="font-semibold text-[#15803d] hover:underline">Create a seller account</Link>
     </>}
   >
     <AuthCard>
@@ -86,7 +86,7 @@ export default function Login() {
 
         <div className="flex items-center gap-3">
           <span className="h-px flex-1 bg-[#edf0ee]" />
-          <span className="text-xs uppercase tracking-[0.14em] text-[#a4afaa]">or</span>
+          <span className="text-xs uppercase tracking-[0.14em] text-[#5f7168]">or</span>
           <span className="h-px flex-1 bg-[#edf0ee]" />
         </div>
 
@@ -96,7 +96,7 @@ export default function Login() {
               <span className="inline-flex items-center justify-center gap-2"><GoogleMark /> Continue with Google</span>
             </button>
           ) : (
-            <p className="text-center text-xs leading-5 text-[#a4afaa]">Google sign-in is not set up yet — use your email and password above.</p>
+            <p className="text-center text-xs leading-5 text-[#5f7168]">Google sign-in is not set up yet — use your email and password above.</p>
           )}
           {dev.available && <button type="button" onClick={dev.signIn} disabled={dev.pending} className="h-11 w-full rounded-xl border border-dashed border-[#cdd8d2] text-sm font-semibold text-[#5d6f68] hover:bg-[#f6f8f7] disabled:opacity-60">
             {dev.pending ? "Signing in…" : "Local dev sign in"}
@@ -104,6 +104,6 @@ export default function Login() {
         </div>
       </form>
     </AuthCard>
-    <p className="mt-4 text-center text-xs text-[#a4afaa]">New accounts start as drafts — your shop only takes orders after you open it.</p>
+    <p className="mt-4 text-center text-xs text-[#5f7168]">New accounts start as drafts — your shop only takes orders after you open it.</p>
   </AuthLayout>;
 }

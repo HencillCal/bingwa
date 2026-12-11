@@ -12,7 +12,8 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, nextBulkSmsBatch, promoteDueScheduledSales, recordStkCallbackRaw, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, listOpenStorefrontSlugs, nextBulkSmsBatch, promoteDueScheduledSales, recordStkCallbackRaw, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
+import { buildRobotsTxt, buildSitemapXml } from "../seo";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 
@@ -53,6 +54,23 @@ async function startServer() {
   // website download is gone.
   app.get("/api/platform/config.js", (_req, res) => {
     res.set("Cache-Control", "no-store").type("application/javascript").send(publicPlatformScript());
+  });
+  // Phase 30 — SEO. Real robots.txt / sitemap.xml, registered before the
+  // SPA catch-all: the catch-all used to answer both with the shell HTML
+  // (and Cloudflare appended its managed content-signals template to the
+  // robots response). The sitemap degrades to static pages only when the
+  // database is unreachable — a missing shop list must never 500 the file.
+  app.get("/robots.txt", (_req, res) => {
+    res.set("Cache-Control", "public, max-age=3600").type("text/plain").send(buildRobotsTxt());
+  });
+  app.get("/sitemap.xml", async (_req, res) => {
+    try {
+      const shops = await listOpenStorefrontSlugs();
+      res.set("Cache-Control", "public, max-age=3600").type("application/xml").send(buildSitemapXml(shops));
+    } catch (error) {
+      console.error("[SEO] Sitemap shop list failed, serving static pages only:", error instanceof Error ? error.message : "unknown error");
+      res.set("Cache-Control", "public, max-age=3600").type("application/xml").send(buildSitemapXml([]));
+    }
   });
   app.post("/api/daraja/callback", async (req, res) => {
     // Phase 28 — store the raw body before parsing, so a mis-parsed

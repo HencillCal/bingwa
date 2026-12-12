@@ -151,7 +151,9 @@ export async function handleGoogleStart(req: Request, res: Response, deps: Googl
   }
   const redirectUri = getGoogleRedirectUri(req);
   const nonce = crypto.randomUUID();
-  res.cookie(OAUTH_STATE_COOKIE, nonce, { path: "/", maxAge: 600, sameSite: "none", secure: true });
+  // Express maxAge is milliseconds: 10 minutes to pick a Google account.
+  // (600 here expired the cookie in 0.6s and broke every real sign-in.)
+  res.cookie(OAUTH_STATE_COOKIE, nonce, { path: "/", maxAge: 600_000, sameSite: "none", secure: true });
   const state = encodeOAuthState({ redirectUri, nonce });
   res.redirect(302, buildGoogleAuthUrl(ENV.googleClientId, redirectUri, state));
 }
@@ -160,7 +162,7 @@ export async function handleGoogleCallback(req: Request, res: Response, deps: Go
   const code = getQueryParam(req, "code");
   const state = getQueryParam(req, "state");
   if (!code || !state) {
-    res.status(400).json({ error: "code and state are required" });
+    res.redirect(302, "/login?error=google_failed");
     return;
   }
 
@@ -168,7 +170,7 @@ export async function handleGoogleCallback(req: Request, res: Response, deps: Go
   const { nonce, redirectUri } = decodeOAuthState(state);
   const expectedNonce = parseCookieHeader(req.headers.cookie ?? "")[OAUTH_STATE_COOKIE];
   if (!nonce || nonce !== expectedNonce) {
-    res.status(403).json({ error: "invalid oauth state" });
+    res.redirect(302, "/login?error=google_state");
     return;
   }
   res.clearCookie(OAUTH_STATE_COOKIE, { path: "/", secure: true, sameSite: "none" });
@@ -177,7 +179,7 @@ export async function handleGoogleCallback(req: Request, res: Response, deps: Go
     const { accessToken } = await exchangeGoogleCode(deps, { code, redirectUri: redirectUri || getGoogleRedirectUri(req) });
     const profile = await fetchGoogleProfile(deps, accessToken);
     if (profile.email_verified === false) {
-      res.status(403).json({ error: "This Google account's email is not verified." });
+      res.redirect(302, "/login?error=google_unverified");
       return;
     }
     const account = await resolveGoogleUser(deps, profile);
@@ -190,7 +192,7 @@ export async function handleGoogleCallback(req: Request, res: Response, deps: Go
     res.redirect(302, "/seller/dashboard");
   } catch (error) {
     console.error("[GoogleAuth] Callback failed", error instanceof Error ? error.message : "unknown error");
-    res.status(500).json({ error: "Google sign-in failed" });
+    res.redirect(302, "/login?error=google_failed");
   }
 }
 

@@ -176,8 +176,18 @@ describe("handleGoogleCallback", () => {
     const req = fakeReq({ query: { code: "code-1", state }, headers: { cookie: `${OAUTH_STATE_COOKIE}=nonce-b` } });
     const res = fakeRes();
     await handleGoogleCallback(req, res, fakeDeps({ fetchFn: googleFetch() }));
-    expect(res.statusCode).toBe(403);
-    expect((res.body as any).error).toMatch(/invalid oauth state/);
+    expect(res.statusCode).toBe(302);
+    expect(res.redirectUrl).toBe("/login?error=google_state");
+  });
+
+  it("sets the state cookie for 10 minutes (Express maxAge is milliseconds)", async () => {
+    process.env.GOOGLE_CLIENT_ID = "client-123";
+    process.env.GOOGLE_CLIENT_SECRET = "secret-123";
+    const res = fakeRes();
+    await handleGoogleStart(fakeReq(), res, fakeDeps());
+    const stateCookie = res.cookies.find((c: any) => c.name === OAUTH_STATE_COOKIE);
+    expect(stateCookie?.options.maxAge).toBe(600_000);
+    expect(res.statusCode).toBe(302);
   });
 
   it("signs a new Google user in and redirects to the seller dashboard", async () => {
@@ -213,7 +223,7 @@ describe("handleGoogleCallback", () => {
       return { ok: true, json: async () => ({ ...PROFILE, email_verified: false }) } as any;
     };
     await handleGoogleCallback(req, res, fakeDeps({ fetchFn }));
-    expect(res.statusCode).toBe(403);
-    expect((res.body as any).error).toMatch(/not verified/);
+    expect(res.statusCode).toBe(302);
+    expect(res.redirectUrl).toBe("/login?error=google_unverified");
   });
 });

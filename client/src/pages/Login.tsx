@@ -11,7 +11,13 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code === "google_state") return "That Google sign-in link expired. Please try Continue with Google again.";
+    if (code === "google_unverified") return "That Google account's email is not verified with Google yet.";
+    if (code === "google_failed") return "Google sign-in did not finish. Please try again.";
+    return null;
+  });
   const dev = useDevLogin();
 
   const submit = async (event: React.FormEvent) => {

@@ -288,5 +288,12 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Canonical origin switched to https://bingwa.hencill.com (seo.ts default + index.html tags + BINGWA_SITE_URL on the VPS).
 - [x] Both domains stay main with hencill as core (no redirects); executor 0.4.5 targets bingwa.hencill.com, older versions keep working on jinwiiltech.
 - [x] Cloudflare cache rule + robots check on the hencill.com zone.
-- [ ] Osijo registers https://bingwa.hencill.com/api/auth/google/callback in Google Cloud Console (Google sign-in on the new domain).
+- [x] Osijo registered both Google callback URIs in Google Cloud Console (fresh OAuth client, project bingwa-517512, 2026-12-12).
 - [ ] Search Console property for hencill.com / submit the hencill sitemap.
+
+## Phase 34 — Google login state-cookie fix (2026-12-12)
+
+- [x] Root cause found from Osijo's live test: state cookie maxAge 600 was milliseconds (0.6s), so every Google sign-in failed with "invalid oauth state". Fixed to 600_000 (10 minutes).
+- [x] Callback failures redirect to /login with a friendly message instead of raw JSON.
+- [x] googleAuth tests 11/11, including a regression test pinning the cookie maxAge.
+- [ ] Osijo confirms a real Google sign-in round-trip lands on the seller dashboard.

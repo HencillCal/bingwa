@@ -109,8 +109,9 @@ export function SiteHeader({ trailing, drawerFooter }: { trailing?: ReactNode; d
           {trailing}
           {/* Phase 17 — the header help button opens Support & Help (FAQ,
               setup guide, WhatsApp) instead of seller onboarding. */}
-          <Link href="/seller/support" aria-label="Support and help" className="grid size-10 place-items-center rounded-full bg-[#15803d] text-white shadow-sm hover:bg-[#166534]">
+          <Link href="/seller/support" aria-label="Support and help" title="Support & Help" className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#15803d] px-3.5 text-sm font-bold text-white shadow-sm transition hover:bg-[#166534] sm:px-4">
             <Headphones className="size-4" />
+            Support
           </Link>
         </div>
       </div>

@@ -507,6 +507,16 @@ export async function listPublicCatalogueBySlug(slug: string) {
     .then(rows => rows.map(row => ({ ...row, storefront: seller[0] })));
 }
 
+export async function getPublicStorefrontInfo(slug: string) {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select({
+    name: storefronts.name, slug: storefronts.slug,
+    supportPhone: storefronts.supportPhone, status: storefronts.status,
+  }).from(storefronts).where(eq(storefronts.slug, slug)).limit(1);
+  return rows[0] ?? null;
+}
+
 export async function listPublicStorefrontCards(slug: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");

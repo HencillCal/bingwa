@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, MessageCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, MessageCircle, PackageOpen, ShieldCheck } from "lucide-react";
 import { useRoute } from "wouter";
 import { trpc } from "@/lib/trpc";
 import { normalizeKenyanPhone } from "@shared/authRules";
 
 /**
- * Public seller store (Phase 36) — modelled on the storefront Osijo
- * shared: dark shop header with EN/SW toggle, category tabs with counts,
- * duration filter chips, bundles sorted lowest price first, big amount
- * cards, "Message the shop" and a Bingwa footer. Checkout behaviour is
- * unchanged from the previous store.
+ * Public seller store — layout modelled on the storefront Osijo shared
+ * (Phase 36: shop header with EN/SW toggle, category tabs with counts,
+ * duration filter chips, bundles lowest price first, big amount cards,
+ * checkout card, "Message the shop", Bingwa footer), in Bingwa's own
+ * green identity like the rest of the site (Phase 40). Checkout
+ * behaviour is unchanged.
  */
 
 const primaryCategories = ["Data", "Minutes", "SMS"] as const;
@@ -19,6 +20,7 @@ type Lang = "en" | "sw";
 const STRINGS = {
   en: {
     openNow: "Open now",
+    openingSoon: "Opening soon",
     headline: "Safaricom data, minutes and SMS bundles",
     subline: "Pick a bundle and pay with M-Pesa. It is sent to your number right after you pay.",
     bundles: "bundles",
@@ -45,6 +47,7 @@ const STRINGS = {
   },
   sw: {
     openNow: "Iko wazi sasa",
+    openingSoon: "Inafunguliwa hivi karibuni",
     headline: "Bando za Safaricom: data, dakika na SMS",
     subline: "Chagua bando, lipa kwa M-Pesa. Linatumwa kwa namba yako mara tu unapolipa.",
     bundles: "bando",
@@ -147,6 +150,7 @@ export default function PublicStorefront() {
   const [, params] = useRoute("/store/:slug");
   const slug = params?.slug || "";
   const catalogueQuery = trpc.publicV1.storefront.catalogue.useQuery({ slug }, { enabled: Boolean(slug) });
+  const infoQuery = trpc.publicV1.storefront.info.useQuery({ slug }, { enabled: Boolean(slug) });
   const checkoutMutation = trpc.publicV1.checkout.createOrder.useMutation();
   const stkMutation = trpc.publicV1.checkout.initiateStkPush.useMutation();
   const [lang, setLang] = useState<Lang>("en");
@@ -165,7 +169,8 @@ export default function PublicStorefront() {
     () => [...(catalogueQuery.data || [])].sort((a, b) => a.offer.priceKes - b.offer.priceKes),
     [catalogueQuery.data],
   );
-  const storefront = offers[0]?.storefront;
+  const storefront = offers[0]?.storefront ?? infoQuery.data ?? undefined;
+  const shopOpen = storefront?.status === "open";
   const selected = offers.find(row => row.offer.id === selectedOfferId);
   const statusQuery = trpc.publicV1.orders.status.useQuery(
     { reference: reference || "pending" },
@@ -219,35 +224,37 @@ export default function PublicStorefront() {
   const whatsappNumber = supportDigits.startsWith("0") ? `254${supportDigits.slice(1)}` : supportDigits;
 
   return (
-    <div className="min-h-screen bg-[#eef2f5] text-[#172321]">
-      <header className="bg-[#10181f] text-white">
-        <div className="mx-auto max-w-3xl px-4 pb-6 pt-4 sm:px-6">
+    <div className="min-h-screen bg-[#f4f7f2] text-[#172321]">
+      <header className="relative overflow-hidden bg-gradient-to-br from-[#054c35] via-[#065f43] to-[#0a7a52] text-white">
+        <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-white/10 blur-2xl" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/3 size-64 rounded-full bg-[#2fbf71]/20 blur-3xl" />
+        <div className="relative mx-auto max-w-3xl px-4 pb-7 pt-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
               aria-label={t.back}
               onClick={() => (window.history.length > 1 ? window.history.back() : (window.location.href = "/"))}
-              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/15 text-white transition hover:bg-white/10"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white transition hover:bg-white/20"
             >
               <ArrowLeft className="size-4" />
             </button>
-            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#087e58] text-base font-extrabold text-white">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white text-base font-extrabold text-[#065f43] shadow-sm">
               {storefront?.name?.slice(0, 2).toUpperCase() || "MB"}
             </div>
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-base font-bold leading-5">{storefront?.name || "Mobile bundles"}</h1>
-              <p className="flex items-center gap-1.5 text-xs text-white/70">
-                <span className="size-2 rounded-full bg-[#2fbf71]" /> {t.openNow}
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-white/85">
+                <span className={`size-2 rounded-full ${shopOpen ? "bg-[#4ade80]" : "bg-[#fbbf24]"}`} /> {shopOpen ? t.openNow : t.openingSoon}
               </p>
             </div>
-            <div className="flex shrink-0 overflow-hidden rounded-xl border border-white/15 text-sm font-bold" role="group" aria-label="Language">
+            <div className="flex shrink-0 overflow-hidden rounded-xl border border-white/25 bg-white/10 text-sm font-bold" role="group" aria-label="Language">
               {(["en", "sw"] as Lang[]).map(option => (
                 <button
                   key={option}
                   type="button"
                   onClick={() => setLang(option)}
                   aria-pressed={lang === option}
-                  className={`px-3.5 py-2 uppercase transition ${lang === option ? "bg-white text-[#10181f]" : "text-white/70 hover:text-white"}`}
+                  className={`px-3.5 py-2 uppercase transition ${lang === option ? "bg-white text-[#065f43]" : "text-white/80 hover:text-white"}`}
                 >
                   {option}
                 </button>
@@ -255,12 +262,12 @@ export default function PublicStorefront() {
             </div>
           </div>
           <h2 className="mt-6 text-[28px] font-extrabold leading-8 tracking-[-0.02em]">{t.headline}</h2>
-          <p className="mt-2 max-w-xl text-sm leading-6 text-white/75">{t.subline}</p>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-white/85">{t.subline}</p>
         </div>
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pb-10 sm:px-6">
-        <div className="mt-4 flex gap-1 rounded-2xl bg-white p-1.5 shadow-sm" role="tablist" aria-label="Bundle categories">
+        <div className="mt-4 flex gap-1 rounded-2xl border border-[#e2ece4] bg-white p-1.5 shadow-sm" role="tablist" aria-label="Bundle categories">
           {groups.map(item => {
             const active = category === item;
             return (
@@ -270,10 +277,10 @@ export default function PublicStorefront() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => { setCategory(item); setDuration("all"); }}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-sm font-bold transition ${active ? "bg-[#10181f] text-white" : "text-[#40564c] hover:bg-[#f0f4f1]"}`}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-sm font-bold transition ${active ? "bg-[#087e58] text-white shadow-sm" : "text-[#40564c] hover:bg-[#eef7f1]"}`}
               >
                 {t.categories[item] || item}
-                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${active ? "bg-white/20 text-white" : "bg-[#e7efea] text-[#5f7168]"}`}>
+                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${active ? "bg-white/25 text-white" : "bg-[#e7f3ea] text-[#0b7a52]"}`}>
                   {countFor(item)}
                 </span>
               </button>
@@ -282,10 +289,15 @@ export default function PublicStorefront() {
         </div>
 
         {catalogueQuery.isLoading ? (
-          <p className="py-16 text-center text-sm text-[#5f7168]">{t.loading}</p>
+          <section className="mt-6 rounded-3xl border border-[#e2ece4] bg-white px-6 py-16 text-center shadow-sm">
+            <p className="text-sm font-semibold text-[#5f7168]">{t.loading}</p>
+          </section>
         ) : offers.length === 0 ? (
-          <section className="py-16 text-center">
-            <h2 className="text-xl font-bold">{t.emptyTitle}</h2>
+          <section className="mt-6 rounded-3xl border border-[#e2ece4] bg-white px-6 py-14 text-center shadow-sm">
+            <div className="mx-auto flex size-16 items-center justify-center rounded-full bg-[#e9f7ee]">
+              <PackageOpen className="size-8 text-[#087e58]" />
+            </div>
+            <h2 className="mt-5 text-xl font-extrabold">{t.emptyTitle}</h2>
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#5f7168]">{t.emptyBody}</p>
           </section>
         ) : (
@@ -326,17 +338,17 @@ export default function PublicStorefront() {
                       type="button"
                       onClick={() => choose(row.offer.id)}
                       aria-pressed={isSelected}
-                      className={`flex flex-col rounded-2xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${isSelected ? "ring-2 ring-[#087e58]" : ""}`}
+                      className={`flex flex-col rounded-2xl border bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-[#b9dfc4] hover:shadow-md ${isSelected ? "border-[#087e58] bg-[#f2fbf5] ring-2 ring-[#087e58]" : "border-[#e2ece4]"}`}
                     >
                       <span className="text-[22px] font-extrabold leading-6 tracking-[-0.02em]">{prettyValue(row.product.value)}</span>
                       <span className="mt-1.5 flex items-center gap-1 text-xs text-[#5f7168]">
                         <Clock3 className="size-3.5" /> {prettyValidity(row.product.validity, lang)}
                       </span>
                       <span className="mt-4 flex w-full items-center justify-between">
-                        <span className="text-sm text-[#40564c]">
-                          KES <span className="text-lg font-extrabold text-[#172321]">{row.offer.priceKes.toLocaleString()}</span>
+                        <span className="text-sm font-semibold text-[#5f7168]">
+                          KES <span className="text-lg font-extrabold text-[#065f43]">{row.offer.priceKes.toLocaleString()}</span>
                         </span>
-                        <span className={`flex size-8 items-center justify-center rounded-full transition ${isSelected ? "bg-[#087e58] text-white" : "bg-[#eef4f0] text-[#40564c]"}`}>
+                        <span className={`flex size-8 items-center justify-center rounded-full transition ${isSelected ? "bg-[#087e58] text-white" : "bg-[#e9f7ee] text-[#087e58]"}`}>
                           <ArrowRight className="size-4" />
                         </span>
                       </span>
@@ -346,7 +358,7 @@ export default function PublicStorefront() {
               </div>
             )}
 
-            <div ref={checkoutRef} className="mt-6 rounded-2xl bg-white p-5 shadow-sm">
+            <div ref={checkoutRef} className="mt-6 rounded-3xl border border-[#e2ece4] bg-white p-5 shadow-sm sm:p-6">
               {reference ? (
                 <PaymentState reference={reference} status={statusQuery.data} stkMutation={stkMutation} lang={lang} />
               ) : (
@@ -415,13 +427,15 @@ export default function PublicStorefront() {
               href={`https://wa.me/${whatsappNumber}`}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1d4ed8] hover:underline"
+              className="inline-flex items-center gap-2 rounded-full border border-[#b9dfc4] bg-white px-5 py-2.5 text-sm font-bold text-[#065f43] shadow-sm transition hover:bg-[#eef7f1]"
             >
               <MessageCircle className="size-4" /> {t.messageShop}
             </a>
           )}
-          <p className="mt-3 text-xs text-[#5f7168]">
-            {t.onlineShopBy} <span className="font-bold text-[#40564c]">Bingwa</span>
+          <p className="mt-5 inline-flex items-center gap-2 text-xs text-[#5f7168]">
+            <span className="flex size-5 items-center justify-center rounded-md bg-[#087e58] text-[11px] font-extrabold text-white">B</span>
+            {t.onlineShopBy} <span className="font-bold text-[#065f43]">Bingwa</span>
+            <ShieldCheck className="size-3.5 text-[#087e58]" />
           </p>
         </footer>
       </main>

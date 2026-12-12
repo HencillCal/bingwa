@@ -19,22 +19,22 @@ then chose making it the main address over keeping both equal.
 - client/index.html: canonical, og:url, og:image, twitter:image and
   JSON-LD URLs point at bingwa.hencill.com.
 - .env.example documents BINGWA_SITE_URL.
-- nginx: separate server blocks per domain. bingwa.hencill.com serves
-  the app. bingwa.jinwiiltech.co.uk 301-redirects the public pages
-  (/, /signup, /privacy, /terms, /refund, /store/*, /robots.txt,
-  /sitemap.xml) to the same path on hencill.com, and keeps serving
-  /api/* (executor polling, Daraja callback, APK download), /seller/*,
-  /admin, /account/*, /order/*, /login and static assets, so the
-  executor app (server URL baked in as jinwiiltech) and signed-in
-  seller sessions there keep working.
+- Both domains stay main (Osijo's refinement): one nginx server block
+  serves the app on both names, no redirects. bingwa.hencill.com is the
+  core address — canonicals, sitemap, robots and share tags point
+  there, and the executor app now targets it too.
+- Executor 0.4.5 (code 22) built with
+  -PbingwaServerUrl=https://bingwa.hencill.com so the app's API polling
+  and shop WebView use the core domain. Older app versions keep working
+  against jinwiiltech, which still serves everything. Note: the shop
+  WebView session is per-domain, so sellers sign in once more in the
+  app after updating; device pairing is unaffected.
 - Cloudflare (hencill.com zone): public-page cache rule mirroring the
   jinwiiltech one; bot-management robots settings checked so the real
   robots.txt serves.
 
 ## Deliberately unchanged
 
-- Executor app server URL (bingwa.jinwiiltech.co.uk) — phones keep
-  polling the old domain; a future executor build can switch.
 - Daraja callback URL (MPESA_CALLBACK_URL) — stays on jinwiiltech,
   which still serves /api/*.
 - Google sign-in redirect URI is host-derived, so on the new domain it

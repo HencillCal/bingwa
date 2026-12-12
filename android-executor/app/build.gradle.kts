@@ -11,8 +11,8 @@ android {
         applicationId = "com.bingwa.executor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "0.4.4"
+        versionCode = 22
+        versionName = "0.4.5"
         // The platform address is compiled in so sellers never see or type a URL.
         // Override for a different server with -PbingwaServerUrl=https://…
         val platformUrl = ((project.findProperty("bingwaServerUrl") as String?)

@@ -87,3 +87,7 @@ a[href] { cursor: pointer; }
 @layer base {
   * { @apply border-border outline-ring/50; }
 }
+
+/* Phase 36 store filter chips scroll without a visible scrollbar. */
+.scrollbar-none { scrollbar-width: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }

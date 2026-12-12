@@ -211,6 +211,13 @@
       "when": 1797113463721,
       "tag": "0029_admin-offers",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "5",
+      "when": 1797114432619,
+      "tag": "0030_token-offers",
+      "breakpoints": true
     }
   ]
 }

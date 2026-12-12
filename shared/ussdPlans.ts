@@ -34,6 +34,8 @@ export type UssdPlan = {
   perTokenKes: number | null;
   /** "No expiry" for token packs, "1 day" / "7 days" / "30 days" otherwise. */
   validityLabel: string;
+  /** Admin-set badge shown on the card, e.g. "Best value" (Phase 43). */
+  badge?: string | null;
 };
 
 export const USSD_PLANS: readonly UssdPlan[] = [

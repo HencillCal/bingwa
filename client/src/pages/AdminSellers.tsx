@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, CircleAlert, Clock3, ExternalLink, KeyRound, LogIn, Mail, Package, PauseCircle, Phone, ReceiptText, Save, Search, ShieldCheck, Store, X } from "lucide-react";
+import { Check, CircleAlert, Clock3, ExternalLink, Inbox, KeyRound, Lightbulb, LogIn, Mail, Package, PauseCircle, Phone, ReceiptText, Save, Search, Send, ShieldCheck, Store, X } from "lucide-react";
 import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -77,6 +77,81 @@ function SelectField({ label, value, onChange, options, disabled, hint }: { labe
     <Select value={value} onChange={onChange} options={options} disabled={disabled} ariaLabel={label} />
     {hint && <span className="text-[11px] leading-4 text-[#8b9892]">{hint}</span>}
   </label>;
+}
+
+
+function SupportInbox() {
+  const messagesQuery = trpc.admin.supportMessages.useQuery();
+  const [filter, setFilter] = useState<"all" | "contact" | "suggestion">("all");
+  const [replyDrafts, setReplyDrafts] = useState<Record<number, string>>({});
+  const [repliedId, setRepliedId] = useState<number | null>(null);
+  const replyMutation = trpc.admin.replySupportMessage.useMutation({
+    onSuccess: (_data, variables) => {
+      setRepliedId(variables.messageId);
+      setReplyDrafts(current => ({ ...current, [variables.messageId]: "" }));
+      messagesQuery.refetch();
+    },
+  });
+  const statusMutation = trpc.admin.setSupportMessageStatus.useMutation({ onSuccess: () => messagesQuery.refetch() });
+  const rows = messagesQuery.data ?? [];
+  const newCount = rows.filter(({ message }) => message.status === "new").length;
+  const visible = rows.filter(({ message }) => filter === "all" || message.kind === filter);
+  const statusPill = (status: string) =>
+    status === "new" ? "bg-[#eaf6ee] text-[#0b7a52]"
+    : status === "replied" ? "bg-[#eef4ef] text-[#31524a]"
+    : status === "closed" ? "bg-[#f4f0ee] text-[#8a6a5f]"
+    : "bg-[#fff7df] text-[#80651f]";
+  return <section className="mt-8">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="inline-flex items-center gap-2 text-xl font-semibold"><Inbox className="size-5 text-[#0d6b5d]" /> Messages &amp; suggestions{newCount > 0 && <span className="rounded-full bg-[#087e58] px-2.5 py-0.5 text-xs font-bold text-white">{newCount} new</span>}</h2>
+      <div className="flex gap-2">
+        {(["all", "contact", "suggestion"] as const).map(option =>
+          <button key={option} type="button" onClick={() => setFilter(option)}
+            className={`rounded-full px-4 py-2 text-sm font-bold capitalize ${filter === option ? "bg-[#0d6b5d] text-white" : "border border-[#cfe0d6] bg-white text-[#0d6b5d] hover:bg-[#eef7f1]"}`}>
+            {option === "all" ? "All" : option === "contact" ? "Contact" : "Suggestions"}
+          </button>)}
+      </div>
+    </div>
+    {messagesQuery.isLoading
+      ? <p className="mt-5 text-sm text-[#66736f]">Loading messages…</p>
+      : visible.length === 0
+        ? <div className="mt-5 rounded-3xl border border-dashed border-[#cfe0d6] bg-white p-8 text-center text-sm text-[#66736f]">No {filter === "all" ? "messages" : filter === "contact" ? "contact messages" : "suggestions"} yet. When a seller writes from Support &amp; Help, it lands here and in your Gmail.</div>
+        : <div className="mt-5 space-y-4">{visible.map(({ message, sender, storefront }) => <article key={message.id} className="rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#eef4ef] px-3 py-1.5 text-xs font-bold text-[#31524a]">
+                {message.kind === "suggestion" ? <Lightbulb className="size-3.5" /> : <Mail className="size-3.5" />}
+                {message.kind === "suggestion" ? "Suggestion" : "Contact"}
+              </span>
+              <span className={`rounded-full px-3 py-1.5 text-xs font-bold capitalize ${statusPill(message.status)}`}>{message.status}</span>
+              <span className="text-xs text-[#8a9892]">{formatDate(message.createdAt)}</span>
+            </div>
+            {message.subject && <h3 className="mt-3 text-lg font-semibold">{message.subject}</h3>}
+            <p className="mt-1 text-sm text-[#66736f]">{sender?.name || "Seller"}{sender?.email ? ` · ${sender.email}` : ""}{storefront ? ` · ${storefront.name} (/store/${storefront.slug})` : ""}</p>
+            <p className="mt-3 whitespace-pre-wrap rounded-xl bg-[#f7f8f5] p-4 text-sm leading-6 text-[#33423d]">{message.message}</p>
+            {message.adminReply && <div className="mt-3 rounded-xl bg-[#eef7f1] p-4 text-sm leading-6 text-[#0d4d3a]">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#0b7a52]">Your reply{message.repliedAt ? ` · ${formatDate(message.repliedAt)}` : ""}</p>
+              <p className="mt-1 whitespace-pre-wrap">{message.adminReply}</p>
+            </div>}
+            {repliedId === message.id && <p className="mt-3 inline-flex items-center gap-2 text-sm font-semibold text-[#0b7a52]"><Check className="size-4" /> Reply sent to the seller's email.</p>}
+            <div className="mt-4 grid gap-3">
+              <textarea value={replyDrafts[message.id] ?? ""} rows={3} maxLength={4000}
+                onChange={event => setReplyDrafts(current => ({ ...current, [message.id]: event.target.value }))}
+                placeholder="Write a reply — it is emailed to the seller…"
+                className="resize-y rounded-2xl border border-[#d7e3dc] bg-[#fbfdfc] px-4 py-3 text-sm leading-6 outline-none focus:border-[#0d6b5d]" />
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={replyMutation.isPending || !(replyDrafts[message.id] ?? "").trim()}
+                  onClick={() => replyMutation.mutate({ messageId: message.id, reply: (replyDrafts[message.id] ?? "").trim() })}
+                  className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Send className="size-4" /> Reply by email</Button>
+                {message.status === "new" && <Button type="button" variant="outline" disabled={statusMutation.isPending}
+                  onClick={() => statusMutation.mutate({ messageId: message.id, status: "read" })}
+                  className="rounded-full border-[#cfe0d6] text-[#0d6b5d] hover:bg-[#eef7f1]">Mark read</Button>}
+                {message.status !== "closed" && <Button type="button" variant="outline" disabled={statusMutation.isPending}
+                  onClick={() => statusMutation.mutate({ messageId: message.id, status: "closed" })}
+                  className="rounded-full border-[#d7e3dc] text-[#53635d] hover:bg-[#f7f8f5]">Close</Button>}
+              </div>
+            </div>
+          </article>)}</div>}
+  </section>;
 }
 
 export default function AdminSellers() {
@@ -167,6 +242,7 @@ export default function AdminSellers() {
       </div>
     </div>
 
+    <SupportInbox />
     <section className="mt-8">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>

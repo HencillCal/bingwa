@@ -350,6 +350,21 @@ export const accountVerificationCodes = mysqlTable("accountVerificationCodes", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+export const supportMessages = mysqlTable("supportMessages", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  storefrontId: int("storefrontId"),
+  kind: mysqlEnum("kind", ["contact", "suggestion"]).default("contact").notNull(),
+  subject: varchar("subject", { length: 160 }),
+  message: text("message").notNull(),
+  status: mysqlEnum("status", ["new", "read", "replied", "closed"]).default("new").notNull(),
+  adminReply: text("adminReply"),
+  repliedAt: timestamp("repliedAt"),
+  repliedByUserId: int("repliedByUserId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export const passkeyCredentials = mysqlTable("passkeyCredentials", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
@@ -760,5 +775,6 @@ export type Settlement = typeof settlements.$inferSelect;
 export type SettlementLine = typeof settlementLines.$inferSelect;
 export type AuditEvent = typeof auditEvents.$inferSelect;
 export type AccountVerificationCode = typeof accountVerificationCodes.$inferSelect;
+export type SupportMessage = typeof supportMessages.$inferSelect;
 export type PasskeyCredential = typeof passkeyCredentials.$inferSelect;
 export type PasskeyChallenge = typeof passkeyChallenges.$inferSelect;

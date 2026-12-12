@@ -31,3 +31,15 @@ describe("email verification (Phase 37)", () => {
     expect(message).toContain("1 2 3 4 5 6");
   });
 });
+
+import { brandedMessageHtml } from "./db";
+
+describe("branded message email (Phase 39 admin replies)", () => {
+  it("shows Bingwa branding and escapes the reply body", () => {
+    const html = brandedMessageHtml("Reply from Bingwa support", "Fixed <b>now</b>\nThanks!", "Jinwill Onginjo");
+    expect(html).toContain("BINGWA");
+    expect(html).toContain("Hi Jinwill,");
+    expect(html).toContain("Fixed &lt;b&gt;now&lt;/b&gt;<br>Thanks!");
+    expect(html).not.toContain("YOUR CODE");
+  });
+});

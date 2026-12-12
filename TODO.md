@@ -281,3 +281,12 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Palette darkened site-wide to pass 4.5:1 (primary green #15803d, storefront green #087e58, muted text #5f7168, eyebrow #0a7a52); viewport maximum-scale removed (zoom works); drawer inert while closed; step links 24px targets; footer links underlined.
 - [x] Tests 359/359, tsc clean, build passes. Evidence: `docs/phases/PHASE-32-ACCESSIBILITY.md`.
 - [ ] Osijo re-runs PageSpeed to confirm the Accessibility score.
+
+## Phase 33 — bingwa.hencill.com becomes the main address (2026-12-12)
+
+- [x] Domain added to nginx + cert expanded; both domains serve the site.
+- [x] Canonical origin switched to https://bingwa.hencill.com (seo.ts default + index.html tags + BINGWA_SITE_URL on the VPS).
+- [x] jinwiiltech public pages 301 to hencill; /api, /seller, /admin, /account, /order, /login and assets still serve on jinwiiltech for the executor app and existing sessions.
+- [x] Cloudflare cache rule + robots check on the hencill.com zone.
+- [ ] Osijo registers https://bingwa.hencill.com/api/auth/google/callback in Google Cloud Console (Google sign-in on the new domain).
+- [ ] Search Console property for hencill.com / submit the hencill sitemap.

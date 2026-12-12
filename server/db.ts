@@ -123,9 +123,12 @@ export function tokenOfferToPlan(offer: {
 
 export async function listPublishedTokenPlans(db: Database): Promise<UssdPlan[]> {
   const rows = await db.select().from(tokenOffers)
-    .where(eq(tokenOffers.published, true))
     .orderBy(tokenOffers.sortOrder, tokenOffers.id);
-  return rows.length > 0 ? rows.map(tokenOfferToPlan) : [...USSD_PLANS];
+  // Phase 44 — once the admin has offers, only published ones exist for
+  // sellers; unpublishing everything hides everything. The bundled
+  // catalogue is only the pre-seed fallback.
+  if (rows.length === 0) return [...USSD_PLANS];
+  return rows.filter(row => row.published).map(tokenOfferToPlan);
 }
 
 export async function listTokenOffers() {
@@ -280,12 +283,23 @@ export async function buyUssdPlanWithDb(
   input: { planCode: string; phone: string; idempotencyKey?: string },
   deps: { stkPush?: UssdStkPush; now?: Date } = {},
 ) {
-  // Phase 43 — the price authority is the admin-published offer; the
-  // bundled plan is only the fallback before seeding. An unpublished
-  // offer cannot be bought even if an old client still shows it.
+  // Phase 43/44 — offers are server-side only. The price, tokens and
+  // duration come from the admin-published offer row; the client sends
+  // only a code and a phone number, so no client edit or bypass can
+  // change what is charged or granted. Once any admin offers exist,
+  // unpublished/deleted offers cannot be bought at all — the bundled
+  // catalogue is only the pre-seed fallback, never a side door around
+  // an admin unpublish.
   const offerRows = await db.select().from(tokenOffers)
-    .where(and(eq(tokenOffers.code, input.planCode), eq(tokenOffers.published, true))).limit(1);
-  const plan = offerRows[0] ? tokenOfferToPlan(offerRows[0]) : ussdPlanByCode(input.planCode);
+    .where(eq(tokenOffers.code, input.planCode)).limit(1);
+  let plan: UssdPlan | null = null;
+  if (offerRows[0] && offerRows[0].code === input.planCode) {
+    if (!offerRows[0].published) throw new Error("That offer is not available.");
+    plan = tokenOfferToPlan(offerRows[0]);
+  } else {
+    const anyOffers = await db.select({ id: tokenOffers.id }).from(tokenOffers).limit(1);
+    plan = anyOffers.length === 0 ? ussdPlanByCode(input.planCode) : null;
+  }
   if (!plan) throw new Error("Choose a subscription plan or token pack.");
   const payingPhone = normalizeKenyanPhone(input.phone);
   // Phase 28 — buy idempotency. The client sends one UUID per buy tap

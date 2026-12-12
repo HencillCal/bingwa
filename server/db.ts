@@ -1138,15 +1138,23 @@ export async function getActiveSellerMembership(userId: number) {
  * approval gate. A plain "user" account gets role "seller", a draft
  * storefront with a generated unique slug, and an active owner membership.
  * Idempotent: existing members are returned untouched, and accounts an
- * admin suspended (role seller, membership suspended) are NOT resurrected
- * because this only provisions accounts still at role "user".
+ * admin suspended (membership row with status suspended) are NOT
+ * resurrected. Role is only raised from "user" to "seller"; admins keep
+ * their role and simply gain a shop.
  */
 export async function ensureSellerAccess(account: { id: number; name: string | null; email: string | null; role: string }) {
   const existing = await getActiveSellerMembership(account.id);
   if (existing) return existing;
-  if (account.role !== "user") return undefined;
   const db = await getDb();
   if (!db) return undefined;
+  // An admin-suspended membership is a deliberate block: never resurrect
+  // it. Accounts with no membership row at all (plain joiners, Google
+  // sign-ins, owner accounts promoted to admin before ever selling) are
+  // provisioned instantly, whatever their role.
+  const suspended = await db.select({ id: sellerMemberships.id }).from(sellerMemberships)
+    .where(and(eq(sellerMemberships.userId, account.id), eq(sellerMemberships.status, "suspended")))
+    .limit(1);
+  if (suspended[0]) return undefined;
 
   const base = (account.email?.split("@")[0] || account.name || "seller")
     .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "seller";
@@ -1182,7 +1190,9 @@ export async function ensureSellerAccess(account: { id: number; name: string | n
       membershipRole: "owner",
       status: "active",
     }).onDuplicateKeyUpdate({ set: { storefrontId, status: "active", membershipRole: "owner" } });
-    await tx.update(users).set({ role: "seller" }).where(eq(users.id, account.id));
+    if (account.role === "user") {
+      await tx.update(users).set({ role: "seller" }).where(eq(users.id, account.id));
+    }
 
     const created = await tx.select({ membership: sellerMemberships, storefront: storefronts })
       .from(sellerMemberships)

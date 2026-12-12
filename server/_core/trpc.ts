@@ -2,7 +2,7 @@ import { NOT_ADMIN_ERR_MSG, UNAUTHED_ERR_MSG } from '@shared/const';
 import { initTRPC, TRPCError } from "@trpc/server";
 import superjson from "superjson";
 import type { TrpcContext } from "./context";
-import { getActiveSellerMembership } from "../db";
+import { ensureSellerAccess, getActiveSellerMembership } from "../db";
 
 const t = initTRPC.context<TrpcContext>().create({
   transformer: superjson,
@@ -35,7 +35,11 @@ const requireSeller = t.middleware(async opts => {
     throw new TRPCError({ code: "FORBIDDEN", message: "A seller account is required." });
   }
 
-  const membership = await getActiveSellerMembership(ctx.user.id);
+  // Phase 35/38: joining means instant seller access. Self-heal accounts
+  // that predate provisioning (or were promoted to admin before selling)
+  // instead of locking them out; admin-suspended memberships stay blocked.
+  const membership = (await getActiveSellerMembership(ctx.user.id))
+    ?? (await ensureSellerAccess(ctx.user).catch(() => undefined));
   if (!membership) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Your seller access is not active." });
   }

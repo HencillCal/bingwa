@@ -52,9 +52,8 @@ export const appRouter = router({
     me: publicProcedure.query(async opts => {
       const user = opts.ctx.user;
       if (!user) return user;
-      if (user.role !== "user") return { ...user, emailCodesConfigured: db.emailCodesConfigured() };
       const membership = await db.ensureSellerAccess(user).catch(() => undefined);
-      const current = membership ? { ...user, role: "seller" as const } : user;
+      const current = membership && user.role === "user" ? { ...user, role: "seller" as const } : user;
       return { ...current, emailCodesConfigured: db.emailCodesConfigured() };
     }),
     // Phase 37 — email verification (kit-style 6-digit code).

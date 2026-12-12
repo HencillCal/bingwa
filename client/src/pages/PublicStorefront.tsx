@@ -228,7 +228,7 @@ export default function PublicStorefront() {
       <header className="relative overflow-hidden bg-gradient-to-br from-[#054c35] via-[#065f43] to-[#0a7a52] text-white">
         <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full bg-white/10 blur-2xl" />
         <div aria-hidden className="pointer-events-none absolute -bottom-32 left-1/3 size-64 rounded-full bg-[#2fbf71]/20 blur-3xl" />
-        <div className="relative mx-auto max-w-3xl px-4 pb-7 pt-4 sm:px-6">
+        <div className="relative mx-auto max-w-6xl px-4 pb-8 pt-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -266,8 +266,8 @@ export default function PublicStorefront() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 pb-10 sm:px-6">
-        <div className="mt-4 flex gap-1 rounded-2xl border border-[#e2ece4] bg-white p-1.5 shadow-sm" role="tablist" aria-label="Bundle categories">
+      <main className="mx-auto max-w-6xl px-4 pb-12 sm:px-6 lg:px-8">
+        <div className="mt-4 flex max-w-2xl gap-1 rounded-2xl border border-[#e2ece4] bg-white p-1.5 shadow-sm" role="tablist" aria-label="Bundle categories">
           {groups.map(item => {
             const active = category === item;
             return (
@@ -329,7 +329,7 @@ export default function PublicStorefront() {
             {visibleOffers.length === 0 ? (
               <p className="py-10 text-center text-sm text-[#5f7168]">{t.noMatch}</p>
             ) : (
-              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {visibleOffers.map(row => {
                   const isSelected = selectedOfferId === row.offer.id;
                   return (
@@ -358,7 +358,7 @@ export default function PublicStorefront() {
               </div>
             )}
 
-            <div ref={checkoutRef} className="mt-6 rounded-3xl border border-[#e2ece4] bg-white p-5 shadow-sm sm:p-6">
+            <div ref={checkoutRef} className="mt-6 max-w-2xl rounded-3xl border border-[#e2ece4] bg-white p-5 shadow-sm sm:p-6">
               {reference ? (
                 <PaymentState reference={reference} status={statusQuery.data} stkMutation={stkMutation} lang={lang} />
               ) : (

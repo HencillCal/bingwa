@@ -1,4 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Phase 45 — the admin gate re-reads the role from the database on every
+// request. In tests there is no database, so stand in for that lookup:
+// only the fake admin id resolves to admin.
+vi.mock("./db", async importOriginal => {
+  const actual = await importOriginal<typeof import("./db")>();
+  return {
+    ...actual,
+    getUserRoleById: async (userId: number) => (userId === 999999 ? "admin" : "seller"),
+  };
+});
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 import { canReviewSellerApplication, normalizeKenyanPhone, normalizeSellerApplication, sellerApplicationInput } from "./sellerValidation";
@@ -39,6 +50,14 @@ describe("Phase 4 seller authorization", () => {
   it("accepts the admin role for seller review reads", async () => {
     const caller = appRouter.createCaller(contextFor("admin"));
     await expect(caller.admin.sellerApplications()).resolves.toEqual([]);
+  });
+
+  it("rejects a forged admin role when the database says seller (Phase 45)", async () => {
+    const forged = contextFor("seller");
+    (forged.user as { role: string }).role = "admin";
+    const caller = appRouter.createCaller(forged);
+    await expect(caller.admin.sellerApplications()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.admin.tokenOffers.list()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 });
 

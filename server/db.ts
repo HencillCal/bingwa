@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, adminOffers, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, buildStkReference, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
@@ -2265,9 +2265,25 @@ export async function insertDefaultCatalog(userId: number) {
   // invalid entry (ts3, doubled asterisk in its USSD code) which is reported
   // in the result instead of being imported, and its signature is skipped
   // because the offer does not exist.
-  const offers = await importSellerOffersWithDb(db, access.storefront.id, defaultOffers as unknown[]);
+  // Phase 42 — admin-published offers are the catalog sellers receive;
+  // the bundled file is only the fallback before the admin seeds any.
+  const published = await db.select().from(adminOffers)
+    .where(eq(adminOffers.published, true))
+    .orderBy(adminOffers.sortOrder, adminOffers.id);
+  const source = published.length > 0
+    ? published.map(offer => ({
+        id: offer.externalKey,
+        name: offer.name,
+        type: offer.type,
+        priceKes: offer.priceKes,
+        safPriceKes: offer.safPriceKes ?? undefined,
+        ussdCode: offer.ussdCode,
+        isTunukiwa: offer.isTunukiwa,
+      }))
+    : (defaultOffers as unknown[]);
+  const offers = await importSellerOffersWithDb(db, access.storefront.id, source);
   const signatures = await importSellerSignaturesWithDb(db, access.storefront.id, defaultSignatures as unknown[]);
-  return { offers, signatures };
+  return { offers, signatures, source: published.length > 0 ? "admin" as const : "bundled" as const };
 }
 
 // ---------------------------------------------------------------------------
@@ -5198,6 +5214,87 @@ export async function markEmailVerified(userId: number) {
   if (!db) return;
   await db.update(users).set({ emailVerifiedAt: new Date() })
     .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)));
+}
+
+/**
+ * Admin offers (Phase 42): the admin sets the offers and publishes them
+ * to sellers. Published offers are what a seller receives from Insert
+ * Default Catalog; unpublished ones stay hidden. Seeding loads the
+ * current bundled default catalog so the admin starts from today's list.
+ */
+export async function listAdminOffers() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(adminOffers).orderBy(adminOffers.sortOrder, adminOffers.id);
+}
+
+export async function saveAdminOffer(input: {
+  id?: number;
+  name: string;
+  type: "data" | "minutes" | "sms";
+  priceKes: number;
+  safPriceKes?: number | null;
+  ussdCode: string;
+  isTunukiwa?: boolean;
+  published?: boolean;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const values = {
+    name: input.name.trim(),
+    type: input.type,
+    priceKes: input.priceKes,
+    safPriceKes: input.safPriceKes ?? null,
+    ussdCode: input.ussdCode.trim(),
+    isTunukiwa: input.isTunukiwa ?? false,
+    published: input.published ?? false,
+  };
+  if (input.id) {
+    await db.update(adminOffers).set(values).where(eq(adminOffers.id, input.id));
+    return { id: input.id };
+  }
+  const slug = values.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "offer";
+  const externalKey = `admin-${slug}-${Date.now().toString(36)}`;
+  const inserted = await db.insert(adminOffers).values({ ...values, externalKey });
+  return { id: Number(inserted[0].insertId) };
+}
+
+export async function setAdminOfferPublished(input: { id: number; published: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(adminOffers).set({ published: input.published }).where(eq(adminOffers.id, input.id));
+  return { success: true as const };
+}
+
+export async function deleteAdminOffer(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.delete(adminOffers).where(eq(adminOffers.id, id));
+  return { success: true as const };
+}
+
+export async function seedAdminOffersFromDefault() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const existing = await db.select({ id: adminOffers.id }).from(adminOffers).limit(1);
+  if (existing.length > 0) return { seeded: 0, alreadySeeded: true as const };
+  const rows = (defaultOffers as Array<Record<string, unknown>>)
+    .filter(offer => typeof offer.id === "string" && typeof offer.name === "string"
+      && typeof offer.priceKes === "number" && typeof offer.ussdCode === "string"
+      && !String(offer.ussdCode).includes("**"))
+    .map((offer, index) => ({
+      externalKey: String(offer.id),
+      name: String(offer.name),
+      type: (["data", "minutes", "sms"].includes(String(offer.type)) ? String(offer.type) : "data") as "data" | "minutes" | "sms",
+      priceKes: Number(offer.priceKes),
+      safPriceKes: typeof offer.safPriceKes === "number" ? offer.safPriceKes : null,
+      ussdCode: String(offer.ussdCode),
+      isTunukiwa: Boolean(offer.isTunukiwa),
+      published: true,
+      sortOrder: index,
+    }));
+  await db.insert(adminOffers).values(rows);
+  return { seeded: rows.length, alreadySeeded: false as const };
 }
 
 /**

@@ -365,6 +365,21 @@ export const supportMessages = mysqlTable("supportMessages", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
+export const adminOffers = mysqlTable("adminOffers", {
+  id: int("id").autoincrement().primaryKey(),
+  externalKey: varchar("externalKey", { length: 64 }).notNull().unique(),
+  name: varchar("name", { length: 160 }).notNull(),
+  type: mysqlEnum("type", ["data", "minutes", "sms"]).default("data").notNull(),
+  priceKes: int("priceKes").notNull(),
+  safPriceKes: int("safPriceKes"),
+  ussdCode: varchar("ussdCode", { length: 128 }).notNull(),
+  isTunukiwa: boolean("isTunukiwa").default(false).notNull(),
+  published: boolean("published").default(false).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
 export const passkeyCredentials = mysqlTable("passkeyCredentials", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
@@ -776,5 +791,6 @@ export type SettlementLine = typeof settlementLines.$inferSelect;
 export type AuditEvent = typeof auditEvents.$inferSelect;
 export type AccountVerificationCode = typeof accountVerificationCodes.$inferSelect;
 export type SupportMessage = typeof supportMessages.$inferSelect;
+export type AdminOffer = typeof adminOffers.$inferSelect;
 export type PasskeyCredential = typeof passkeyCredentials.$inferSelect;
 export type PasskeyChallenge = typeof passkeyChallenges.$inferSelect;

@@ -365,6 +365,27 @@ export const appRouter = router({
     })).mutation(({ ctx, input }) => db.reviewSellerApplication({ ...input, reviewedByUserId: ctx.user.id })),
     sellers: adminProcedure.query(() => db.listSellerAccounts()),
     supportMessages: adminProcedure.query(() => db.listSupportMessages()),
+    // Phase 42 — admin-set offers published to sellers.
+    offers: router({
+      list: adminProcedure.query(() => db.listAdminOffers()),
+      save: adminProcedure.input(z.object({
+        id: z.number().int().positive().optional(),
+        name: z.string().trim().min(2).max(160),
+        type: z.enum(["data", "minutes", "sms"]),
+        priceKes: z.number().int().min(1).max(100000),
+        safPriceKes: z.number().int().min(1).max(100000).nullable().optional(),
+        ussdCode: z.string().trim().min(3).max(128),
+        isTunukiwa: z.boolean().optional(),
+        published: z.boolean().optional(),
+      })).mutation(({ input }) => db.saveAdminOffer(input)),
+      setPublished: adminProcedure.input(z.object({
+        id: z.number().int().positive(),
+        published: z.boolean(),
+      })).mutation(({ input }) => db.setAdminOfferPublished(input)),
+      delete: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+        .mutation(({ input }) => db.deleteAdminOffer(input.id)),
+      seedFromDefault: adminProcedure.mutation(() => db.seedAdminOffersFromDefault()),
+    }),
     replySupportMessage: adminProcedure.input(z.object({
       messageId: z.number().int().positive(),
       reply: z.string().trim().min(1).max(4000),

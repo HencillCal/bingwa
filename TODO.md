@@ -286,7 +286,7 @@ Advance only after the current phase is completed and the user explicitly says `
 
 - [x] Domain added to nginx + cert expanded; both domains serve the site.
 - [x] Canonical origin switched to https://bingwa.hencill.com (seo.ts default + index.html tags + BINGWA_SITE_URL on the VPS).
-- [x] jinwiiltech public pages 301 to hencill; /api, /seller, /admin, /account, /order, /login and assets still serve on jinwiiltech for the executor app and existing sessions.
+- [x] Both domains stay main with hencill as core (no redirects); executor 0.4.5 targets bingwa.hencill.com, older versions keep working on jinwiiltech.
 - [x] Cloudflare cache rule + robots check on the hencill.com zone.
 - [ ] Osijo registers https://bingwa.hencill.com/api/auth/google/callback in Google Cloud Console (Google sign-in on the new domain).
 - [ ] Search Console property for hencill.com / submit the hencill sitemap.

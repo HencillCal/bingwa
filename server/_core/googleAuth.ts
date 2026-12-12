@@ -130,9 +130,12 @@ export async function resolveGoogleUser(
       loginMethod: "google",
       lastSignedIn: new Date(),
     });
-    await deps.promoteConfiguredOwner({ id: existing.id, email: existing.email, role: existing.role });
-    await deps.ensureSellerAccess({ id: existing.id, name: existing.name ?? name, email: existing.email, role: existing.role });
     if (profile.email_verified) await deps.markEmailVerified(existing.id);
+    await deps.promoteConfiguredOwner(
+      { id: existing.id, email: existing.email, role: existing.role },
+      { emailVerified: profile.email_verified },
+    );
+    await deps.ensureSellerAccess({ id: existing.id, name: existing.name ?? name, email: existing.email, role: existing.role });
     return { openId: existing.openId, name: existing.name ?? name, linked: true };
   }
   const openId = `google_${profile.sub}`;
@@ -145,9 +148,12 @@ export async function resolveGoogleUser(
   });
   const created = await deps.getUserByOpenId(openId);
   if (created) {
-    await deps.promoteConfiguredOwner({ id: created.id, email: created.email, role: created.role });
-    await deps.ensureSellerAccess({ id: created.id, name: created.name ?? name, email: created.email, role: created.role });
     if (profile.email_verified) await deps.markEmailVerified(created.id);
+    await deps.promoteConfiguredOwner(
+      { id: created.id, email: created.email, role: created.role },
+      { emailVerified: profile.email_verified },
+    );
+    await deps.ensureSellerAccess({ id: created.id, name: created.name ?? name, email: created.email, role: created.role });
   }
   return { openId, name, linked: false };
 }

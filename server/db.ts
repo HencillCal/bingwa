@@ -1449,7 +1449,10 @@ export async function createPasswordSellerAccount(input: {
         email: input.email,
         passwordHash: input.passwordHash,
         loginMethod: "password",
-        role: isConfiguredOwnerEmail(input.email) ? "admin" : "seller",
+        // Phase 45 — signup never grants admin, even for an owner email:
+        // anyone could type that email. Admin comes only after the
+        // address is verified (code or Google), via promoteConfiguredOwner.
+        role: "seller",
         lastSignedIn: new Date(),
       });
       const userId = Number(insertedUser[0].insertId);
@@ -1504,12 +1507,32 @@ export function isConfiguredOwnerEmail(email: string | null | undefined) {
 }
 
 /** Applies the OWNER_EMAILS bootstrap to an email/password account that signed in before the role was configured. */
-export async function promoteConfiguredOwner(account: { id: number; email: string | null; role: string }) {
+export async function promoteConfiguredOwner(
+  account: { id: number; email: string | null; role: string },
+  options: { emailVerified?: boolean } = {},
+) {
   if (account.role === "admin" || !isConfiguredOwnerEmail(account.email)) return account.role;
   const db = await getDb();
   if (!db) return account.role;
+  // Phase 45 — admin is server-side only and cannot be claimed by typing
+  // the owner's email: promotion requires proof the address is theirs,
+  // either a Google-verified profile or a verified email on the account.
+  if (!options.emailVerified) {
+    const rows = await db.select({ emailVerifiedAt: users.emailVerifiedAt })
+      .from(users).where(eq(users.id, account.id)).limit(1);
+    if (!rows[0]?.emailVerifiedAt) return account.role;
+  }
   await db.update(users).set({ role: "admin" }).where(eq(users.id, account.id));
   return "admin";
+}
+
+/** Fresh role straight from the database — the admin gate never trusts
+ * a client-supplied or stale role. */
+export async function getUserRoleById(userId: number): Promise<string | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  return rows[0]?.role ?? null;
 }
 
 export type AdminSellerPatch = {
@@ -5352,6 +5375,14 @@ export async function verifyEmailVerificationCode(userId: number, codeInput: str
   await db.update(accountVerificationCodes).set({ consumedAt: new Date() }).where(eq(accountVerificationCodes.id, row.id));
   const verifiedAt = new Date();
   await db.update(users).set({ emailVerifiedAt: verifiedAt }).where(eq(users.id, userId));
+  const accountRows = await db.select({ email: users.email, role: users.role })
+    .from(users).where(eq(users.id, userId)).limit(1);
+  if (accountRows[0]) {
+    await promoteConfiguredOwner(
+      { id: userId, email: accountRows[0].email, role: accountRows[0].role },
+      { emailVerified: true },
+    );
+  }
   return { verified: true as const, emailVerifiedAt: verifiedAt };
 }
 

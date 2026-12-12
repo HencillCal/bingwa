@@ -209,7 +209,7 @@ function AdminOffersManager() {
   const inputClass = "w-full rounded-xl border border-[#d7e3dc] bg-[#fbfdfc] px-3 py-2.5 text-sm outline-none focus:border-[#0d6b5d]";
   return <section className="mt-8">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="inline-flex items-center gap-2 text-xl font-semibold"><Package className="size-5 text-[#0d6b5d]" /> Offers for sellers
+      <h2 className="inline-flex items-center gap-2 text-xl font-semibold"><Package className="size-5 text-[#0d6b5d]" /> Catalog offers for sellers
         <span className="rounded-full bg-[#eaf6ee] px-2.5 py-0.5 text-xs font-bold text-[#0b7a52]">{publishedCount} published</span>
       </h2>
       <div className="flex flex-wrap gap-2">
@@ -267,6 +267,127 @@ function AdminOffersManager() {
               <button type="button" onClick={() => startEdit(offer)} className="rounded-full border border-[#cfe0d6] px-3.5 py-1.5 text-xs font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Edit</button>
               <button type="button" aria-label={`Delete ${offer.name}`} disabled={deleteMutation.isPending}
                 onClick={() => { if (window.confirm(`Delete "${offer.name}"? Sellers who already inserted it keep their copy.`)) deleteMutation.mutate({ id: offer.id }); }}
+                className="grid size-8 place-items-center rounded-full border border-[#e3c7bf] text-[#9b503d] hover:bg-[#fff7f4]"><Trash2 className="size-3.5" /></button>
+            </div>)}
+          </div>}
+  </section>;
+}
+
+
+type TokenOfferRow = {
+  id: number; code: string; kind: "TIME" | "TOKENS"; label: string;
+  durationDays: number | null; tokensGranted: number | null; amountKes: number;
+  badge: string | null; published: boolean; sortOrder: number;
+};
+
+function TokenOffersManager() {
+  const offersQuery = trpc.admin.tokenOffers.list.useQuery();
+  const [editing, setEditing] = useState<TokenOfferRow | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ kind: "TOKENS" as "TIME" | "TOKENS", label: "", durationDays: "", tokensGranted: "", amountKes: "", badge: "", published: true });
+  const [notice, setNotice] = useState("");
+  const refresh = () => offersQuery.refetch();
+  const saveMutation = trpc.admin.tokenOffers.save.useMutation({
+    onSuccess: () => { setEditing(null); setAdding(false); setNotice("Offer saved — sellers see it on the Subscription page."); refresh(); },
+  });
+  const publishMutation = trpc.admin.tokenOffers.setPublished.useMutation({ onSuccess: refresh });
+  const deleteMutation = trpc.admin.tokenOffers.delete.useMutation({ onSuccess: () => { setNotice("Offer deleted."); refresh(); } });
+  const seedMutation = trpc.admin.tokenOffers.seedFromDefault.useMutation({
+    onSuccess: result => {
+      setNotice(result.alreadySeeded ? "Token offers are already loaded." : `Loaded ${result.seeded} offers — all published.`);
+      refresh();
+    },
+  });
+  const offers = (offersQuery.data ?? []) as TokenOfferRow[];
+  const publishedCount = offers.filter(offer => offer.published).length;
+  const startAdd = () => {
+    setEditing(null); setAdding(true); setNotice("");
+    setForm({ kind: "TOKENS", label: "", durationDays: "", tokensGranted: "", amountKes: "", badge: "", published: true });
+  };
+  const startEdit = (offer: TokenOfferRow) => {
+    setAdding(false); setEditing(offer); setNotice("");
+    setForm({
+      kind: offer.kind, label: offer.label,
+      durationDays: offer.durationDays ? String(offer.durationDays) : "",
+      tokensGranted: offer.tokensGranted ? String(offer.tokensGranted) : "",
+      amountKes: String(offer.amountKes), badge: offer.badge ?? "", published: offer.published,
+    });
+  };
+  const submit = () => saveMutation.mutate({
+    id: editing?.id,
+    kind: form.kind,
+    label: form.label.trim(),
+    durationDays: form.kind === "TIME" ? Number(form.durationDays) : null,
+    tokensGranted: form.kind === "TOKENS" ? Number(form.tokensGranted) : null,
+    amountKes: Number(form.amountKes),
+    badge: form.badge.trim() || null,
+    published: form.published,
+  });
+  const formValid = form.label.trim().length >= 2 && Number(form.amountKes) >= 1
+    && (form.kind === "TIME" ? Number(form.durationDays) >= 1 : Number(form.tokensGranted) >= 1);
+  const inputClass = "w-full rounded-xl border border-[#d7e3dc] bg-[#fbfdfc] px-3 py-2.5 text-sm outline-none focus:border-[#0d6b5d]";
+  const describe = (offer: TokenOfferRow) => offer.kind === "TOKENS"
+    ? `${offer.tokensGranted?.toLocaleString()} tokens · no expiry`
+    : `${offer.durationDays} day${offer.durationDays === 1 ? "" : "s"} of unlimited USSD`;
+  return <section className="mt-8">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="inline-flex items-center gap-2 text-xl font-semibold"><ReceiptText className="size-5 text-[#0d6b5d]" /> Token &amp; subscription offers
+        <span className="rounded-full bg-[#eaf6ee] px-2.5 py-0.5 text-xs font-bold text-[#0b7a52]">{publishedCount} published</span>
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        {offers.length === 0 && <Button type="button" disabled={seedMutation.isPending} onClick={() => seedMutation.mutate()}
+          className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Database className="size-4" /> Load current token offers</Button>}
+        <Button type="button" onClick={startAdd} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Plus className="size-4" /> Add offer</Button>
+      </div>
+    </div>
+    <p className="mt-2 max-w-3xl text-sm leading-6 text-[#66736f]">These are the token packs and time plans sellers buy on the Subscription page. Publish an offer and sellers can buy it immediately at your price; unpublish to hide it. A seller who already paid keeps exactly what they bought, even if you edit the offer after.</p>
+    {notice && <p className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-[#eaf6ee] px-4 py-2.5 text-sm font-semibold text-[#0b7a52]"><Check className="size-4" /> {notice}</p>}
+    {(adding || editing) && <div className="mt-4 rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm">
+      <h3 className="font-bold">{editing ? `Edit offer — ${editing.label}` : "New token / subscription offer"}</h3>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Type</span>
+          <Select value={form.kind} onChange={value => setForm({ ...form, kind: value as "TIME" | "TOKENS" })}
+            options={[{ value: "TOKENS", label: "Token pack" }, { value: "TIME", label: "Time plan (unlimited USSD)" }]} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Name shown to sellers</span>
+          <input value={form.label} onChange={event => setForm({ ...form, label: event.target.value })} placeholder={form.kind === "TOKENS" ? "e.g. 1000 Tokens" : "e.g. 2 Weeks"} className={inputClass} /></label>
+        {form.kind === "TOKENS"
+          ? <label className="grid gap-1.5 text-sm"><span className="font-semibold">Tokens granted</span>
+              <input value={form.tokensGranted} onChange={event => setForm({ ...form, tokensGranted: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 1000" className={inputClass} /></label>
+          : <label className="grid gap-1.5 text-sm"><span className="font-semibold">Duration (days)</span>
+              <input value={form.durationDays} onChange={event => setForm({ ...form, durationDays: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 14" className={inputClass} /></label>}
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Price sellers pay (KES)</span>
+          <input value={form.amountKes} onChange={event => setForm({ ...form, amountKes: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 150" className={inputClass} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Badge (optional)</span>
+          <input value={form.badge} onChange={event => setForm({ ...form, badge: event.target.value })} placeholder="e.g. Best value" className={inputClass} /></label>
+      </div>
+      <label className="mt-4 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={form.published} onChange={event => setForm({ ...form, published: event.target.checked })} /> Publish to sellers</label>
+      {saveMutation.isError && <p className="mt-3 text-sm font-semibold text-[#9b503d]">{saveMutation.error.message}</p>}
+      <div className="mt-5 flex gap-2">
+        <Button type="button" disabled={!formValid || saveMutation.isPending} onClick={submit} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]">
+          <Save className="size-4" /> {saveMutation.isPending ? "Saving…" : editing ? "Save changes" : "Add offer"}</Button>
+        <Button type="button" variant="outline" onClick={() => { setAdding(false); setEditing(null); }} className="rounded-full border-[#cfe0d6] text-[#53635d]">Cancel</Button>
+      </div>
+    </div>}
+    {offersQuery.isLoading
+      ? <p className="mt-5 text-sm text-[#66736f]">Loading offers…</p>
+      : offers.length === 0
+        ? <div className="mt-5 rounded-3xl border border-dashed border-[#cfe0d6] bg-white p-8 text-center text-sm text-[#66736f]">No token offers set yet — sellers are buying the built-in packs (Daily 20, Weekly 120, Monthly 400, tokens 150/300/600). Load them here to take control of the prices.</div>
+        : <div className="mt-5 overflow-hidden rounded-3xl border border-[#dfe7e2] bg-white shadow-sm">
+            {offers.map(offer => <div key={offer.id} className="flex flex-wrap items-center gap-3 border-b border-[#eef3f0] px-5 py-3.5 last:border-b-0">
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase ${offer.kind === "TOKENS" ? "bg-[#eaf6ee] text-[#0b7a52]" : "bg-[#fff7df] text-[#80651f]"}`}>{offer.kind === "TOKENS" ? "Tokens" : "Time"}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-bold">{offer.label}{offer.badge ? <span className="ml-2 rounded-full bg-[#eef7f1] px-2 py-0.5 text-[11px] font-bold text-[#0b7a52]">{offer.badge}</span> : null}</p>
+                <p className="truncate text-xs text-[#8a9892]">{describe(offer)}</p>
+              </div>
+              <p className="text-sm font-bold">KES {offer.amountKes.toLocaleString()}</p>
+              <button type="button" disabled={publishMutation.isPending}
+                onClick={() => publishMutation.mutate({ id: offer.id, published: !offer.published })}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${offer.published ? "bg-[#087e58] text-white" : "border border-[#cfe0d6] bg-white text-[#53635d] hover:bg-[#eef7f1]"}`}>
+                {offer.published ? "Published" : "Publish"}
+              </button>
+              <button type="button" onClick={() => startEdit(offer)} className="rounded-full border border-[#cfe0d6] px-3.5 py-1.5 text-xs font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Edit</button>
+              <button type="button" aria-label={`Delete ${offer.label}`} disabled={deleteMutation.isPending}
+                onClick={() => { if (window.confirm(`Delete "${offer.label}"? Sellers who already bought it keep what they paid for.`)) deleteMutation.mutate({ id: offer.id }); }}
                 className="grid size-8 place-items-center rounded-full border border-[#e3c7bf] text-[#9b503d] hover:bg-[#fff7f4]"><Trash2 className="size-3.5" /></button>
             </div>)}
           </div>}
@@ -361,6 +482,7 @@ export default function AdminSellers() {
       </div>
     </div>
 
+    <TokenOffersManager />
     <AdminOffersManager />
     <SupportInbox />
     <section className="mt-8">

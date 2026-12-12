@@ -173,7 +173,10 @@ export const ussdPurchases = mysqlTable("ussdPurchases", {
   id: int("id").autoincrement().primaryKey(),
   storefrontId: int("storefrontId").notNull(),
   kind: mysqlEnum("kind", ["TIME", "TOKENS"]).notNull(),
-  planCode: varchar("planCode", { length: 16 }).notNull(),
+  planCode: varchar("planCode", { length: 64 }).notNull(),
+  // Phase 43 — snapshot of the offer bought, so admin edits after the
+  // purchase never change what a paid callback activates.
+  durationDays: int("durationDays"),
   amountKes: int("amountKes").notNull(),
   tokensGranted: int("tokensGranted").default(0).notNull(),
   status: mysqlEnum("status", ["PENDING", "PAID", "FAILED", "CANCELLED"]).default("PENDING").notNull(),
@@ -203,7 +206,7 @@ export const ussdPurchases = mysqlTable("ussdPurchases", {
 export const ussdSubscriptions = mysqlTable("ussdSubscriptions", {
   id: int("id").autoincrement().primaryKey(),
   storefrontId: int("storefrontId").notNull(),
-  planCode: mysqlEnum("planCode", ["DAILY", "WEEKLY", "MONTHLY"]).notNull(),
+  planCode: varchar("planCode", { length: 64 }).notNull(),
   ussdPurchaseId: int("ussdPurchaseId"),
   startsAt: timestamp("startsAt").notNull(),
   expiresAt: timestamp("expiresAt").notNull(),
@@ -374,6 +377,21 @@ export const adminOffers = mysqlTable("adminOffers", {
   safPriceKes: int("safPriceKes"),
   ussdCode: varchar("ussdCode", { length: 128 }).notNull(),
   isTunukiwa: boolean("isTunukiwa").default(false).notNull(),
+  published: boolean("published").default(false).notNull(),
+  sortOrder: int("sortOrder").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+export const tokenOffers = mysqlTable("tokenOffers", {
+  id: int("id").autoincrement().primaryKey(),
+  code: varchar("code", { length: 64 }).notNull().unique(),
+  kind: mysqlEnum("kind", ["TIME", "TOKENS"]).default("TOKENS").notNull(),
+  label: varchar("label", { length: 80 }).notNull(),
+  durationDays: int("durationDays"),
+  tokensGranted: int("tokensGranted"),
+  amountKes: int("amountKes").notNull(),
+  badge: varchar("badge", { length: 40 }),
   published: boolean("published").default(false).notNull(),
   sortOrder: int("sortOrder").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
@@ -792,5 +810,6 @@ export type AuditEvent = typeof auditEvents.$inferSelect;
 export type AccountVerificationCode = typeof accountVerificationCodes.$inferSelect;
 export type SupportMessage = typeof supportMessages.$inferSelect;
 export type AdminOffer = typeof adminOffers.$inferSelect;
+export type TokenOffer = typeof tokenOffers.$inferSelect;
 export type PasskeyCredential = typeof passkeyCredentials.$inferSelect;
 export type PasskeyChallenge = typeof passkeyChallenges.$inferSelect;

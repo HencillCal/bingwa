@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { accountVerificationCodes, adminOffers, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, adminOffers, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, tokenOffers, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, buildStkReference, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
@@ -11,7 +11,7 @@ import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTem
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
 import { computeSetupGuide, type SetupGuide } from "@shared/setupGuide";
-import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlanCode } from "@shared/ussdPlans";
+import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlan, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
   exportSignatureToExternal,
@@ -77,7 +77,7 @@ export { createLedgerPostingWithDb };
 export type UssdAccess = {
   canUseUssd: boolean;
   accessReason: UssdAccessReason;
-  activeSubscription: { planCode: "DAILY" | "WEEKLY" | "MONTHLY"; startsAt: Date; expiresAt: Date } | null;
+  activeSubscription: { planCode: string; startsAt: Date; expiresAt: Date } | null;
   tokenBalance: number;
 };
 
@@ -95,12 +95,123 @@ export async function getUssdAccessForStorefrontWithDb(db: Database, storefrontI
   return { canUseUssd: accessReason !== "SUBSCRIPTION_REQUIRED", accessReason, activeSubscription, tokenBalance };
 }
 
+/** Phase 43 — admin-set token/subscription offers. Published offers are
+ * what sellers see and can buy; the bundled USSD_PLANS are only the
+ * fallback before the admin seeds any. */
+export function tokenOfferToPlan(offer: {
+  code: string; kind: "TIME" | "TOKENS"; label: string;
+  durationDays: number | null; tokensGranted: number | null; amountKes: number;
+  badge?: string | null;
+}): UssdPlan {
+  return {
+    code: offer.code as UssdPlanCode,
+    kind: offer.kind,
+    label: offer.label,
+    durationDays: offer.durationDays,
+    tokensGranted: offer.tokensGranted,
+    amountKes: offer.amountKes,
+    perDayKes: offer.kind === "TIME" && offer.durationDays
+      ? Math.floor(offer.amountKes / offer.durationDays) : null,
+    perTokenKes: offer.kind === "TOKENS" && offer.tokensGranted
+      ? Math.round((offer.amountKes / offer.tokensGranted) * 100) / 100 : null,
+    validityLabel: offer.kind === "TOKENS"
+      ? "No expiry"
+      : offer.durationDays === 1 ? "1 day" : `${offer.durationDays} days`,
+    badge: offer.badge ?? null,
+  };
+}
+
+export async function listPublishedTokenPlans(db: Database): Promise<UssdPlan[]> {
+  const rows = await db.select().from(tokenOffers)
+    .where(eq(tokenOffers.published, true))
+    .orderBy(tokenOffers.sortOrder, tokenOffers.id);
+  return rows.length > 0 ? rows.map(tokenOfferToPlan) : [...USSD_PLANS];
+}
+
+export async function listTokenOffers() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(tokenOffers).orderBy(tokenOffers.sortOrder, tokenOffers.id);
+}
+
+export async function saveTokenOffer(input: {
+  id?: number;
+  kind: "TIME" | "TOKENS";
+  label: string;
+  durationDays?: number | null;
+  tokensGranted?: number | null;
+  amountKes: number;
+  badge?: string | null;
+  published?: boolean;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  if (input.kind === "TIME" && !(input.durationDays && input.durationDays >= 1)) {
+    throw new Error("A time plan needs its duration in days.");
+  }
+  if (input.kind === "TOKENS" && !(input.tokensGranted && input.tokensGranted >= 1)) {
+    throw new Error("A token pack needs how many tokens it grants.");
+  }
+  const values = {
+    kind: input.kind,
+    label: input.label.trim(),
+    durationDays: input.kind === "TIME" ? input.durationDays! : null,
+    tokensGranted: input.kind === "TOKENS" ? input.tokensGranted! : null,
+    amountKes: input.amountKes,
+    badge: input.badge?.trim() || null,
+    published: input.published ?? false,
+  };
+  if (input.id) {
+    await db.update(tokenOffers).set(values).where(eq(tokenOffers.id, input.id));
+    return { id: input.id };
+  }
+  const base = input.kind === "TOKENS"
+    ? `TOKENS_${values.tokensGranted}`
+    : values.label.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 30) || "PLAN";
+  const code = `${base}_${Date.now().toString(36).toUpperCase()}`.slice(0, 64);
+  const inserted = await db.insert(tokenOffers).values({ ...values, code });
+  return { id: Number(inserted[0].insertId) };
+}
+
+export async function setTokenOfferPublished(input: { id: number; published: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(tokenOffers).set({ published: input.published }).where(eq(tokenOffers.id, input.id));
+  return { success: true as const };
+}
+
+export async function deleteTokenOffer(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.delete(tokenOffers).where(eq(tokenOffers.id, id));
+  return { success: true as const };
+}
+
+export async function seedTokenOffersFromDefault() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const existing = await db.select({ id: tokenOffers.id }).from(tokenOffers).limit(1);
+  if (existing.length > 0) return { seeded: 0, alreadySeeded: true as const };
+  await db.insert(tokenOffers).values(USSD_PLANS.map((plan, index) => ({
+    code: plan.code,
+    kind: plan.kind,
+    label: plan.label,
+    durationDays: plan.durationDays,
+    tokensGranted: plan.tokensGranted,
+    amountKes: plan.amountKes,
+    badge: plan.code === "TOKENS_300" ? "Popular" : plan.code === "MONTHLY" ? "Best value" : null,
+    published: true,
+    sortOrder: index,
+  })));
+  return { seeded: USSD_PLANS.length, alreadySeeded: false as const };
+}
+
 export async function getUssdSubscriptionStatusWithDb(db: Database, storefrontId: number, now = new Date()) {
   const access = await getUssdAccessForStorefrontWithDb(db, storefrontId, now);
   const availability = await getTokenAvailability(db, storefrontId);
   const purchaseRows = await db.select().from(ussdPurchases).where(eq(ussdPurchases.storefrontId, storefrontId)).orderBy(desc(ussdPurchases.createdAt)).limit(20);
   return {
-    plans: USSD_PLANS,
+    plans: await listPublishedTokenPlans(db),
     activeSubscription: access.activeSubscription,
     tokenBalance: access.tokenBalance,
     // Phase 28 — tokens held by reservations for claimed but
@@ -166,10 +277,15 @@ type UssdStkPush = (input: { amountKes: number; payingPhone: string; reference: 
 export async function buyUssdPlanWithDb(
   db: Database,
   storefrontId: number,
-  input: { planCode: UssdPlanCode; phone: string; idempotencyKey?: string },
+  input: { planCode: string; phone: string; idempotencyKey?: string },
   deps: { stkPush?: UssdStkPush; now?: Date } = {},
 ) {
-  const plan = ussdPlanByCode(input.planCode);
+  // Phase 43 — the price authority is the admin-published offer; the
+  // bundled plan is only the fallback before seeding. An unpublished
+  // offer cannot be bought even if an old client still shows it.
+  const offerRows = await db.select().from(tokenOffers)
+    .where(and(eq(tokenOffers.code, input.planCode), eq(tokenOffers.published, true))).limit(1);
+  const plan = offerRows[0] ? tokenOfferToPlan(offerRows[0]) : ussdPlanByCode(input.planCode);
   if (!plan) throw new Error("Choose a subscription plan or token pack.");
   const payingPhone = normalizeKenyanPhone(input.phone);
   // Phase 28 — buy idempotency. The client sends one UUID per buy tap
@@ -198,6 +314,7 @@ export async function buyUssdPlanWithDb(
       planCode: plan.code,
       amountKes: plan.amountKes,
       tokensGranted: plan.tokensGranted ?? 0,
+      durationDays: plan.durationDays,
       status: "PENDING",
       phone: payingPhone,
       idempotencyKey,
@@ -248,7 +365,7 @@ export async function buyUssdPlanWithDb(
   };
 }
 
-export async function buyUssdPlan(userId: number, input: { planCode: UssdPlanCode; phone: string; idempotencyKey?: string }) {
+export async function buyUssdPlan(userId: number, input: { planCode: string; phone: string; idempotencyKey?: string }) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -289,7 +406,23 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
     await db.update(ussdPurchases).set({ status: cancelled ? "CANCELLED" : "FAILED", resultDescription: reason.slice(0, 255), darajaMerchantRequestId: callback.merchantRequestId ?? purchase.darajaMerchantRequestId }).where(eq(ussdPurchases.id, purchase.id));
     return { status: cancelled ? "CANCELLED" as const : "FAILED" as const, acknowledged: true, purchaseId: purchase.id };
   }
-  const plan = ussdPlanByCode(purchase.planCode);
+  // Phase 43 — activate exactly what was bought (the purchase snapshot),
+  // never whatever the offer says now. Bundled lookup is only for
+  // purchases made before the snapshot column existed.
+  const bundled = ussdPlanByCode(purchase.planCode);
+  const plan: UssdPlan | null = typeof purchase.durationDays === "number" || purchase.tokensGranted > 0
+    ? {
+        code: purchase.planCode as UssdPlanCode,
+        kind: purchase.kind,
+        label: bundled?.label ?? purchase.planCode,
+        durationDays: typeof purchase.durationDays === "number" ? purchase.durationDays : bundled?.durationDays ?? null,
+        tokensGranted: purchase.tokensGranted,
+        amountKes: purchase.amountKes,
+        perDayKes: null,
+        perTokenKes: null,
+        validityLabel: purchase.kind === "TOKENS" ? "No expiry" : `${purchase.durationDays} days`,
+      }
+    : bundled;
   if (!plan) throw new Error("Purchase references an unknown plan.");
   // Phase 28 — two callbacks for the same purchase can race past the
   // DUPLICATE gate above (both read PENDING before either commits).
@@ -313,7 +446,7 @@ export async function applyUssdPurchaseCallbackWithDb(db: Database, callback: Da
         await tx.update(ussdSubscriptions).set({ status: "EXPIRED" }).where(and(eq(ussdSubscriptions.storefrontId, purchase.storefrontId), eq(ussdSubscriptions.status, "ACTIVE")));
         await tx.insert(ussdSubscriptions).values({
           storefrontId: purchase.storefrontId,
-          planCode: plan.code as "DAILY" | "WEEKLY" | "MONTHLY",
+          planCode: plan.code,
           ussdPurchaseId: purchase.id,
           startsAt: window.startsAt,
           expiresAt: window.expiresAt,

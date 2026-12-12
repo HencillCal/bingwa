@@ -147,7 +147,7 @@ export default function SellerSubscription() {
     return <button key={plan.code} type="button" disabled={buy.isPending} onClick={() => buyPlan(plan.code as PlanCode)} className={`rounded-2xl border p-5 text-left transition ${selected ? "border-[#15803d] bg-[#f4fbf6] ring-1 ring-[#15803d]" : "border-[#e7ebe8] bg-white hover:border-[#cfe0d6]"} disabled:opacity-60`}>
       <div className="flex items-center justify-between">
         <span className="grid size-10 place-items-center rounded-xl bg-[#eaf6ef] text-[#15803d]">{plan.kind === "TIME" ? <Timer className="size-5" /> : <Coins className="size-5" />}</span>
-        {plan.code === "MONTHLY" && <span className="rounded-full bg-[#e2f3e8] px-2.5 py-1 text-[10px] font-bold text-[#0f7a37]">Best value</span>}
+        {(plan.badge || plan.code === "MONTHLY") && <span className="rounded-full bg-[#e2f3e8] px-2.5 py-1 text-[10px] font-bold text-[#0f7a37]">{plan.badge || "Best value"}</span>}
       </div>
       <p className="mt-4 text-lg font-bold">{plan.label}</p>
       <p className="mt-1 text-2xl font-semibold tracking-[-0.02em]">KES {plan.amountKes.toLocaleString()}</p>

@@ -224,7 +224,7 @@ export const appRouter = router({
     subscription: router({
       status: sellerProcedure.query(({ ctx }) => db.getUssdSubscriptionStatus(ctx.user.id)),
       buy: sellerProcedure.input(z.object({
-        planCode: z.enum(["DAILY", "WEEKLY", "MONTHLY", "TOKENS_150", "TOKENS_300", "TOKENS_600"]),
+        planCode: z.string().trim().min(1).max(64),
         phone: z.string().trim().min(9).max(16),
         // Phase 28 — one UUID per buy tap, resent on retry so a
         // double-tap can never double-charge. Optional: the server
@@ -385,6 +385,27 @@ export const appRouter = router({
       delete: adminProcedure.input(z.object({ id: z.number().int().positive() }))
         .mutation(({ input }) => db.deleteAdminOffer(input.id)),
       seedFromDefault: adminProcedure.mutation(() => db.seedAdminOffersFromDefault()),
+    }),
+    // Phase 43 — admin-set token packs & subscription plans for sellers.
+    tokenOffers: router({
+      list: adminProcedure.query(() => db.listTokenOffers()),
+      save: adminProcedure.input(z.object({
+        id: z.number().int().positive().optional(),
+        kind: z.enum(["TIME", "TOKENS"]),
+        label: z.string().trim().min(2).max(80),
+        durationDays: z.number().int().min(1).max(3650).nullable().optional(),
+        tokensGranted: z.number().int().min(1).max(1000000).nullable().optional(),
+        amountKes: z.number().int().min(1).max(1000000),
+        badge: z.string().trim().max(40).nullable().optional(),
+        published: z.boolean().optional(),
+      })).mutation(({ input }) => db.saveTokenOffer(input)),
+      setPublished: adminProcedure.input(z.object({
+        id: z.number().int().positive(),
+        published: z.boolean(),
+      })).mutation(({ input }) => db.setTokenOfferPublished(input)),
+      delete: adminProcedure.input(z.object({ id: z.number().int().positive() }))
+        .mutation(({ input }) => db.deleteTokenOffer(input.id)),
+      seedFromDefault: adminProcedure.mutation(() => db.seedTokenOffersFromDefault()),
     }),
     replySupportMessage: adminProcedure.input(z.object({
       messageId: z.number().int().positive(),

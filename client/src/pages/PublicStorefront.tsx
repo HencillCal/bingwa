@@ -1,11 +1,75 @@
-import { useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle2, ChevronRight, Clock3, MessageCircle, Phone, Search, Smartphone } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle2, Clock3, MessageCircle } from "lucide-react";
 import { useRoute } from "wouter";
-import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { normalizeKenyanPhone } from "@shared/authRules";
 
+/**
+ * Public seller store (Phase 36) — modelled on the storefront Osijo
+ * shared: dark shop header with EN/SW toggle, category tabs with counts,
+ * duration filter chips, bundles sorted lowest price first, big amount
+ * cards, "Message the shop" and a Bingwa footer. Checkout behaviour is
+ * unchanged from the previous store.
+ */
+
 const primaryCategories = ["Data", "Minutes", "SMS"] as const;
+
+type Lang = "en" | "sw";
+
+const STRINGS = {
+  en: {
+    openNow: "Open now",
+    headline: "Safaricom data, minutes and SMS bundles",
+    subline: "Pick a bundle and pay with M-Pesa. It is sent to your number right after you pay.",
+    bundles: "bundles",
+    lowestFirst: "lowest price first",
+    messageShop: "Message the shop",
+    onlineShopBy: "Online shop by",
+    loading: "Loading bundles…",
+    emptyTitle: "This shop is not showing bundles yet",
+    emptyBody: "The seller has not opened their shop or has not added bundles. Please check the link again later or contact the seller.",
+    noMatch: "No bundles in this group yet.",
+    categories: { Data: "Data", Minutes: "Minutes", SMS: "SMS" } as Record<string, string>,
+    categoryBundles: (category: string) => `${category} bundles`,
+    durations: { all: "All", hours: "A few hours", days: "1 to 3 days", weeks: "Up to 2 weeks", longer: "Longer" } as Record<string, string>,
+    selectedPlan: "Selected plan",
+    pickPlan: "Tap a bundle to buy it",
+    payingNumber: "Number paying by M-Pesa",
+    sameNumber: "Send the bundle to the paying number",
+    receivingNumber: "Number receiving the bundle",
+    payNote: "You will pay using M-Pesa. The prompt will be sent to the paying number.",
+    payNow: "Pay now",
+    sendingPrompt: "Sending payment prompt...",
+    pinNote: "Enter your M-Pesa PIN on your phone. Never share it here.",
+    back: "Back",
+  },
+  sw: {
+    openNow: "Iko wazi sasa",
+    headline: "Bando za Safaricom: data, dakika na SMS",
+    subline: "Chagua bando, lipa kwa M-Pesa. Linatumwa kwa namba yako mara tu unapolipa.",
+    bundles: "bando",
+    lowestFirst: "bei ya chini kwanza",
+    messageShop: "Tuma ujumbe kwa duka",
+    onlineShopBy: "Duka la mtandaoni la",
+    loading: "Inapakia bando…",
+    emptyTitle: "Duka hili halijaonyesha bando bado",
+    emptyBody: "Muuzaji hajafungua duka lake au hajaongeza bando. Tafadhali angalia kiungo tena baadaye au wasiliana na muuzaji.",
+    noMatch: "Hakuna bando katika kundi hili bado.",
+    categories: { Data: "Data", Minutes: "Dakika", SMS: "SMS" } as Record<string, string>,
+    categoryBundles: (category: string) => `Bando za ${category}`,
+    durations: { all: "Zote", hours: "Saa chache", days: "Siku 1 hadi 3", weeks: "Hadi wiki 2", longer: "Zaidi" } as Record<string, string>,
+    selectedPlan: "Bando lililochaguliwa",
+    pickPlan: "Gusa bando kulinunua",
+    payingNumber: "Namba inayolipa kwa M-Pesa",
+    sameNumber: "Tuma bando kwa namba inayolipa",
+    receivingNumber: "Namba inayopokea bando",
+    payNote: "Utalipa kwa M-Pesa. Ujumbe wa malipo utatumwa kwa namba inayolipa.",
+    payNow: "Lipa sasa",
+    sendingPrompt: "Inatuma ujumbe wa malipo...",
+    pinNote: "Weka PIN yako ya M-Pesa kwenye simu yako. Usiishirikishe hapa.",
+    back: "Rudi",
+  },
+} as const;
 
 // Sellers label plans freely ("Hourly Data", "Night Bundles", "Calls"), so plans
 // are grouped by meaning instead of requiring an exact category match.
@@ -17,30 +81,97 @@ function categoryGroup(category: string) {
   return category.trim() || "Other";
 }
 
+/** Validity in hours, for the duration filter chips. Null = unknown. */
+function validityHours(validity: string): number | null {
+  const text = validity.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!text) return null;
+  if (text.includes("midnight")) return 12;
+  if (text.includes("unlimited")) return 24 * 30;
+  const match = text.match(/(\d+(?:\.\d+)?)\s*(hr|hrs|hour|hours|day|days|week|weeks|month|months)/);
+  if (match) {
+    const amount = Number(match[1]);
+    const unit = match[2];
+    if (unit.startsWith("hr") || unit.startsWith("hour")) return amount;
+    if (unit.startsWith("day")) return amount * 24;
+    if (unit.startsWith("week")) return amount * 24 * 7;
+    return amount * 24 * 30;
+  }
+  if (text.includes("week")) return 24 * 7;
+  if (text.includes("month")) return 24 * 30;
+  if (text.includes("day")) return 24;
+  if (text.includes("hr") || text.includes("hour")) return 1;
+  return null;
+}
+
+type DurationKey = "all" | "hours" | "days" | "weeks" | "longer";
+const DURATION_KEYS: DurationKey[] = ["all", "hours", "days", "weeks", "longer"];
+
+function durationBucket(validity: string): Exclude<DurationKey, "all"> {
+  const hours = validityHours(validity);
+  if (hours === null) return "longer";
+  if (hours < 24) return "hours";
+  if (hours <= 24 * 3) return "days";
+  if (hours <= 24 * 14) return "weeks";
+  return "longer";
+}
+
+/** "1GB" -> "1 GB", "45Mins" -> "45 min", "20SMS" -> "20 SMS"; free text stays. */
+function prettyValue(value: string) {
+  const text = value.trim();
+  const match = text.match(/^(\d+(?:\.\d+)?)\s*(gb|mb|mins?|minutes?|sms)$/i);
+  if (!match) return text;
+  const unit = match[2].toLowerCase();
+  const label = unit === "gb" ? "GB" : unit === "mb" ? "MB" : unit === "sms" ? "SMS" : "min";
+  return `${match[1]} ${label}`;
+}
+
+/** "24Hrs" -> "24 hours" / "Saa 24"; "Till Midnight" stays readable. */
+function prettyValidity(validity: string, lang: Lang) {
+  const text = validity.trim();
+  const lower = text.toLowerCase();
+  if (lower.includes("midnight")) return lang === "sw" ? "Hadi usiku wa manane" : "Till midnight";
+  if (lower.includes("unlimited")) return lang === "sw" ? "Bila kikomo" : "Unlimited";
+  const match = lower.match(/(\d+(?:\.\d+)?)\s*(hr|hrs|hour|hours|day|days|week|weeks|month|months)/);
+  if (!match) return text;
+  const amount = Number(match[1]);
+  const unit = match[2];
+  if (unit.startsWith("hr") || unit.startsWith("hour")) {
+    return lang === "sw" ? `Saa ${amount}` : `${amount} hour${amount === 1 ? "" : "s"}`;
+  }
+  if (unit.startsWith("day")) return lang === "sw" ? `Siku ${amount}` : `${amount} day${amount === 1 ? "" : "s"}`;
+  if (unit.startsWith("week")) return lang === "sw" ? `Wiki ${amount}` : `${amount} week${amount === 1 ? "" : "s"}`;
+  return lang === "sw" ? `Mwezi ${amount}` : `${amount} month${amount === 1 ? "" : "s"}`;
+}
+
 export default function PublicStorefront() {
   const [, params] = useRoute("/store/:slug");
   const slug = params?.slug || "";
   const catalogueQuery = trpc.publicV1.storefront.catalogue.useQuery({ slug }, { enabled: Boolean(slug) });
-  const cardsQuery = trpc.publicV1.storefront.cards.useQuery({ slug }, { enabled: Boolean(slug) });
   const checkoutMutation = trpc.publicV1.checkout.createOrder.useMutation();
   const stkMutation = trpc.publicV1.checkout.initiateStkPush.useMutation();
-  const [category, setCategory] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  const [lang, setLang] = useState<Lang>("en");
+  const [category, setCategory] = useState<string>("Data");
+  const [duration, setDuration] = useState<DurationKey>("all");
   const [selectedOfferId, setSelectedOfferId] = useState<number | null>(null);
   const [payingPhone, setPayingPhone] = useState("");
   const [receivingPhone, setReceivingPhone] = useState("");
   const [sameNumber, setSameNumber] = useState(false);
   const [reference, setReference] = useState<string | null>(null);
   const [idempotencyKey] = useState(() => `web-${slug}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const offers = catalogueQuery.data || [];
+  const checkoutRef = useRef<HTMLDivElement>(null);
+  const t = STRINGS[lang];
+
+  const offers = useMemo(
+    () => [...(catalogueQuery.data || [])].sort((a, b) => a.offer.priceKes - b.offer.priceKes),
+    [catalogueQuery.data],
+  );
   const storefront = offers[0]?.storefront;
-  const cards = cardsQuery.data || [];
   const selected = offers.find(row => row.offer.id === selectedOfferId);
-  const statusQuery = trpc.publicV1.orders.status.useQuery({ reference: reference || "pending" }, { enabled: Boolean(reference), refetchInterval: reference ? 3000 : false });
-  const visibleOffers = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return offers.filter(row => categoryGroup(row.product.category) === category && (!query || [row.product.name, row.product.category, row.product.value, row.product.validity].some(value => value.toLowerCase().includes(query))));
-  }, [offers, category, search]);
+  const statusQuery = trpc.publicV1.orders.status.useQuery(
+    { reference: reference || "pending" },
+    { enabled: Boolean(reference), refetchInterval: reference ? 3000 : false },
+  );
+
   const groups = useMemo(() => {
     const present = Array.from(new Set(offers.map(row => categoryGroup(row.product.category))));
     if (present.length === 0) return [...primaryCategories];
@@ -51,47 +182,299 @@ export default function PublicStorefront() {
       return a.localeCompare(b);
     });
   }, [offers]);
+
+  useEffect(() => {
+    if (offers.length > 0 && !groups.includes(category)) setCategory(groups[0]);
+  }, [offers.length, groups, category]);
+
+  const countFor = (item: string) => offers.filter(row => categoryGroup(row.product.category) === item).length;
+  const inCategory = offers.filter(row => categoryGroup(row.product.category) === category);
+  const visibleOffers = duration === "all"
+    ? inCategory
+    : inCategory.filter(row => durationBucket(row.product.validity) === duration);
+
   const receiving = sameNumber ? payingPhone : receivingPhone;
   const ready = Boolean(selected && normalizeKenyanPhone(payingPhone) && normalizeKenyanPhone(receiving));
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!selected || !ready) return;
-    checkoutMutation.mutate({ storefrontSlug: slug, offerId: selected.offer.id, quantity: 1, payingPhone, receivingPhone: receiving, idempotencyKey }, {
-      onSuccess: result => {
-        if (!result.reference) return;
-        setReference(result.reference);
-        stkMutation.mutate({ reference: result.reference });
+    checkoutMutation.mutate(
+      { storefrontSlug: slug, offerId: selected.offer.id, quantity: 1, payingPhone, receivingPhone: receiving, idempotencyKey },
+      {
+        onSuccess: result => {
+          if (!result.reference) return;
+          setReference(result.reference);
+          stkMutation.mutate({ reference: result.reference });
+        },
       },
-    });
+    );
   };
-  const countFor = (item: string) => offers.filter(row => categoryGroup(row.product.category) === item).length;
 
-  return <div className="min-h-screen bg-[#f7f9f7] text-[#172321]"><StoreHeader title={storefront?.name} /><main className="mx-auto max-w-6xl px-4 py-6 sm:px-8 sm:py-10"><section className="rounded-[28px] border border-[#dfeae3] bg-white shadow-sm"><div className="flex flex-col gap-5 border-b border-[#edf1ee] px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:px-7"><div className="flex items-center gap-3"><div className="flex size-12 items-center justify-center rounded-full bg-[#087e58] text-lg font-bold text-white">{storefront?.name?.slice(0, 2).toUpperCase() || "MB"}</div><div><h1 className="text-xl font-bold tracking-[-0.03em]">{storefront?.name || "Mobile bundles"}</h1><p className="text-xs text-[#5f7168]">Choose a plan, enter your numbers and pay by M-Pesa</p></div></div><div className="flex flex-wrap gap-3 text-xs text-[#5f7168]"><span className="inline-flex items-center gap-1.5"><Phone className="size-3.5 text-[#087e58]" /> {storefront?.supportPhone || "Support available"}</span><span className="inline-flex items-center gap-1.5"><Smartphone className="size-3.5 text-[#087e58]" /> Till {storefront?.tillNumber || "configured by seller"}</span></div></div>
-{category === null ? (catalogueQuery.isLoading
-  ? <p className="px-5 py-16 text-center text-sm text-[#5f7168] sm:px-7">Loading plans…</p>
-  : offers.length === 0
-    ? <section className="px-5 py-16 text-center sm:px-7"><h2 className="text-xl font-bold">This shop is not showing plans yet</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#5f7168]">The seller has not opened their shop or has not added plans. Please check the link again later or contact the seller.</p></section>
-    : <CategoryHome categories={groups} cards={cards} countFor={countFor} onSelect={setCategory} />) : <div className="grid gap-0 lg:grid-cols-[minmax(0,1fr)_340px]"><section className="px-5 py-5 sm:px-7"><div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf1ee] pb-4"><button type="button" onClick={() => { setCategory(null); setSelectedOfferId(null); }} className="text-sm font-semibold text-[#087e58]">← All plan types</button><span className="rounded-full bg-[#dff7e8] px-3 py-1.5 text-xs font-bold text-[#087c57]">{category} plans</span></div><div className="relative mt-5 max-w-2xl"><Search className="absolute left-4 top-1/2 size-4 -translate-y-1/2 text-[#86968e]" /><input value={search} onChange={event => setSearch(event.target.value)} placeholder={`Search all ${category} plans...`} className="h-11 w-full rounded-xl border-0 bg-[#1e2d3d] pl-11 pr-4 text-sm text-white outline-none placeholder:text-[#a6b1ba] focus:ring-2 focus:ring-[#087e58]" /></div>{catalogueQuery.isLoading && <p className="py-10 text-sm text-[#5f7168]">Loading {category} plans...</p>}{catalogueQuery.error && <p className="py-10 text-sm text-[#b14e38]">This storefront is not available right now.</p>}{!catalogueQuery.isLoading && visibleOffers.length === 0 && <p className="py-10 text-sm text-[#5f7168]">No {category} plans match your search.</p>}<div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{visibleOffers.map(row => { const isSelected = selectedOfferId === row.offer.id; return <button key={row.offer.id} type="button" onClick={() => setSelectedOfferId(row.offer.id)} className={`group flex flex-col text-left rounded-2xl border bg-white p-4 transition hover:-translate-y-0.5 hover:border-[#087e58] hover:shadow-md ${isSelected ? "border-[#087e58] ring-2 ring-[#087e58]/20" : "border-[#e4ebe6]"}`}><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#087e58]">{row.product.category}</p><h2 className="mt-2 min-h-10 text-base font-bold leading-5">{row.product.name}</h2><p className="mt-1 text-xs text-[#5f7168]">{row.product.value} · valid {row.product.validity}</p><p className="mt-4 text-lg font-extrabold text-[#087e58]">KES {row.offer.priceKes.toLocaleString()}</p><span className={`mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-sm font-bold transition ${isSelected ? "bg-[#087e58] text-white" : "bg-[#e9f7ee] text-[#087c57] group-hover:bg-[#087e58] group-hover:text-white"}`}>{isSelected ? "Selected" : "Choose this plan"}<ChevronRight className="size-4" /></span></button>; })}</div></section><aside className="border-t border-[#edf1ee] bg-[#fbfdfb] px-5 py-5 sm:px-7 lg:border-l lg:border-t-0">{reference ? <PaymentState reference={reference} selected={selected} status={statusQuery.data} stkMutation={stkMutation} /> : <CheckoutForm selected={selected} payingPhone={payingPhone} setPayingPhone={setPayingPhone} receivingPhone={receivingPhone} setReceivingPhone={setReceivingPhone} sameNumber={sameNumber} setSameNumber={setSameNumber} storefront={storefront} ready={ready} submit={submit} pending={checkoutMutation.isPending} error={checkoutMutation.error?.message} />}</aside></div>}</section></main></div>;
-}
-
-function StoreHeader({ title }: { title?: string }) {
-  const goBack = () => {
-    if (window.history.length > 1) window.history.back();
-    else window.location.href = "/";
+  const choose = (offerId: number) => {
+    setSelectedOfferId(offerId);
+    requestAnimationFrame(() => checkoutRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }));
   };
-  return <header className="sticky top-0 z-30 border-b border-[#e7ebe8] bg-white">
-    <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:px-8">
-      <button type="button" onClick={goBack} aria-label="Go back" className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-[#e2e6e3] bg-white px-3 text-sm font-semibold text-[#3f544d] transition hover:bg-[#f3f5f4]">
-        <ArrowLeft className="size-4" /> Back
-      </button>
-      <p className="min-w-0 flex-1 truncate text-center text-sm font-bold sm:text-base">{title || "Mobile bundles"}</p>
-      <span className="size-[74px] shrink-0 sm:size-[86px]" aria-hidden />
+
+  const supportDigits = (storefront?.supportPhone || "").replace(/\D/g, "");
+  const whatsappNumber = supportDigits.startsWith("0") ? `254${supportDigits.slice(1)}` : supportDigits;
+
+  return (
+    <div className="min-h-screen bg-[#eef2f5] text-[#172321]">
+      <header className="bg-[#10181f] text-white">
+        <div className="mx-auto max-w-3xl px-4 pb-6 pt-4 sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              aria-label={t.back}
+              onClick={() => (window.history.length > 1 ? window.history.back() : (window.location.href = "/"))}
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/15 text-white transition hover:bg-white/10"
+            >
+              <ArrowLeft className="size-4" />
+            </button>
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#087e58] text-base font-extrabold text-white">
+              {storefront?.name?.slice(0, 2).toUpperCase() || "MB"}
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-base font-bold leading-5">{storefront?.name || "Mobile bundles"}</h1>
+              <p className="flex items-center gap-1.5 text-xs text-white/70">
+                <span className="size-2 rounded-full bg-[#2fbf71]" /> {t.openNow}
+              </p>
+            </div>
+            <div className="flex shrink-0 overflow-hidden rounded-xl border border-white/15 text-sm font-bold" role="group" aria-label="Language">
+              {(["en", "sw"] as Lang[]).map(option => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setLang(option)}
+                  aria-pressed={lang === option}
+                  className={`px-3.5 py-2 uppercase transition ${lang === option ? "bg-white text-[#10181f]" : "text-white/70 hover:text-white"}`}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+          <h2 className="mt-6 text-[28px] font-extrabold leading-8 tracking-[-0.02em]">{t.headline}</h2>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-white/75">{t.subline}</p>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pb-10 sm:px-6">
+        <div className="mt-4 flex gap-1 rounded-2xl bg-white p-1.5 shadow-sm" role="tablist" aria-label="Bundle categories">
+          {groups.map(item => {
+            const active = category === item;
+            return (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => { setCategory(item); setDuration("all"); }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-sm font-bold transition ${active ? "bg-[#10181f] text-white" : "text-[#40564c] hover:bg-[#f0f4f1]"}`}
+              >
+                {t.categories[item] || item}
+                <span className={`rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${active ? "bg-white/20 text-white" : "bg-[#e7efea] text-[#5f7168]"}`}>
+                  {countFor(item)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        {catalogueQuery.isLoading ? (
+          <p className="py-16 text-center text-sm text-[#5f7168]">{t.loading}</p>
+        ) : offers.length === 0 ? (
+          <section className="py-16 text-center">
+            <h2 className="text-xl font-bold">{t.emptyTitle}</h2>
+            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[#5f7168]">{t.emptyBody}</p>
+          </section>
+        ) : (
+          <>
+            <div className="mt-5 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-lg font-extrabold">{t.categoryBundles(t.categories[category] || category)}</h3>
+              <p className="text-xs text-[#5f7168]">
+                {visibleOffers.length} {t.bundles}, {t.lowestFirst}
+              </p>
+            </div>
+
+            <div className="scrollbar-none -mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+              {DURATION_KEYS.map(key => {
+                const active = duration === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDuration(key)}
+                    aria-pressed={active}
+                    className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition ${active ? "border-[#087e58] bg-[#e9f7ee] text-[#065f43]" : "border-[#d9e2dc] bg-white text-[#40564c] hover:border-[#087e58]"}`}
+                  >
+                    {t.durations[key]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {visibleOffers.length === 0 ? (
+              <p className="py-10 text-center text-sm text-[#5f7168]">{t.noMatch}</p>
+            ) : (
+              <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {visibleOffers.map(row => {
+                  const isSelected = selectedOfferId === row.offer.id;
+                  return (
+                    <button
+                      key={row.offer.id}
+                      type="button"
+                      onClick={() => choose(row.offer.id)}
+                      aria-pressed={isSelected}
+                      className={`flex flex-col rounded-2xl bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${isSelected ? "ring-2 ring-[#087e58]" : ""}`}
+                    >
+                      <span className="text-[22px] font-extrabold leading-6 tracking-[-0.02em]">{prettyValue(row.product.value)}</span>
+                      <span className="mt-1.5 flex items-center gap-1 text-xs text-[#5f7168]">
+                        <Clock3 className="size-3.5" /> {prettyValidity(row.product.validity, lang)}
+                      </span>
+                      <span className="mt-4 flex w-full items-center justify-between">
+                        <span className="text-sm text-[#40564c]">
+                          KES <span className="text-lg font-extrabold text-[#172321]">{row.offer.priceKes.toLocaleString()}</span>
+                        </span>
+                        <span className={`flex size-8 items-center justify-center rounded-full transition ${isSelected ? "bg-[#087e58] text-white" : "bg-[#eef4f0] text-[#40564c]"}`}>
+                          <ArrowRight className="size-4" />
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div ref={checkoutRef} className="mt-6 rounded-2xl bg-white p-5 shadow-sm">
+              {reference ? (
+                <PaymentState reference={reference} status={statusQuery.data} stkMutation={stkMutation} lang={lang} />
+              ) : (
+                <form onSubmit={submit} className="grid gap-4">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-[0.12em] text-[#087e58]">{t.selectedPlan}</p>
+                    <h3 className="mt-1.5 text-xl font-extrabold">
+                      {selected ? `${prettyValue(selected.product.value)} · ${prettyValidity(selected.product.validity, lang)}` : t.pickPlan}
+                    </h3>
+                    {selected && (
+                      <p className="mt-0.5 text-sm text-[#5f7168]">KES {selected.offer.priceKes.toLocaleString()}</p>
+                    )}
+                  </div>
+                  {selected && (
+                    <>
+                      <label className="grid gap-1.5 text-xs font-bold text-[#40564c]">
+                        {t.payingNumber}
+                        <input
+                          required
+                          value={payingPhone}
+                          onChange={event => setPayingPhone(event.target.value)}
+                          placeholder="0712 345 678"
+                          inputMode="tel"
+                          className="h-11 rounded-xl border border-[#d9e5dd] bg-white px-3 text-sm font-normal outline-none focus:border-[#087e58]"
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 text-xs text-[#617169]">
+                        <input type="checkbox" checked={sameNumber} onChange={event => setSameNumber(event.target.checked)} />
+                        {t.sameNumber}
+                      </label>
+                      {!sameNumber && (
+                        <label className="grid gap-1.5 text-xs font-bold text-[#40564c]">
+                          {t.receivingNumber}
+                          <input
+                            required
+                            value={receivingPhone}
+                            onChange={event => setReceivingPhone(event.target.value)}
+                            placeholder="0798 765 432"
+                            inputMode="tel"
+                            className="h-11 rounded-xl border border-[#d9e5dd] bg-white px-3 text-sm font-normal outline-none focus:border-[#087e58]"
+                          />
+                        </label>
+                      )}
+                      <p className="rounded-xl bg-[#eaf8ef] p-3 text-xs leading-5 text-[#4d6b5a]">{t.payNote}</p>
+                      {checkoutMutation.error && <p className="text-xs text-[#b14e38]">{checkoutMutation.error.message}</p>}
+                      <button
+                        disabled={!ready || checkoutMutation.isPending}
+                        type="submit"
+                        className="flex h-12 items-center justify-center gap-2 rounded-xl bg-[#087e58] text-base font-bold text-white transition hover:bg-[#065f43] disabled:opacity-50"
+                      >
+                        {checkoutMutation.isPending ? t.sendingPrompt : t.payNow}
+                        <ArrowRight className="size-5" />
+                      </button>
+                      <p className="text-center text-[11px] leading-4 text-[#5f7168]">{t.pinNote}</p>
+                    </>
+                  )}
+                </form>
+              )}
+            </div>
+          </>
+        )}
+
+        <footer className="mt-8 text-center">
+          {whatsappNumber && (
+            <a
+              href={`https://wa.me/${whatsappNumber}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1d4ed8] hover:underline"
+            >
+              <MessageCircle className="size-4" /> {t.messageShop}
+            </a>
+          )}
+          <p className="mt-3 text-xs text-[#5f7168]">
+            {t.onlineShopBy} <span className="font-bold text-[#40564c]">Bingwa</span>
+          </p>
+        </footer>
+      </main>
     </div>
-  </header>;
+  );
 }
 
-function CategoryHome({ categories, cards, countFor, onSelect }: { categories: readonly string[]; cards: any[]; countFor: (category: string) => number; onSelect: (category: string) => void }) { return <section className="px-5 py-7 sm:px-7"><div className="max-w-2xl"><p className="text-xs font-bold uppercase tracking-[0.16em] text-[#0a7a52]">What do you need?</p><h2 className="mt-2 text-3xl font-extrabold tracking-[-0.04em]">Choose a plan type</h2><p className="mt-2 text-sm leading-6 text-[#5f7168]">Tap a plan type to see every available plan in that category.</p></div><div className="mt-7 grid gap-4 md:grid-cols-3">{categories.map(category => { const card = cards.find(item => categoryGroup(item.category) === category); return <button key={category} type="button" onClick={() => onSelect(category)} className="group min-h-44 rounded-3xl border border-[#dfeae3] bg-gradient-to-br from-white to-[#f0fbf4] p-5 text-left transition hover:-translate-y-1 hover:border-[#087e58] hover:shadow-lg"><div className="flex items-start justify-between"><span className="rounded-full bg-[#dff7e8] px-3 py-1 text-xs font-bold uppercase tracking-[0.12em] text-[#087c57]">{category}</span><ChevronRight className="size-5 text-[#087e58] transition group-hover:translate-x-1" /></div><h3 className="mt-6 text-xl font-extrabold">{card?.title || `Buy ${category}`}</h3><p className="mt-2 min-h-10 text-sm leading-5 text-[#60726a]">{card?.description || `Browse all available ${category.toLowerCase()} plans and choose what fits you.`}</p><p className="mt-4 text-xs font-bold text-[#087e58]">{countFor(category)} plan{countFor(category) === 1 ? "" : "s"} available</p></button>; })}</div></section>; }
-
-function CheckoutForm({ selected, payingPhone, setPayingPhone, receivingPhone, setReceivingPhone, sameNumber, setSameNumber, storefront, ready, submit, pending, error }: any) { return <form onSubmit={submit} className="grid gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.12em] text-[#087e58]">Selected plan</p><h2 className="mt-2 text-xl font-bold">{selected?.product.name || "Click a plan to buy"}</h2><p className="mt-1 text-sm text-[#5f7168]">{selected ? `KES ${selected.offer.priceKes.toLocaleString()} · ${selected.product.validity}` : "Choose a plan from the list."}</p></div>{selected && <><label className="grid gap-1.5 text-xs font-bold text-[#40564c]">Number paying by M-Pesa<input required value={payingPhone} onChange={event => setPayingPhone(event.target.value)} placeholder="0712 345 678" className="h-11 rounded-xl border border-[#d9e5dd] bg-white px-3 text-sm font-normal outline-none focus:border-[#087e58]" /></label><label className="flex items-center gap-2 text-xs text-[#617169]"><input type="checkbox" checked={sameNumber} onChange={event => setSameNumber(event.target.checked)} /> Send package to the paying number</label>{!sameNumber && <label className="grid gap-1.5 text-xs font-bold text-[#40564c]">Number receiving the package<input required value={receivingPhone} onChange={event => setReceivingPhone(event.target.value)} placeholder="0798 765 432" className="h-11 rounded-xl border border-[#d9e5dd] bg-white px-3 text-sm font-normal outline-none focus:border-[#087e58]" /></label>}<div className="rounded-xl bg-[#eaf8ef] p-3 text-xs leading-5 text-[#4d6b5a]"><span className="font-bold text-[#087e58]">Pay to Till {storefront?.tillNumber || "seller till"}</span><br />The M-Pesa prompt will be sent to the paying number.</div>{error && <p className="text-xs text-[#b14e38]">{error}</p>}<Button disabled={!ready || pending} type="submit" className="h-12 rounded-xl bg-[#087e58] text-base font-bold text-white hover:bg-[#065f43]">{pending ? "Sending payment prompt..." : "Pay now"}<ChevronRight className="size-5" /></Button><p className="text-center text-[11px] leading-4 text-[#5f7168]">Enter your M-Pesa PIN on your phone. Never share it here.</p></>}</form>; }
-
-function PaymentState({ reference, selected, status, stkMutation }: { reference: string; selected: any; status: any; stkMutation: any }) { const paid = status?.status === "PAID" || status?.paymentState === "SUCCESS" || status?.payment?.state === "SUCCESS"; const fulfilled = status?.fulfillmentStatus === "SUCCESS" || status?.status === "FULFILLED"; const promptFailed = Boolean(stkMutation.error) || stkMutation.data?.status === "NOT_CONFIGURED" || stkMutation.data?.status === "FAILED"; const promptStarting = stkMutation.isPending; const promptSent = !promptFailed && !promptStarting && (stkMutation.data?.status === "PENDING" || status?.payment?.state === "PENDING" || paid); return <div className="rounded-2xl border border-[#bfe8ca] bg-white p-5 shadow-sm">{fulfilled || paid ? <CheckCircle2 className="size-9 text-[#087e58]" /> : promptFailed ? <MessageCircle className="size-9 text-[#b14e38]" /> : <Clock3 className="size-9 text-[#9a6206]" />}<h2 className="mt-4 text-xl font-bold">{fulfilled ? "Package sent" : paid ? "Payment successful" : promptFailed ? "Payment prompt not sent" : promptStarting ? "Sending payment prompt..." : promptSent ? "Check your phone" : "Preparing payment"}</h2><p className="mt-2 text-sm leading-6 text-[#60726a]">{fulfilled ? "Your package has been sent to the receiving number." : paid ? "Your payment has been confirmed. Your package is now being prepared." : promptFailed ? "The payment request could not be started. Please try again or contact the seller." : promptStarting ? "Please wait while we send the M-Pesa prompt." : promptSent ? "Your M-Pesa prompt has been sent. Enter your PIN on the phone to pay." : "Your order was created. We are preparing the payment request."}</p><div className="mt-5 grid gap-2 rounded-xl bg-[#eaf8ef] p-3 text-xs text-[#4d6b5a]"><span>Payment: <strong>{paid ? "Success" : promptFailed ? "Not started" : "Waiting for confirmation"}</strong></span><span>Order reference: <strong>{reference}</strong></span></div>{stkMutation.data?.message && !paid && <p className="mt-4 text-xs text-[#60726a]">{stkMutation.data.message}</p>}{stkMutation.error && <p className="mt-4 text-xs text-[#b14e38]">{stkMutation.error.message}</p>}<a href={`/order/status?reference=${reference}`} className="mt-5 inline-flex w-full items-center justify-center rounded-xl border border-[#b9dfc4] px-4 py-3 text-sm font-bold text-[#087e58]">View full order status</a></div>; }
+function PaymentState({ reference, status, stkMutation, lang }: { reference: string; status: any; stkMutation: any; lang: Lang }) {
+  const paid = status?.status === "PAID" || status?.paymentState === "SUCCESS" || status?.payment?.state === "SUCCESS";
+  const fulfilled = status?.fulfillmentStatus === "SUCCESS" || status?.status === "FULFILLED";
+  const promptFailed = Boolean(stkMutation.error) || stkMutation.data?.status === "NOT_CONFIGURED" || stkMutation.data?.status === "FAILED";
+  const promptStarting = stkMutation.isPending;
+  const promptSent = !promptFailed && !promptStarting && (stkMutation.data?.status === "PENDING" || status?.payment?.state === "PENDING" || paid);
+  const copy = {
+    en: {
+      sent: "Package sent", sentBody: "Your package has been sent to the receiving number.",
+      paid: "Payment successful", paidBody: "Your payment has been confirmed. Your package is now being prepared.",
+      failed: "Payment prompt not sent", failedBody: "The payment request could not be started. Please try again or contact the seller.",
+      sending: "Sending payment prompt...", sendingBody: "Please wait while we send the M-Pesa prompt.",
+      check: "Check your phone", checkBody: "Your M-Pesa prompt has been sent. Enter your PIN on the phone to pay.",
+      preparing: "Preparing payment", preparingBody: "Your order was created. We are preparing the payment request.",
+      payment: "Payment", success: "Success", notStarted: "Not started", waiting: "Waiting for confirmation",
+      reference: "Order reference", viewStatus: "View full order status",
+    },
+    sw: {
+      sent: "Bando limetumwa", sentBody: "Bando lako limetumwa kwa namba inayopokea.",
+      paid: "Malipo yamefanikiwa", paidBody: "Malipo yako yamethibitishwa. Bando lako linaandaliwa sasa.",
+      failed: "Ujumbe wa malipo haujatuma", failedBody: "Ombi la malipo halikuweza kuanza. Tafadhali jaribu tena au wasiliana na muuzaji.",
+      sending: "Inatuma ujumbe wa malipo...", sendingBody: "Tafadhali subiri tunapotuma ujumbe wa M-Pesa.",
+      check: "Angalia simu yako", checkBody: "Ujumbe wako wa M-Pesa umetumwa. Weka PIN yako kwenye simu kulipa.",
+      preparing: "Inaandaa malipo", preparingBody: "Oda yako imeundwa. Tunaandaa ombi la malipo.",
+      payment: "Malipo", success: "Yamefanikiwa", notStarted: "Hayajaanza", waiting: "Yanasubiri uthibitisho",
+      reference: "Namba ya oda", viewStatus: "Angalia hali kamili ya oda",
+    },
+  }[lang];
+  return (
+    <div>
+      {fulfilled || paid ? <CheckCircle2 className="size-9 text-[#087e58]" /> : promptFailed ? <MessageCircle className="size-9 text-[#b14e38]" /> : <Clock3 className="size-9 text-[#9a6206]" />}
+      <h3 className="mt-3 text-xl font-extrabold">
+        {fulfilled ? copy.sent : paid ? copy.paid : promptFailed ? copy.failed : promptStarting ? copy.sending : promptSent ? copy.check : copy.preparing}
+      </h3>
+      <p className="mt-2 text-sm leading-6 text-[#60726a]">
+        {fulfilled ? copy.sentBody : paid ? copy.paidBody : promptFailed ? copy.failedBody : promptStarting ? copy.sendingBody : promptSent ? copy.checkBody : copy.preparingBody}
+      </p>
+      <div className="mt-4 grid gap-2 rounded-xl bg-[#eaf8ef] p-3 text-xs text-[#4d6b5a]">
+        <span>{copy.payment}: <strong>{paid ? copy.success : promptFailed ? copy.notStarted : copy.waiting}</strong></span>
+        <span>{copy.reference}: <strong>{reference}</strong></span>
+      </div>
+      {stkMutation.data?.message && !paid && <p className="mt-4 text-xs text-[#60726a]">{stkMutation.data.message}</p>}
+      {stkMutation.error && <p className="mt-4 text-xs text-[#b14e38]">{stkMutation.error.message}</p>}
+      <a href={`/order/status?reference=${reference}`} className="mt-5 inline-flex w-full items-center justify-center rounded-xl border border-[#b9dfc4] px-4 py-3 text-sm font-bold text-[#087e58]">
+        {copy.viewStatus}
+      </a>
+    </div>
+  );
+}

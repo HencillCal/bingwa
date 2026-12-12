@@ -304,3 +304,9 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Admin-suspended sellers are not resurrected; payment gating (subscription/tokens for automation) unchanged.
 - [x] Typecheck clean; googleAuth + seller.authorization tests 17/17.
 - [ ] Osijo refreshes the dashboard and confirms he lands inside his shop.
+
+## Phase 36 — Seller store redesign (2026-12-12)
+
+- [x] Public store rebuilt like Osijo's reference video: dark header with Open now + EN/SW toggle, category tabs with counts, duration filter chips, lowest-price-first bundle cards, Message the shop (WhatsApp), Online shop by Bingwa footer, full Swahili UI.
+- [x] Checkout/order flow unchanged server-side; typecheck clean.
+- [ ] Osijo opens his shop on the phone and confirms it matches the video.

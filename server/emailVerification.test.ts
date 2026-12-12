@@ -9,6 +9,9 @@ describe("email verification (Phase 37)", () => {
     expect(html).toContain("Verify your email");
     expect(html).toContain("expires in 10 minutes");
     expect(html).toContain("#10181f");
+    expect(html).toContain("BINGWA");
+    expect(html).toContain("bingwa.hencill.com");
+    expect(html).toContain("info@hencill.com");
   });
 
   it("builds a multipart message with text and HTML parts", () => {

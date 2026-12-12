@@ -5032,20 +5032,51 @@ export async function deviceRevokeRequirement(userId: number) {
   return deviceSecurityStatus(userId);
 }
 
-/** Kit-style verification email (Email Verification Hencill Style): dark
- * card, big spaced code, expiry note. Text part always included. */
-export function verificationEmailHtml(code: string, purposeLabel: string) {
+/** Kit-style verification email (Email Verification Hencill Style): Bingwa
+ * brand header, big spaced code, expiry and support footer. The text part
+ * is always included alongside. */
+export function verificationEmailHtml(code: string, purposeLabel: string, name?: string | null) {
   const spaced = code.split("").join(" ");
-  return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif">
-  <div style="max-width:480px;margin:0 auto;background:#10181f;border-radius:20px;padding:32px 28px;color:#ffffff">
-    <p style="margin:0;font-size:13px;letter-spacing:2px;color:#7ee2b8;font-weight:bold">BINGWA</p>
-    <h1 style="margin:14px 0 8px;font-size:22px">${purposeLabel}</h1>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:#c8d4dc">Enter this code to verify your email address. It expires in 10 minutes.</p>
-    <div style="margin:24px 0;background:#1b2833;border:1px solid #2b3d4b;border-radius:14px;padding:18px;text-align:center">
-      <span style="font-size:34px;font-weight:bold;letter-spacing:6px;color:#ffffff">${spaced}</span>
-    </div>
-    <p style="margin:0;font-size:12px;line-height:1.6;color:#8fa3b0">If you did not request this code, ignore this email. Never share the code with anyone.</p>
-  </div></body></html>`;
+  const greeting = name?.trim() ? `Hi ${name.trim().split(" ")[0]},` : "Hello,";
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${purposeLabel} — Bingwa</title></head>
+<body style="margin:0;padding:0;background:#eef2f5;font-family:Arial,Helvetica,sans-serif">
+<div style="display:none;max-height:0;overflow:hidden">Your Bingwa verification code is ${code}. It expires in 10 minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f5;padding:28px 16px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#10181f;border-radius:24px;overflow:hidden">
+<tr><td style="padding:30px 32px 0">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="width:46px;height:46px;background:#087e58;border-radius:13px;text-align:center;vertical-align:middle;font-size:24px;font-weight:bold;color:#ffffff">B</td>
+<td style="padding-left:13px;vertical-align:middle">
+<div style="font-size:20px;font-weight:bold;letter-spacing:1px;color:#ffffff">BINGWA</div>
+<div style="font-size:11px;letter-spacing:2px;color:#7ee2b8">SELLER PLATFORM</div>
+</td></tr></table>
+</td></tr>
+<tr><td style="padding:26px 32px 0">
+<h1 style="margin:0;font-size:24px;line-height:1.25;color:#ffffff">${purposeLabel}</h1>
+<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#c8d4dc">${greeting}<br>Use the code below to confirm this email address belongs to you. It expires in <strong style="color:#ffffff">10 minutes</strong>.</p>
+</td></tr>
+<tr><td style="padding:24px 32px 0">
+<div style="background:#1b2833;border:1px solid #2b3d4b;border-radius:16px;padding:22px 16px;text-align:center">
+<div style="font-size:11px;letter-spacing:3px;color:#7ee2b8;font-weight:bold">YOUR CODE</div>
+<div style="margin-top:8px;font-size:38px;font-weight:bold;letter-spacing:8px;color:#ffffff">${spaced}</div>
+</div>
+</td></tr>
+<tr><td style="padding:22px 32px 0">
+<p style="margin:0;font-size:13px;line-height:1.65;color:#8fa3b0">Enter it on Bingwa to finish. If you did not request this code, ignore this email — your account stays safe. Never share the code with anyone; Bingwa will never ask for it.</p>
+</td></tr>
+<tr><td style="padding:26px 32px 30px">
+<div style="border-top:1px solid #24333f;padding-top:18px;font-size:12px;line-height:1.7;color:#8fa3b0">
+<strong style="color:#c8d4dc">Bingwa</strong> · <a href="https://bingwa.hencill.com" style="color:#7ee2b8;text-decoration:none">bingwa.hencill.com</a><br>
+Support: <a href="tel:+254769365617" style="color:#c8d4dc;text-decoration:none">+254 769 365 617</a> · <a href="mailto:info@hencill.com" style="color:#c8d4dc;text-decoration:none">info@hencill.com</a>
+</div>
+</td></tr>
+</table>
+<p style="margin:16px 0 0;font-size:11px;color:#7b8a85">You received this because this email was used on Bingwa.</p>
+</td></tr></table>
+</body></html>`;
 }
 
 /**
@@ -5057,7 +5088,7 @@ export function verificationEmailHtml(code: string, purposeLabel: string) {
 export async function requestEmailVerificationCode(userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const rows = await db.select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt })
+  const rows = await db.select({ email: users.email, name: users.name, emailVerifiedAt: users.emailVerifiedAt })
     .from(users).where(eq(users.id, userId)).limit(1);
   const email = rows[0]?.email?.trim();
   if (!email) throw new Error("Add an email address to your account first.");
@@ -5082,7 +5113,7 @@ export async function requestEmailVerificationCode(userId: number) {
       to: email,
       subject: "Verify your Bingwa email",
       text: `Your Bingwa verification code is ${code}. It expires in 10 minutes.\n\nEnter it on Bingwa to verify your email address. If you did not request it, ignore this email.`,
-      html: verificationEmailHtml(code, "Verify your email"),
+      html: verificationEmailHtml(code, "Verify your email", rows[0]?.name),
     });
   } catch (error) {
     await db.update(accountVerificationCodes)
@@ -5150,6 +5181,7 @@ export async function requestDeviceSecurityEmailCode(userId: number) {
       to: email,
       subject: "Your Bingwa security code",
       text: `Your Bingwa security code is ${code}. It expires in 10 minutes.\n\nUse it only to show or revoke an executor pairing key. If you did not request it, ignore this email.`,
+      html: verificationEmailHtml(code, "Your security code"),
     });
   } catch (error) {
     await db.update(accountVerificationCodes)

@@ -65,6 +65,10 @@ function fakeDeps(overrides: Partial<GoogleDeps> = {}): GoogleDeps & { calls: st
       calls.push(`promote:${account.id}`);
       return account.role;
     },
+    ensureSellerAccess: async (account: any) => {
+      calls.push(`ensureSeller:${account.id}`);
+      return undefined;
+    },
     createSessionToken: async (openId: string) => `session-for-${openId}`,
     fetchFn: async () => {
       throw new Error("fetch not stubbed");

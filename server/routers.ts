@@ -45,7 +45,16 @@ function passkeyContext(ctx: { req: any }) {
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    // Phase 35: joining Bingwa means instant seller access — a plain
+    // account is provisioned (shop + membership + seller role) the first
+    // time it asks who it is, so no one meets a "seller access required"
+    // gate. Suspended sellers keep role "seller" and are not resurrected.
+    me: publicProcedure.query(async opts => {
+      const user = opts.ctx.user;
+      if (!user || user.role !== "user") return user;
+      const membership = await db.ensureSellerAccess(user).catch(() => undefined);
+      return membership ? { ...user, role: "seller" as const } : user;
+    }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });

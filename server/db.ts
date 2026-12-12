@@ -1130,6 +1130,67 @@ export async function getActiveSellerMembership(userId: number) {
   return result[0];
 }
 
+/**
+ * Instant seller access (Phase 35, Osijo's direction): anyone who joins
+ * Bingwa can start using the seller side immediately — no application or
+ * approval gate. A plain "user" account gets role "seller", a draft
+ * storefront with a generated unique slug, and an active owner membership.
+ * Idempotent: existing members are returned untouched, and accounts an
+ * admin suspended (role seller, membership suspended) are NOT resurrected
+ * because this only provisions accounts still at role "user".
+ */
+export async function ensureSellerAccess(account: { id: number; name: string | null; email: string | null; role: string }) {
+  const existing = await getActiveSellerMembership(account.id);
+  if (existing) return existing;
+  if (account.role !== "user") return undefined;
+  const db = await getDb();
+  if (!db) return undefined;
+
+  const base = (account.email?.split("@")[0] || account.name || "seller")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "seller";
+  const displayName = (account.name?.trim() || account.email?.split("@")[0] || "My Shop").slice(0, 160);
+
+  return db.transaction(async tx => {
+    const membership = await tx.select({ membership: sellerMemberships, storefront: storefronts })
+      .from(sellerMemberships)
+      .innerJoin(storefronts, eq(sellerMemberships.storefrontId, storefronts.id))
+      .where(and(eq(sellerMemberships.userId, account.id), eq(sellerMemberships.status, "active")))
+      .limit(1);
+    if (membership[0]) return membership[0];
+
+    let slug = base.length >= 3 ? base : `${base}-shop`;
+    for (let attempt = 2; ; attempt++) {
+      const slugTaken = await tx.select({ id: storefronts.id }).from(storefronts).where(eq(storefronts.slug, slug)).limit(1);
+      const usernameTaken = await tx.select({ id: users.id }).from(users).where(eq(users.username, slug)).limit(1);
+      if (!slugTaken[0] && !usernameTaken[0]) break;
+      slug = `${base}-${attempt}`;
+    }
+
+    const inserted = await tx.insert(storefronts).values({
+      ownerUserId: account.id,
+      slug,
+      name: displayName,
+      contactEmail: account.email,
+      status: "draft",
+    });
+    const storefrontId = Number(inserted[0].insertId);
+    await tx.insert(sellerMemberships).values({
+      userId: account.id,
+      storefrontId,
+      membershipRole: "owner",
+      status: "active",
+    }).onDuplicateKeyUpdate({ set: { storefrontId, status: "active", membershipRole: "owner" } });
+    await tx.update(users).set({ role: "seller" }).where(eq(users.id, account.id));
+
+    const created = await tx.select({ membership: sellerMemberships, storefront: storefronts })
+      .from(sellerMemberships)
+      .innerJoin(storefronts, eq(sellerMemberships.storefrontId, storefronts.id))
+      .where(and(eq(sellerMemberships.userId, account.id), eq(sellerMemberships.status, "active")))
+      .limit(1);
+    return created[0];
+  });
+}
+
 async function requireSellerStorefront(userId: number) {
   const access = await getActiveSellerMembership(userId);
   if (!access) throw new Error("Your seller access is not active.");

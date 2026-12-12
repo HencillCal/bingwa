@@ -7,7 +7,7 @@ import {
   getUssdAccessForStorefrontWithDb,
   getUssdSubscriptionStatusWithDb,
 } from "./db";
-import { stkCallbacks, tokenLedgerEntries, tokenReservations, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits, paymentTransactions, orders } from "../drizzle/schema";
+import { stkCallbacks, tokenLedgerEntries, tokenOffers, tokenReservations, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits, paymentTransactions, orders } from "../drizzle/schema";
 
 type State = {
   purchases: any[];
@@ -22,6 +22,7 @@ type State = {
   ledger?: any[];
   reservations?: any[];
   callbacks?: any[];
+  offers?: any[];
 };
 
 function duplicateKeyError() {
@@ -49,6 +50,7 @@ function fakeDb(state: State) {
     : table === tokenLedgerEntries ? (state.ledger ??= [])
     : table === tokenReservations ? (state.reservations ??= [])
     : table === stkCallbacks ? (state.callbacks ??= [])
+    : table === tokenOffers ? (state.offers ??= [])
     : [];
   let nextId = 100;
   const db: any = {
@@ -385,5 +387,43 @@ describe("USSD access gating (Phase 12)", () => {
     };
     const access = await getUssdAccessForStorefrontWithDb(fakeDb(state), 3, new Date("2026-12-03T10:00:00Z"));
     expect(access).toMatchObject({ canUseUssd: false, accessReason: "SUBSCRIPTION_REQUIRED", activeSubscription: null, tokenBalance: 0 });
+  });
+});
+
+
+describe("admin token offers are server-side only (Phase 44)", () => {
+  const baseState = (offers: any[]): State => ({
+    purchases: [], subscriptions: [], balances: [], debits: [], payments: [], orders: [], offers,
+  });
+  const stkOk = async () => ({ merchantRequestId: "m1", checkoutRequestId: "c1", responseCode: "0", responseDescription: "ok", customerMessage: "ok" });
+
+  it("charges the admin-set price, ignoring any client-side price idea", async () => {
+    const state = baseState([
+      { id: 1, code: "TOKENS_300", kind: "TOKENS", label: "300 Tokens", durationDays: null, tokensGranted: 300, amountKes: 75, badge: null, published: true, sortOrder: 0 },
+    ]);
+    const result = await buyUssdPlanWithDb(fakeDb(state) as any, 3,
+      { planCode: "TOKENS_300", phone: "0712345678" }, { stkPush: stkOk });
+    expect(result.status).toBe("PENDING");
+    expect(state.purchases[0]).toMatchObject({ amountKes: 75, tokensGranted: 300 });
+  });
+
+  it("refuses an unpublished offer — no bundled-catalogue bypass", async () => {
+    const state = baseState([
+      { id: 1, code: "TOKENS_300", kind: "TOKENS", label: "300 Tokens", durationDays: null, tokensGranted: 300, amountKes: 50, badge: null, published: false, sortOrder: 0 },
+    ]);
+    await expect(buyUssdPlanWithDb(fakeDb(state) as any, 3,
+      { planCode: "TOKENS_300", phone: "0712345678" }, { stkPush: stkOk }))
+      .rejects.toThrow("That offer is not available.");
+    expect(state.purchases).toHaveLength(0);
+  });
+
+  it("refuses a deleted/unknown code once admin offers exist", async () => {
+    const state = baseState([
+      { id: 1, code: "TOKENS_999", kind: "TOKENS", label: "999 Tokens", durationDays: null, tokensGranted: 999, amountKes: 90, badge: null, published: true, sortOrder: 0 },
+    ]);
+    await expect(buyUssdPlanWithDb(fakeDb(state) as any, 3,
+      { planCode: "TOKENS_150", phone: "0712345678" }, { stkPush: stkOk }))
+      .rejects.toThrow("Choose a subscription plan or token pack.");
+    expect(state.purchases).toHaveLength(0);
   });
 });

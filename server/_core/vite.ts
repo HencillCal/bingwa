@@ -3,7 +3,7 @@ import fs from "fs";
 import { type Server } from "http";
 import { nanoid } from "nanoid";
 import path from "path";
-import { getPublicStorefrontBySlug } from "../db";
+import { getPublicStorefrontInfo } from "../db";
 import { getSeoMeta, injectSeoTags, PUBLIC_HTML_CACHE_CONTROL } from "../seo";
 
 // Phase 30 — SEO: the SPA shell carries the home tags; every other public
@@ -21,9 +21,9 @@ async function serveSeoHtml(res: Response, requestPath: string, html: string, st
   const storeMatch = /^\/store\/([^/]+)$/.exec(requestPath.split("?")[0]);
   if (storeMatch) {
     try {
-      const shop = await getPublicStorefrontBySlug(decodeURIComponent(storeMatch[1]));
+      const shop = await getPublicStorefrontInfo(decodeURIComponent(storeMatch[1]));
       meta = shop
-        ? getSeoMeta(requestPath, { name: shop.name, slug: shop.slug })
+        ? getSeoMeta(requestPath, { name: shop.name, slug: shop.slug, status: shop.status })
         : getSeoMeta(requestPath, null, true);
     } catch { /* generic shop tags, 200 */ }
   }

@@ -158,7 +158,7 @@ const SELLER_TITLES: Record<string, string> = {
  */
 export function getSeoMeta(
   rawPath: string,
-  shop?: { name: string; slug: string } | null,
+  shop?: { name: string; slug: string; status?: string } | null,
   shopMissing = false,
 ): SeoMeta {
   const path = (rawPath || "/").split("?")[0].split("#")[0] || "/";
@@ -237,6 +237,16 @@ export function getSeoMeta(
   const storeMatch = /^\/store\/([^/]+)$/.exec(clean);
   if (storeMatch) {
     const slug = decodeURIComponent(storeMatch[1]);
+    if (shop && shop.status && shop.status !== "open") {
+      // The shop exists but has not opened yet: real name in the tab,
+      // noindex until it opens, and not a 404.
+      return meta(
+        `${shop.name} — Bingwa`,
+        `${shop.name} is opening soon on Bingwa.`,
+        `/store/${slug}`,
+        { noIndex: true },
+      );
+    }
     if (shop) {
       return meta(
         `${shop.name} — Buy data, airtime & SMS on Bingwa`,

@@ -310,3 +310,9 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Public store rebuilt like Osijo's reference video: dark header with Open now + EN/SW toggle, category tabs with counts, duration filter chips, lowest-price-first bundle cards, Message the shop (WhatsApp), Online shop by Bingwa footer, full Swahili UI.
 - [x] Checkout/order flow unchanged server-side; typecheck clean.
 - [ ] Osijo opens his shop on the phone and confirms it matches the video.
+
+## Phase 37 — Email verification (2026-12-12)
+
+- [x] Kit-style 6-digit email verification: code emailed at signup, dashboard verify banner with resend, Google sign-ins auto-verified, existing accounts backfilled. Migration 0027.
+- [x] Tests 18/18 (emailVerification + googleAuth + deviceSecurity); typecheck clean.
+- [ ] Osijo sends a Gmail app password for Bingwa so SMTP can be configured and codes actually send.

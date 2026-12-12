@@ -119,7 +119,7 @@ export default function Signup() {
   >
     <AuthCard>
       <StepHeader />
-      <p className="mt-3 text-xs leading-5 text-[#5f7168]">Email verification is not enforced yet — your seller dashboard opens as soon as the account is created.</p>
+      <p className="mt-3 text-xs leading-5 text-[#5f7168]">Your seller dashboard opens as soon as the account is created. We email you a 6-digit code to verify your email address.</p>
 
       <form onSubmit={submit} noValidate className="mt-7 grid gap-x-5 gap-y-6 sm:grid-cols-2">
         <SectionDivider label="Your shop" className="sm:col-span-2" />

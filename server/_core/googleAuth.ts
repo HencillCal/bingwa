@@ -23,6 +23,7 @@ export type GoogleDeps = {
   upsertUser: typeof db.upsertUser;
   promoteConfiguredOwner: typeof db.promoteConfiguredOwner;
   ensureSellerAccess: typeof db.ensureSellerAccess;
+  markEmailVerified: typeof db.markEmailVerified;
   createSessionToken: (openId: string, options: { name?: string; expiresInMs?: number }) => Promise<string>;
   fetchFn: typeof fetch;
 };
@@ -34,6 +35,7 @@ export function defaultGoogleDeps(): GoogleDeps {
     upsertUser: db.upsertUser,
     promoteConfiguredOwner: db.promoteConfiguredOwner,
     ensureSellerAccess: db.ensureSellerAccess,
+    markEmailVerified: db.markEmailVerified,
     createSessionToken: (openId, options) => sdk.createSessionToken(openId, options),
     fetchFn: fetch,
   };
@@ -130,6 +132,7 @@ export async function resolveGoogleUser(
     });
     await deps.promoteConfiguredOwner({ id: existing.id, email: existing.email, role: existing.role });
     await deps.ensureSellerAccess({ id: existing.id, name: existing.name ?? name, email: existing.email, role: existing.role });
+    if (profile.email_verified) await deps.markEmailVerified(existing.id);
     return { openId: existing.openId, name: existing.name ?? name, linked: true };
   }
   const openId = `google_${profile.sub}`;
@@ -144,6 +147,7 @@ export async function resolveGoogleUser(
   if (created) {
     await deps.promoteConfiguredOwner({ id: created.id, email: created.email, role: created.role });
     await deps.ensureSellerAccess({ id: created.id, name: created.name ?? name, email: created.email, role: created.role });
+    if (profile.email_verified) await deps.markEmailVerified(created.id);
   }
   return { openId, name, linked: false };
 }

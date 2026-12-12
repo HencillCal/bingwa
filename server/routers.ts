@@ -51,10 +51,17 @@ export const appRouter = router({
     // gate. Suspended sellers keep role "seller" and are not resurrected.
     me: publicProcedure.query(async opts => {
       const user = opts.ctx.user;
-      if (!user || user.role !== "user") return user;
+      if (!user) return user;
+      if (user.role !== "user") return { ...user, emailCodesConfigured: db.emailCodesConfigured() };
       const membership = await db.ensureSellerAccess(user).catch(() => undefined);
-      return membership ? { ...user, role: "seller" as const } : user;
+      const current = membership ? { ...user, role: "seller" as const } : user;
+      return { ...current, emailCodesConfigured: db.emailCodesConfigured() };
     }),
+    // Phase 37 — email verification (kit-style 6-digit code).
+    requestEmailVerification: protectedProcedure.mutation(({ ctx }) => db.requestEmailVerificationCode(ctx.user.id)),
+    verifyEmail: protectedProcedure
+      .input(z.object({ code: z.string().trim().regex(/^\d{6}$/) }))
+      .mutation(({ ctx, input }) => db.verifyEmailVerificationCode(ctx.user.id, input.code)),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });

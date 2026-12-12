@@ -190,6 +190,13 @@
       "when": 1796942596912,
       "tag": "0026_flowery_starjammers",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "5",
+      "when": 1797085945838,
+      "tag": "0027_email-verification",
+      "breakpoints": true
     }
   ]
 }

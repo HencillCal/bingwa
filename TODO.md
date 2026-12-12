@@ -316,3 +316,8 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Kit-style 6-digit email verification: code emailed at signup, dashboard verify banner with resend, Google sign-ins auto-verified, existing accounts backfilled. Migration 0027.
 - [x] Tests 18/18 (emailVerification + googleAuth + deviceSecurity); typecheck clean.
 - [ ] Osijo sends a Gmail app password for Bingwa so SMTP can be configured and codes actually send.
+
+## Phase 38 — Seller access self-heal (2026-12-12)
+
+- [x] Existing accounts without a shop (incl. owner/admin Google account) are provisioned automatically; requireSeller self-heals instead of locking out. Suspended memberships stay blocked.
+- [ ] Osijo refreshes the dashboard and confirms it loads.

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, ChevronDown, CircleHelp, ClipboardCheck, Mail, MessageCircle, Phone } from "lucide-react";
+import { CheckCircle2, ChevronDown, CircleHelp, ClipboardCheck, Lightbulb, Mail, MessageCircle, Phone, Send } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -14,6 +14,50 @@ import { BINGWA_SUPPORT_EMAIL, BINGWA_SUPPORT_PHONE, BINGWA_WHATSAPP_URL } from 
 // shows "Webpage not available / ERR_UNKNOWN_URL_SCHEME" inside the
 // executor WebView. The Call button keeps tel:, which the executor's
 // native WebView interceptor handles.
+
+
+function SupportMessageForm() {
+  const [kind, setKind] = useState<"contact" | "suggestion">("contact");
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [sent, setSent] = useState(false);
+  const sendMutation = trpc.seller.support.send.useMutation({
+    onSuccess: () => { setSent(true); setSubject(""); setMessage(""); },
+  });
+  return <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm sm:p-8">
+    <h2 className="inline-flex items-center gap-2 text-lg font-bold"><Send className="size-5 text-[#087e58]" /> Write to us</h2>
+    <p className="mt-2 text-sm leading-6 text-[#53635d]">Send a message or a suggestion. It goes straight to the Bingwa team — we reply to your account email.</p>
+    <div className="mt-5 grid grid-cols-2 gap-2" role="tablist" aria-label="Message type">
+      <button type="button" role="tab" aria-selected={kind === "contact"} onClick={() => { setKind("contact"); setSent(false); }}
+        className={`inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold ${kind === "contact" ? "bg-[#087e58] text-white" : "border border-[#b9d6c4] bg-white text-[#0d6b5d] hover:bg-[#eef7f1]"}`}>
+        <Mail className="size-4" /> Contact us
+      </button>
+      <button type="button" role="tab" aria-selected={kind === "suggestion"} onClick={() => { setKind("suggestion"); setSent(false); }}
+        className={`inline-flex items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold ${kind === "suggestion" ? "bg-[#087e58] text-white" : "border border-[#b9d6c4] bg-white text-[#0d6b5d] hover:bg-[#eef7f1]"}`}>
+        <Lightbulb className="size-4" /> Suggestion
+      </button>
+    </div>
+    <label className="mt-5 grid gap-1.5 text-sm">
+      <span className="font-semibold">Subject <span className="font-normal text-[#7b8a85]">(optional)</span></span>
+      <input value={subject} onChange={event => setSubject(event.target.value)} maxLength={160}
+        placeholder={kind === "suggestion" ? "e.g. Add a weekly report" : "e.g. My shop is not delivering"}
+        className="rounded-2xl border border-[#d7e3dc] bg-[#fbfdfc] px-4 py-3 text-sm outline-none focus:border-[#087e58]" />
+    </label>
+    <label className="mt-4 grid gap-1.5 text-sm">
+      <span className="font-semibold">{kind === "suggestion" ? "Your suggestion" : "Your message"}</span>
+      <textarea value={message} onChange={event => setMessage(event.target.value)} rows={5} maxLength={4000}
+        placeholder={kind === "suggestion" ? "Tell us what would make Bingwa better for your shop…" : "Tell us what happened, and include your shop name…"}
+        className="resize-y rounded-2xl border border-[#d7e3dc] bg-[#fbfdfc] px-4 py-3 text-sm leading-6 outline-none focus:border-[#087e58]" />
+    </label>
+    {sent && <p className="mt-4 inline-flex items-center gap-2 rounded-2xl bg-[#eaf6ee] px-4 py-3 text-sm font-semibold text-[#0b7a52]"><CheckCircle2 className="size-4" /> Sent — the Bingwa team has it. We reply to your account email.</p>}
+    {sendMutation.isError && <p className="mt-4 rounded-2xl bg-[#fdf0ec] px-4 py-3 text-sm font-semibold text-[#9b503d]">That did not send. Check your connection and try again.</p>}
+    <button type="button" disabled={sendMutation.isPending || message.trim().length < 3}
+      onClick={() => sendMutation.mutate({ kind, subject: subject.trim() || undefined, message: message.trim() })}
+      className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#087e58] px-5 py-3 text-sm font-bold text-white hover:bg-[#065f43] disabled:cursor-not-allowed disabled:opacity-50">
+      <Send className="size-4" /> {sendMutation.isPending ? "Sending…" : kind === "suggestion" ? "Send suggestion" : "Send message"}
+    </button>
+  </section>;
+}
 
 const WHATSAPP_URL = BINGWA_WHATSAPP_URL;
 const EMAIL_URL = `https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(BINGWA_SUPPORT_EMAIL)}`;
@@ -177,6 +221,7 @@ export default function SellerSupport() {
           </div>
           <p className="mt-4 text-xs leading-5 text-[#7b8a85]">WhatsApp opens in its own app. “Report a problem” starts the same chat with a pre-filled message. Email opens Gmail in the browser.</p>
         </section>
+        <SupportMessageForm />
       </div>
     </div>
   </SellerShell>;

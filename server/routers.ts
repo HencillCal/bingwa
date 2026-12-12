@@ -108,6 +108,14 @@ export const appRouter = router({
       passkeyAuthenticationOptions: sellerProcedure.mutation(({ ctx }) => db.beginPasskeyAuthentication(ctx.user.id, passkeyContext(ctx))),
     }),
     myApplication: protectedProcedure.query(({ ctx }) => db.getSellerApplicationForUser(ctx.user.id)),
+    // Phase 39 — contact + suggestion inbox (stored for admin, emailed to owner).
+    support: router({
+      send: sellerProcedure.input(z.object({
+        kind: z.enum(["contact", "suggestion"]),
+        subject: z.string().trim().max(160).optional(),
+        message: z.string().trim().min(3).max(4000),
+      })).mutation(({ ctx, input }) => db.createSupportMessage({ userId: ctx.user.id, ...input })),
+    }),
     submitApplication: protectedProcedure.input(sellerApplicationInput).mutation(async ({ ctx, input }) => {
       try {
         const normalized = normalizeSellerApplication(input);
@@ -355,6 +363,15 @@ export const appRouter = router({
       decision: z.enum(["approved", "rejected", "suspended"]),
     })).mutation(({ ctx, input }) => db.reviewSellerApplication({ ...input, reviewedByUserId: ctx.user.id })),
     sellers: adminProcedure.query(() => db.listSellerAccounts()),
+    supportMessages: adminProcedure.query(() => db.listSupportMessages()),
+    replySupportMessage: adminProcedure.input(z.object({
+      messageId: z.number().int().positive(),
+      reply: z.string().trim().min(1).max(4000),
+    })).mutation(({ ctx, input }) => db.replySupportMessage({ ...input, adminUserId: ctx.user.id })),
+    setSupportMessageStatus: adminProcedure.input(z.object({
+      messageId: z.number().int().positive(),
+      status: z.enum(["new", "read", "replied", "closed"]),
+    })).mutation(({ input }) => db.setSupportMessageStatus(input)),
     updateSellerAccount: adminProcedure.input(z.object({
       userId: z.number().int().positive(),
       name: z.string().trim().min(1).max(120).optional(),

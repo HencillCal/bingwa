@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, buildStkReference, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
@@ -5079,6 +5079,42 @@ Support: <a href="tel:+254769365617" style="color:#c8d4dc;text-decoration:none">
 </body></html>`;
 }
 
+/** Branded Bingwa message email (admin replies): same shell as the
+ * verification email, body text instead of a code. */
+export function brandedMessageHtml(title: string, bodyText: string, name?: string | null) {
+  const greeting = name?.trim() ? `Hi ${name.trim().split(" ")[0]},` : "Hello,";
+  const body = bodyText.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} — Bingwa</title></head>
+<body style="margin:0;padding:0;background:#eef2f5;font-family:Arial,Helvetica,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f5;padding:28px 16px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#10181f;border-radius:24px;overflow:hidden">
+<tr><td style="padding:30px 32px 0">
+<table role="presentation" cellpadding="0" cellspacing="0"><tr>
+<td style="width:46px;height:46px;background:#087e58;border-radius:13px;text-align:center;vertical-align:middle;font-size:24px;font-weight:bold;color:#ffffff">B</td>
+<td style="padding-left:13px;vertical-align:middle">
+<div style="font-size:20px;font-weight:bold;letter-spacing:1px;color:#ffffff">BINGWA</div>
+<div style="font-size:11px;letter-spacing:2px;color:#7ee2b8">SELLER PLATFORM</div>
+</td></tr></table>
+</td></tr>
+<tr><td style="padding:26px 32px 0">
+<h1 style="margin:0;font-size:24px;line-height:1.25;color:#ffffff">${title}</h1>
+<p style="margin:14px 0 0;font-size:15px;line-height:1.65;color:#c8d4dc">${greeting}</p>
+<p style="margin:12px 0 0;font-size:15px;line-height:1.65;color:#e6edf2">${body}</p>
+</td></tr>
+<tr><td style="padding:26px 32px 30px">
+<div style="border-top:1px solid #24333f;padding-top:18px;font-size:12px;line-height:1.7;color:#8fa3b0">
+<strong style="color:#c8d4dc">Bingwa</strong> · <a href="https://bingwa.hencill.com" style="color:#7ee2b8;text-decoration:none">bingwa.hencill.com</a><br>
+Support: <a href="tel:+254769365617" style="color:#c8d4dc;text-decoration:none">+254 769 365 617</a> · <a href="mailto:info@hencill.com" style="color:#c8d4dc;text-decoration:none">info@hencill.com</a>
+</div>
+</td></tr>
+</table>
+</td></tr></table>
+</body></html>`;
+}
+
 /**
  * Email verification (Phase 37, from Osijo's Email Verification Hencill
  * Style kit): 6-digit code, hashed at rest, 10-minute expiry, one request
@@ -5152,6 +5188,111 @@ export async function markEmailVerified(userId: number) {
   if (!db) return;
   await db.update(users).set({ emailVerifiedAt: new Date() })
     .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)));
+}
+
+/**
+ * Support inbox (Phase 39): sellers write a contact message or a
+ * suggestion from Support & Help. It is stored for the admin panel and
+ * emailed to the owner's Gmail; admin replies are stored and emailed
+ * back to the seller.
+ */
+function supportInboxEmail() {
+  const explicit = process.env.SUPPORT_INBOX_EMAIL?.trim();
+  if (explicit) return explicit;
+  const owner = (process.env.OWNER_EMAILS ?? "").split(",").map(v => v.trim()).filter(Boolean)[0];
+  return owner || "info@hencill.com";
+}
+
+export async function createSupportMessage(input: {
+  userId: number;
+  kind: "contact" | "suggestion";
+  subject?: string;
+  message: string;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const access = await getActiveSellerMembership(input.userId);
+  const accountRows = await db.select({ name: users.name, email: users.email })
+    .from(users).where(eq(users.id, input.userId)).limit(1);
+  const account = accountRows[0];
+  const subject = input.subject?.trim() || null;
+  const inserted = await db.insert(supportMessages).values({
+    userId: input.userId,
+    storefrontId: access?.storefront.id ?? null,
+    kind: input.kind,
+    subject,
+    message: input.message.trim(),
+  });
+  const id = Number(inserted[0].insertId);
+  if (emailCodesConfigured()) {
+    const kindLabel = input.kind === "suggestion" ? "Suggestion" : "Contact message";
+    await sendEmail({
+      to: supportInboxEmail(),
+      subject: `[Bingwa ${kindLabel}] ${subject || "New message from a seller"}`,
+      text: [
+        `${kindLabel} from ${account?.name || "a Bingwa seller"} (${account?.email || "no email on account"})`,
+        access ? `Shop: ${access.storefront.name} (/store/${access.storefront.slug})` : "Shop: none",
+        "",
+        input.message.trim(),
+        "",
+        "Reply from the Bingwa admin panel: https://bingwa.hencill.com/admin",
+      ].join("\n"),
+    }).catch(() => undefined);
+  }
+  return { id, sent: true as const };
+}
+
+export async function listSupportMessages() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({ message: supportMessages, sender: users, storefront: storefronts })
+    .from(supportMessages)
+    .leftJoin(users, eq(supportMessages.userId, users.id))
+    .leftJoin(storefronts, eq(supportMessages.storefrontId, storefronts.id))
+    .orderBy(desc(supportMessages.createdAt))
+    .limit(200);
+}
+
+export async function replySupportMessage(input: { messageId: number; reply: string; adminUserId: number }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ message: supportMessages, sender: users })
+    .from(supportMessages)
+    .leftJoin(users, eq(supportMessages.userId, users.id))
+    .where(eq(supportMessages.id, input.messageId)).limit(1);
+  const row = rows[0];
+  if (!row) throw new Error("That message no longer exists.");
+  await db.update(supportMessages).set({
+    adminReply: input.reply.trim(),
+    repliedAt: new Date(),
+    repliedByUserId: input.adminUserId,
+    status: "replied",
+  }).where(eq(supportMessages.id, input.messageId));
+  const email = row.sender?.email?.trim();
+  if (email && emailCodesConfigured()) {
+    await sendEmail({
+      to: email,
+      subject: `Re: ${row.message.subject || "your message to Bingwa"}`,
+      text: [
+        `Hi ${row.sender?.name?.split(" ")[0] || "there"},`,
+        "",
+        input.reply.trim(),
+        "",
+        "— Bingwa support",
+        "https://bingwa.hencill.com/seller/support",
+      ].join("\n"),
+      html: brandedMessageHtml("Reply from Bingwa support", input.reply.trim(), row.sender?.name),
+    }).catch(() => undefined);
+  }
+  return { replied: true as const, emailed: Boolean(email) };
+}
+
+export async function setSupportMessageStatus(input: { messageId: number; status: "new" | "read" | "replied" | "closed" }) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.update(supportMessages).set({ status: input.status })
+    .where(eq(supportMessages.id, input.messageId));
+  return { success: true as const };
 }
 
 export async function requestDeviceSecurityEmailCode(userId: number) {

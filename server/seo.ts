@@ -16,10 +16,10 @@
 // managed content-signals template was appended to the robots response).
 
 export const SITE_URL = (
-  process.env.BINGWA_SITE_URL ?? "https://bingwa.jinwiiltech.co.uk"
+  process.env.BINGWA_SITE_URL ?? "https://bingwa.hencill.com"
 )
   .trim()
-  .replace(/\/+$/, "") || "https://bingwa.jinwiiltech.co.uk";
+  .replace(/\/+$/, "") || "https://bingwa.hencill.com";
 
 export const SITE_NAME = "Bingwa";
 
@@ -364,7 +364,7 @@ const AI_TRAINING_CRAWLERS = [
  */
 export function buildRobotsTxt(): string {
   const lines = [
-    "# Bingwa — https://bingwa.jinwiiltech.co.uk",
+    `# Bingwa — ${SITE_URL}`,
     "# Search indexing is allowed on public pages; seller, admin,",
     "# account and order pages are login-gated and disallowed.",
     "User-agent: *",

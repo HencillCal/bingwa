@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, CircleAlert, Clock3, ExternalLink, Inbox, KeyRound, Lightbulb, LogIn, Mail, Package, PauseCircle, Phone, ReceiptText, Save, Search, Send, ShieldCheck, Store, X } from "lucide-react";
+import { Check, CircleAlert, Clock3, Database, ExternalLink, Inbox, KeyRound, Lightbulb, LogIn, Mail, Package, PauseCircle, Phone, Plus, ReceiptText, Save, Search, Send, ShieldCheck, Store, Trash2, X } from "lucide-react";
 import { startGoogleLogin, googleConfigured } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -154,6 +154,125 @@ function SupportInbox() {
   </section>;
 }
 
+
+type AdminOfferRow = {
+  id: number; externalKey: string; name: string; type: "data" | "minutes" | "sms";
+  priceKes: number; safPriceKes: number | null; ussdCode: string;
+  isTunukiwa: boolean; published: boolean; sortOrder: number;
+};
+
+function AdminOffersManager() {
+  const offersQuery = trpc.admin.offers.list.useQuery();
+  const [editing, setEditing] = useState<AdminOfferRow | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ name: "", type: "data" as "data" | "minutes" | "sms", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
+  const [notice, setNotice] = useState("");
+  const refresh = () => offersQuery.refetch();
+  const saveMutation = trpc.admin.offers.save.useMutation({
+    onSuccess: () => { setEditing(null); setAdding(false); setNotice("Offer saved."); refresh(); },
+  });
+  const publishMutation = trpc.admin.offers.setPublished.useMutation({ onSuccess: refresh });
+  const deleteMutation = trpc.admin.offers.delete.useMutation({ onSuccess: () => { setNotice("Offer deleted."); refresh(); } });
+  const seedMutation = trpc.admin.offers.seedFromDefault.useMutation({
+    onSuccess: result => {
+      setNotice(result.alreadySeeded ? "Offers are already loaded." : `Loaded ${result.seeded} offers from the current default catalog — all published.`);
+      refresh();
+    },
+  });
+  const offers = (offersQuery.data ?? []) as AdminOfferRow[];
+  const publishedCount = offers.filter(offer => offer.published).length;
+  const startAdd = () => {
+    setEditing(null); setAdding(true); setNotice("");
+    setForm({ name: "", type: "data", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
+  };
+  const startEdit = (offer: AdminOfferRow) => {
+    setAdding(false); setEditing(offer); setNotice("");
+    setForm({
+      name: offer.name, type: offer.type, priceKes: String(offer.priceKes),
+      safPriceKes: offer.safPriceKes ? String(offer.safPriceKes) : "",
+      ussdCode: offer.ussdCode, isTunukiwa: offer.isTunukiwa, published: offer.published,
+    });
+  };
+  const submit = () => {
+    saveMutation.mutate({
+      id: editing?.id,
+      name: form.name.trim(),
+      type: form.type,
+      priceKes: Number(form.priceKes),
+      safPriceKes: form.safPriceKes ? Number(form.safPriceKes) : null,
+      ussdCode: form.ussdCode.trim(),
+      isTunukiwa: form.isTunukiwa,
+      published: form.published,
+    });
+  };
+  const formValid = form.name.trim().length >= 2 && Number(form.priceKes) >= 1 && form.ussdCode.trim().length >= 3;
+  const inputClass = "w-full rounded-xl border border-[#d7e3dc] bg-[#fbfdfc] px-3 py-2.5 text-sm outline-none focus:border-[#0d6b5d]";
+  return <section className="mt-8">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h2 className="inline-flex items-center gap-2 text-xl font-semibold"><Package className="size-5 text-[#0d6b5d]" /> Offers for sellers
+        <span className="rounded-full bg-[#eaf6ee] px-2.5 py-0.5 text-xs font-bold text-[#0b7a52]">{publishedCount} published</span>
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        {offers.length === 0 && <Button type="button" disabled={seedMutation.isPending} onClick={() => seedMutation.mutate()}
+          className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Database className="size-4" /> Load current default offers</Button>}
+        <Button type="button" onClick={startAdd} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Plus className="size-4" /> Add offer</Button>
+      </div>
+    </div>
+    <p className="mt-2 max-w-3xl text-sm leading-6 text-[#66736f]">Set the offers here and publish them — sellers receive the published ones when they insert the default catalog on their Data plans page. Unpublished offers stay hidden. Editing a published offer updates it for sellers the next time they insert.</p>
+    {notice && <p className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-[#eaf6ee] px-4 py-2.5 text-sm font-semibold text-[#0b7a52]"><Check className="size-4" /> {notice}</p>}
+    {(adding || editing) && <div className="mt-4 rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm">
+      <h3 className="font-bold">{editing ? `Edit offer — ${editing.name}` : "New offer"}</h3>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Name</span>
+          <input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="e.g. 1GB - 24Hrs" className={inputClass} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Type</span>
+          <Select value={form.type} onChange={value => setForm({ ...form, type: value as "data" | "minutes" | "sms" })}
+            options={[{ value: "data", label: "Data" }, { value: "minutes", label: "Minutes" }, { value: "sms", label: "SMS" }]} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Price (KES)</span>
+          <input value={form.priceKes} onChange={event => setForm({ ...form, priceKes: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 55" className={inputClass} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Safaricom price (KES, optional)</span>
+          <input value={form.safPriceKes} onChange={event => setForm({ ...form, safPriceKes: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 60" className={inputClass} /></label>
+        <label className="grid gap-1.5 text-sm sm:col-span-2"><span className="font-semibold">USSD code</span>
+          <input value={form.ussdCode} onChange={event => setForm({ ...form, ussdCode: event.target.value })} placeholder="*180*5*2*pppp*1*1#" className={inputClass} />
+          <span className="text-xs text-[#8a9892]">Use pppp where the customer number goes.</span></label>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-5 text-sm">
+        <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={form.published} onChange={event => setForm({ ...form, published: event.target.checked })} /> Publish to sellers</label>
+        <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={form.isTunukiwa} onChange={event => setForm({ ...form, isTunukiwa: event.target.checked })} /> Tunukiwa offer</label>
+      </div>
+      {saveMutation.isError && <p className="mt-3 text-sm font-semibold text-[#9b503d]">{saveMutation.error.message}</p>}
+      <div className="mt-5 flex gap-2">
+        <Button type="button" disabled={!formValid || saveMutation.isPending} onClick={submit} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]">
+          <Save className="size-4" /> {saveMutation.isPending ? "Saving…" : editing ? "Save changes" : "Add offer"}</Button>
+        <Button type="button" variant="outline" onClick={() => { setAdding(false); setEditing(null); }} className="rounded-full border-[#cfe0d6] text-[#53635d]">Cancel</Button>
+      </div>
+    </div>}
+    {offersQuery.isLoading
+      ? <p className="mt-5 text-sm text-[#66736f]">Loading offers…</p>
+      : offers.length === 0
+        ? <div className="mt-5 rounded-3xl border border-dashed border-[#cfe0d6] bg-white p-8 text-center text-sm text-[#66736f]">No admin offers yet. Load the current default offers to start from today's catalog, or add your own. Until then sellers keep receiving the built-in default catalog.</div>
+        : <div className="mt-5 overflow-hidden rounded-3xl border border-[#dfe7e2] bg-white shadow-sm">
+            {offers.map(offer => <div key={offer.id} className="flex flex-wrap items-center gap-3 border-b border-[#eef3f0] px-5 py-3.5 last:border-b-0">
+              <span className={`rounded-full px-2.5 py-1 text-[11px] font-bold uppercase ${offer.type === "data" ? "bg-[#eaf6ee] text-[#0b7a52]" : offer.type === "minutes" ? "bg-[#fff7df] text-[#80651f]" : "bg-[#eef4ef] text-[#31524a]"}`}>{offer.type}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-bold">{offer.name}</p>
+                <p className="truncate text-xs text-[#8a9892]">{offer.ussdCode}{offer.isTunukiwa ? " · Tunukiwa" : ""}</p>
+              </div>
+              <p className="text-sm font-bold">KES {offer.priceKes.toLocaleString()}{offer.safPriceKes ? <span className="ml-1 text-xs font-semibold text-[#8a9892]">/ {offer.safPriceKes}</span> : null}</p>
+              <button type="button" disabled={publishMutation.isPending}
+                onClick={() => publishMutation.mutate({ id: offer.id, published: !offer.published })}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${offer.published ? "bg-[#087e58] text-white" : "border border-[#cfe0d6] bg-white text-[#53635d] hover:bg-[#eef7f1]"}`}>
+                {offer.published ? "Published" : "Publish"}
+              </button>
+              <button type="button" onClick={() => startEdit(offer)} className="rounded-full border border-[#cfe0d6] px-3.5 py-1.5 text-xs font-bold text-[#0d6b5d] hover:bg-[#eef7f1]">Edit</button>
+              <button type="button" aria-label={`Delete ${offer.name}`} disabled={deleteMutation.isPending}
+                onClick={() => { if (window.confirm(`Delete "${offer.name}"? Sellers who already inserted it keep their copy.`)) deleteMutation.mutate({ id: offer.id }); }}
+                className="grid size-8 place-items-center rounded-full border border-[#e3c7bf] text-[#9b503d] hover:bg-[#fff7f4]"><Trash2 className="size-3.5" /></button>
+            </div>)}
+          </div>}
+  </section>;
+}
+
 export default function AdminSellers() {
   const auth = useAuth();
   const isAdmin = auth.user?.role === "admin";
@@ -242,6 +361,7 @@ export default function AdminSellers() {
       </div>
     </div>
 
+    <AdminOffersManager />
     <SupportInbox />
     <section className="mt-8">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">

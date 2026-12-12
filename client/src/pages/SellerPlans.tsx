@@ -264,7 +264,7 @@ export default function SellerPlans() {
     {confirmDefault && <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={() => setConfirmDefault(false)}>
       <div onClick={event => event.stopPropagation()} className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
         <h2 className="text-xl font-bold">Insert Default Catalog &amp; Signatures</h2>
-        <p className="mt-3 text-sm text-[#53635d]">This adds the default Bingwa catalog (30 offers) and its verified USSD signatures (17) to your shop. Existing offers are not deleted: offers already in your catalog are updated in place, and running this again adds nothing new. One default offer (1000SMS - 7Days) has a malformed USSD code and will be reported instead of imported.</p>
+        <p className="mt-3 text-sm text-[#53635d]">This adds the offers published by the Bingwa admin, with their verified USSD signatures, to your shop. Existing offers are not deleted: offers already in your catalog are updated in place, and running this again adds nothing new.</p>
         <div className="mt-5 flex gap-2">
           <Button type="button" disabled={insertDefaultMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => insertDefaultMutation.mutate()}>Insert default catalog</Button>
           <Button type="button" variant="outline" className="rounded-full" onClick={() => setConfirmDefault(false)}>Cancel</Button>

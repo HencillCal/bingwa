@@ -32,7 +32,7 @@ const requireSeller = t.middleware(async opts => {
   const { ctx, next } = opts;
 
   if (!ctx.user || (ctx.user.role !== "seller" && ctx.user.role !== "admin")) {
-    throw new TRPCError({ code: "FORBIDDEN", message: "An approved seller account is required." });
+    throw new TRPCError({ code: "FORBIDDEN", message: "A seller account is required." });
   }
 
   const membership = await getActiveSellerMembership(ctx.user.id);

@@ -297,3 +297,10 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Callback failures redirect to /login with a friendly message instead of raw JSON.
 - [x] googleAuth tests 11/11, including a regression test pinning the cookie maxAge.
 - [ ] Osijo confirms a real Google sign-in round-trip lands on the seller dashboard.
+
+## Phase 35 — Instant seller access (2026-12-12)
+
+- [x] "Seller access required" gate removed for joiners: plain accounts (incl. Google sign-ins) are provisioned instantly with seller role, draft shop and active membership via db.ensureSellerAccess, wired into auth.me and Google sign-in.
+- [x] Admin-suspended sellers are not resurrected; payment gating (subscription/tokens for automation) unchanged.
+- [x] Typecheck clean; googleAuth + seller.authorization tests 17/17.
+- [ ] Osijo refreshes the dashboard and confirms he lands inside his shop.

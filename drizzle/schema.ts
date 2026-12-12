@@ -8,6 +8,7 @@ export const users = mysqlTable("users", {
   email: varchar("email", { length: 320 }),
   passwordHash: varchar("passwordHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
+  emailVerifiedAt: timestamp("emailVerifiedAt"),
   role: mysqlEnum("role", ["user", "seller", "admin"]).default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -341,7 +342,7 @@ export const deviceLinks = mysqlTable("deviceLinks", {
 export const accountVerificationCodes = mysqlTable("accountVerificationCodes", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId").notNull(),
-  purpose: mysqlEnum("purpose", ["device_security"]).default("device_security").notNull(),
+  purpose: mysqlEnum("purpose", ["device_security", "email_signup"]).default("device_security").notNull(),
   codeHash: varchar("codeHash", { length: 128 }).notNull(),
   attempts: int("attempts").default(0).notNull(),
   expiresAt: timestamp("expiresAt").notNull(),

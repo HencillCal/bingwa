@@ -5,6 +5,7 @@ export type EmailMessage = {
   to: string;
   subject: string;
   text: string;
+  html?: string;
 };
 
 function smtpConfig() {
@@ -31,15 +32,31 @@ function envelopeAddress(value: string) {
 }
 
 export function buildEmailMessage(message: EmailMessage, from: string) {
-  const body = message.text.replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
-  return [
+  const headers = [
     `From: ${from}`,
     `To: ${message.to}`,
     `Subject: ${message.subject.replace(/[\r\n]+/g, " ")}`,
     "MIME-Version: 1.0",
+  ];
+  const textBody = message.text.replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
+  if (!message.html) {
+    return [...headers, "Content-Type: text/plain; charset=utf-8", "", textBody, ".", ""].join("\r\n");
+  }
+  const boundary = "bingwa-mail-boundary";
+  const htmlBody = message.html.replace(/\r?\n/g, "\r\n").replace(/^\./gm, "..");
+  return [
+    ...headers,
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
     "Content-Type: text/plain; charset=utf-8",
     "",
-    body,
+    textBody,
+    `--${boundary}`,
+    "Content-Type: text/html; charset=utf-8",
+    "",
+    htmlBody,
+    `--${boundary}--`,
     ".",
     "",
   ].join("\r\n");

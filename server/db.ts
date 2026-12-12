@@ -35,6 +35,8 @@ import { appendTokenLedgerEntry, getTokenAvailability, getWalletStatementWithDb,
 import { hashPassword, verifyPassword } from "./auth/password";
 import { decryptDeviceToken, encryptDeviceToken, hashPasskeyChallenge, hashVerificationCode, verificationCodeMatches } from "./deviceSecurity";
 import { emailCodesConfigured, sendEmail } from "./mailer";
+
+export { emailCodesConfigured };
 import { validatePasskeyPublicKey, verifyPasskeyAssertion, verifyPasskeyClientData } from "./passkey";
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -5018,6 +5020,97 @@ export async function deviceSecurityStatus(userId: number) {
 
 export async function deviceRevokeRequirement(userId: number) {
   return deviceSecurityStatus(userId);
+}
+
+/** Kit-style verification email (Email Verification Hencill Style): dark
+ * card, big spaced code, expiry note. Text part always included. */
+export function verificationEmailHtml(code: string, purposeLabel: string) {
+  const spaced = code.split("").join(" ");
+  return `<!doctype html><html><body style="margin:0;padding:24px;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif">
+  <div style="max-width:480px;margin:0 auto;background:#10181f;border-radius:20px;padding:32px 28px;color:#ffffff">
+    <p style="margin:0;font-size:13px;letter-spacing:2px;color:#7ee2b8;font-weight:bold">BINGWA</p>
+    <h1 style="margin:14px 0 8px;font-size:22px">${purposeLabel}</h1>
+    <p style="margin:0;font-size:14px;line-height:1.6;color:#c8d4dc">Enter this code to verify your email address. It expires in 10 minutes.</p>
+    <div style="margin:24px 0;background:#1b2833;border:1px solid #2b3d4b;border-radius:14px;padding:18px;text-align:center">
+      <span style="font-size:34px;font-weight:bold;letter-spacing:6px;color:#ffffff">${spaced}</span>
+    </div>
+    <p style="margin:0;font-size:12px;line-height:1.6;color:#8fa3b0">If you did not request this code, ignore this email. Never share the code with anyone.</p>
+  </div></body></html>`;
+}
+
+/**
+ * Email verification (Phase 37, from Osijo's Email Verification Hencill
+ * Style kit): 6-digit code, hashed at rest, 10-minute expiry, one request
+ * per minute, five attempts — the same protections as device-security
+ * codes, purpose "email_signup".
+ */
+export async function requestEmailVerificationCode(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const rows = await db.select({ email: users.email, emailVerifiedAt: users.emailVerifiedAt })
+    .from(users).where(eq(users.id, userId)).limit(1);
+  const email = rows[0]?.email?.trim();
+  if (!email) throw new Error("Add an email address to your account first.");
+  if (rows[0]?.emailVerifiedAt) return { alreadyVerified: true as const };
+  if (!emailCodesConfigured()) throw new Error("Email verification is not set up yet.");
+  const recent = await db.select().from(accountVerificationCodes)
+    .where(and(eq(accountVerificationCodes.userId, userId), eq(accountVerificationCodes.purpose, "email_signup")))
+    .orderBy(desc(accountVerificationCodes.createdAt)).limit(1);
+  if (recent[0] && Date.now() - new Date(recent[0].createdAt).getTime() < 60_000) {
+    throw new Error("Wait one minute before requesting another code.");
+  }
+  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  const expiresAt = new Date(Date.now() + 10 * 60_000);
+  const inserted = await db.insert(accountVerificationCodes).values({
+    userId,
+    purpose: "email_signup",
+    codeHash: hashVerificationCode(userId, code),
+    expiresAt,
+  });
+  try {
+    await sendEmail({
+      to: email,
+      subject: "Verify your Bingwa email",
+      text: `Your Bingwa verification code is ${code}. It expires in 10 minutes.\n\nEnter it on Bingwa to verify your email address. If you did not request it, ignore this email.`,
+      html: verificationEmailHtml(code, "Verify your email"),
+    });
+  } catch (error) {
+    await db.update(accountVerificationCodes)
+      .set({ consumedAt: new Date() })
+      .where(eq(accountVerificationCodes.id, Number(inserted[0].insertId)));
+    throw error;
+  }
+  const [name, domain] = email.split("@");
+  return { sentTo: `${name.slice(0, 2)}***@${domain}`, expiresAt };
+}
+
+export async function verifyEmailVerificationCode(userId: number, codeInput: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const code = codeInput.trim();
+  const rows = await db.select().from(accountVerificationCodes)
+    .where(and(eq(accountVerificationCodes.userId, userId), eq(accountVerificationCodes.purpose, "email_signup")))
+    .orderBy(desc(accountVerificationCodes.createdAt)).limit(1);
+  const row = rows[0];
+  if (!row || row.consumedAt || new Date(row.expiresAt).getTime() <= Date.now() || row.attempts >= 5) {
+    throw new Error("That code has expired. Request a new code.");
+  }
+  if (!verificationCodeMatches(userId, code, row.codeHash)) {
+    await db.update(accountVerificationCodes).set({ attempts: row.attempts + 1 }).where(eq(accountVerificationCodes.id, row.id));
+    throw new Error("That code is incorrect. Check the email and try again.");
+  }
+  await db.update(accountVerificationCodes).set({ consumedAt: new Date() }).where(eq(accountVerificationCodes.id, row.id));
+  const verifiedAt = new Date();
+  await db.update(users).set({ emailVerifiedAt: verifiedAt }).where(eq(users.id, userId));
+  return { verified: true as const, emailVerifiedAt: verifiedAt };
+}
+
+/** Google already verified the address; record that on the account. */
+export async function markEmailVerified(userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(users).set({ emailVerifiedAt: new Date() })
+    .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)));
 }
 
 export async function requestDeviceSecurityEmailCode(userId: number) {

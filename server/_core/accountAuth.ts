@@ -104,6 +104,9 @@ export function registerAccountAuthRoutes(app: Express) {
         notificationPhone,
       });
       await startSession(req, res, openId, displayName);
+      // Phase 37: email the verification code right away. Best effort —
+      // the dashboard banner can resend, and signup must not fail on mail.
+      void db.requestEmailVerificationCode(account.userId).catch(() => undefined);
       return res.status(201).json({ ok: true, ...account });
     } catch (error) {
       if (error instanceof db.AccountConflictError) {

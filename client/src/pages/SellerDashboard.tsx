@@ -63,6 +63,8 @@ export default function SellerDashboard() {
     subtitle={storefront?.name ? `${storefront.name} — everything about your shop, one page per task.` : "Everything about your shop is split into pages — open a card to manage just that part."}
     actions={storefront && <a href={`/store/${storefront.slug}`} className="inline-flex items-center gap-2 rounded-full bg-[#15803d] px-5 py-3 text-sm font-bold text-white hover:bg-[#166534]"><ExternalLink className="size-4" /> View customer shop</a>}
   >
+    {auth.user && !auth.user.emailVerifiedAt && auth.user.emailCodesConfigured && <VerifyEmailBanner email={auth.user.email} />}
+
     <section className="grid gap-4 sm:grid-cols-3">
       <Metric icon={<Package className="size-4" />} label="Packages" value={String(catalogue.length)} />
       <Metric icon={<Store className="size-4" />} label="Orders" value={String(summaryQuery.data?.orderCount ?? 0)} />
@@ -283,4 +285,71 @@ export default function SellerDashboard() {
     </section>
 
   </SellerShell>;
+}
+
+
+/** Phase 37 — email verification banner (kit-style 6-digit code). */
+function VerifyEmailBanner({ email }: { email: string | null }) {
+  const utils = trpc.useUtils();
+  const [code, setCode] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const requestMutation = trpc.auth.requestEmailVerification.useMutation({
+    onSuccess: result => setSentTo(("sentTo" in result ? result.sentTo : email) ?? "your email"),
+  });
+  const verifyMutation = trpc.auth.verifyEmail.useMutation({
+    onSuccess: () => utils.auth.me.invalidate(),
+  });
+  return (
+    <section className="mb-4 rounded-3xl border border-[#bfe8ca] bg-[#f2fbf5] p-6 shadow-sm">
+      <p className="text-lg font-bold">Verify your email</p>
+      <p className="mt-1 text-sm text-[#66736f]">
+        {sentTo
+          ? `We sent a 6-digit code to ${sentTo}. Enter it here — it expires in 10 minutes.`
+          : `Confirm ${email || "your email address"} is really yours. We will email you a 6-digit code.`}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {!sentTo && (
+          <button
+            type="button"
+            disabled={requestMutation.isPending}
+            onClick={() => requestMutation.mutate()}
+            className="inline-flex items-center gap-2 rounded-full bg-[#087e58] px-4 py-2 text-sm font-bold text-white hover:bg-[#065f43] disabled:opacity-60"
+          >
+            {requestMutation.isPending ? "Sending code..." : "Email me a code"}
+          </button>
+        )}
+        {sentTo && (
+          <>
+            <input
+              value={code}
+              onChange={event => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              inputMode="numeric"
+              placeholder="123456"
+              aria-label="6-digit verification code"
+              className="h-11 w-36 rounded-xl border border-[#b9d6c4] bg-white px-3 text-center text-lg font-bold tracking-[0.3em] outline-none focus:border-[#087e58]"
+            />
+            <button
+              type="button"
+              disabled={code.length !== 6 || verifyMutation.isPending}
+              onClick={() => verifyMutation.mutate({ code })}
+              className="inline-flex items-center gap-2 rounded-full bg-[#087e58] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#065f43] disabled:opacity-60"
+            >
+              {verifyMutation.isPending ? "Verifying..." : "Verify email"}
+            </button>
+            <button
+              type="button"
+              disabled={requestMutation.isPending}
+              onClick={() => requestMutation.mutate()}
+              className="inline-flex items-center gap-2 rounded-full border border-[#b9d6c4] px-4 py-2.5 text-sm font-bold text-[#0d6b5d] hover:bg-[#eef7f1] disabled:opacity-60"
+            >
+              Resend code
+            </button>
+          </>
+        )}
+      </div>
+      {(requestMutation.error || verifyMutation.error) && (
+        <p className="mt-3 text-sm text-[#b14e38]">{(requestMutation.error || verifyMutation.error)?.message}</p>
+      )}
+    </section>
+  );
 }

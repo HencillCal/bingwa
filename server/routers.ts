@@ -77,6 +77,7 @@ export const appRouter = router({
   publicV1: router({
     storefront: router({
       catalogue: publicProcedure.input(storefrontSlugInput).query(({ input }) => db.listPublicCatalogueBySlug(input.slug)),
+      info: publicProcedure.input(storefrontSlugInput).query(({ input }) => db.getPublicStorefrontInfo(input.slug)),
       cards: publicProcedure.input(storefrontSlugInput).query(({ input }) => db.listPublicStorefrontCards(input.slug)),
     }),
     orders: router({

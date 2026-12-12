@@ -9,7 +9,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class DeviceApi(context: Context) {
+class DeviceApi(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("bingwa_executor", Context.MODE_PRIVATE)
     private val client = OkHttpClient.Builder()
@@ -19,19 +19,33 @@ class DeviceApi(context: Context) {
 
     private val platformUrl = BuildConfig.PLATFORM_URL.trim().trimEnd('/')
 
-    /** The platform address compiled into the build, unless a developer overrode it on this phone. */
+    /**
+     * Phase 46 — the platform address can only ever be one of Bingwa's
+     * own HTTPS hosts. A changed address used to send the pairing token
+     * to whatever server was typed in; now anything else is refused and
+     * the compiled-in address wins.
+     */
     var baseUrl: String
-        get() = (prefs.getString(KEY_BASE_URL, "") ?: "").ifBlank { platformUrl }
-        set(value) = prefs.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
+        get() {
+            val stored = (prefs.getString(KEY_BASE_URL, "") ?: "").trim().trimEnd('/')
+            return if (isAllowedPlatformUrl(stored)) stored else platformUrl
+        }
+        set(value) {
+            val cleaned = value.trim().trimEnd('/')
+            if (isAllowedPlatformUrl(cleaned)) {
+                prefs.edit().putString(KEY_BASE_URL, cleaned).apply()
+            }
+        }
 
+    /** Pairing token, encrypted at rest (Android KeyStore, AES-GCM). */
     var token: String
-        get() = prefs.getString(KEY_TOKEN, "") ?: ""
-        set(value) = prefs.edit().putString(KEY_TOKEN, value.trim()).apply()
+        get() = SecureTokenStore.read(context)
+        set(value) = SecureTokenStore.write(context, value.trim())
 
     val isConfigured: Boolean get() = baseUrl.isNotBlank() && token.isNotBlank()
 
     fun clearCredentials() {
-        prefs.edit().remove(KEY_TOKEN).apply()
+        SecureTokenStore.clear(context)
     }
 
     fun nextJob(): NextJobResponse {
@@ -293,6 +307,11 @@ class DeviceApi(context: Context) {
 
     /** Streams the published APK to [target]; returns the number of bytes written. */
     fun downloadApk(url: String, target: java.io.File, onBytes: (Int) -> Unit): Long {
+        // Phase 46 — updates only ever come from Bingwa's own HTTPS
+        // hosts, never from an arbitrary URL the server response named.
+        if (!isAllowedPlatformUrl(url)) {
+            throw DeviceApiException("The update address is not a Bingwa address, so it was refused.")
+        }
         val request = Request.Builder().url(url).get().build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw DeviceApiException("Update download failed with HTTP ${response.code}.")
@@ -317,8 +336,15 @@ class DeviceApi(context: Context) {
     }
 
     companion object {
+        val ALLOWED_HOSTS = setOf("bingwa.hencill.com", "bingwa.jinwiiltech.co.uk")
+
+        fun isAllowedPlatformUrl(url: String): Boolean {
+            val parsed = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return false
+            return parsed.scheme?.lowercase() == "https" &&
+                (parsed.host?.lowercase() in ALLOWED_HOSTS)
+        }
+
         private const val KEY_BASE_URL = "base_url"
-        private const val KEY_TOKEN = "device_token"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

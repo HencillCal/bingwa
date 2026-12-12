@@ -1,8 +1,11 @@
 import type { CookieOptions, Request } from "express";
 
 export function getSessionCookieOptions(_req: Request): CookieOptions {
-  // Preview is public HTTPS in a cross-site frame even when the upstream request is HTTP.
-  return { httpOnly: true, path: "/", sameSite: "none", secure: true };
+  // Phase 46 — SameSite=Lax (was None): the session cookie no longer
+  // rides along on cross-site POSTs, which kills classic CSRF. Top-level
+  // navigations (Google sign-in return, shop links) still carry it, and
+  // the executor WebView is same-origin.
+  return { httpOnly: true, path: "/", sameSite: "lax", secure: true };
 }
 
 /**

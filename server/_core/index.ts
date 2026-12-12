@@ -8,6 +8,7 @@ import { registerOAuthRoutes } from "./oauth";
 import { registerGoogleAuthRoutes } from "./googleAuth";
 import { registerDevLoginRoutes } from "./devLogin";
 import { registerAccountAuthRoutes } from "./accountAuth";
+import { originCheck, rateLimit, securityHeaders } from "./security";
 import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
@@ -20,9 +21,19 @@ import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
 async function startServer() {
   const app = express();
   const server = createServer(app);
-  // Configure body parser with larger size limit for file uploads
-  app.use(express.json({ limit: "50mb" }));
-  app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  // Phase 46 — strong security: no framework fingerprint, real client
+  // IP behind nginx/Cloudflare, security headers, CSRF origin check,
+  // rate limits, and small body limits (was 50mb — a memory-exhaustion
+  // invitation; the largest real payload, contacts sync, is far below
+  // 2mb).
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use(securityHeaders);
+  app.use(originCheck);
+  app.use("/api/auth", rateLimit({ windowMs: 15 * 60_000, max: 60, scope: "auth" }));
+  app.use("/api", rateLimit({ windowMs: 60_000, max: 600, scope: "api" }));
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ limit: "100kb", extended: true }));
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
   // The executor's "Check update" reads the build the operator publishes for this server.
   app.get("/api/executor/version", (req, res) => {

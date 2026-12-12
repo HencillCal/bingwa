@@ -1,4 +1,4 @@
-import { COOKIE_NAME, ONE_YEAR_MS, OAUTH_STATE_COOKIE, decodeOAuthState, encodeOAuthState } from "@shared/const";
+import { COOKIE_NAME, SESSION_MS, OAUTH_STATE_COOKIE, decodeOAuthState, encodeOAuthState } from "@shared/const";
 import { parse as parseCookieHeader } from "cookie";
 import type { Express, Request, Response } from "express";
 import * as db from "../db";
@@ -199,10 +199,10 @@ export async function handleGoogleCallback(req: Request, res: Response, deps: Go
     const account = await resolveGoogleUser(deps, profile);
     const sessionToken = await deps.createSessionToken(account.openId, {
       name: account.name ?? "",
-      expiresInMs: ONE_YEAR_MS,
+      expiresInMs: SESSION_MS,
     });
     const cookieOptions = getSessionCookieOptions(req);
-    res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
+    res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: SESSION_MS });
     res.redirect(302, "/seller/dashboard");
   } catch (error) {
     console.error("[GoogleAuth] Callback failed", error instanceof Error ? error.message : "unknown error");

@@ -1,4 +1,4 @@
-import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
+import { COOKIE_NAME, SESSION_MS } from "@shared/const";
 import {
   normalizeEmail,
   normalizeKenyanPhone,
@@ -16,6 +16,7 @@ import type { Express, Request, Response } from "express";
 import * as db from "../db";
 import { hashPassword, verifyPassword } from "../auth/password";
 import { getRequestSessionCookieOptions } from "./cookies";
+import { clientIp } from "./security";
 import { sdk } from "./sdk";
 
 const ATTEMPT_WINDOW_MS = 15 * 60_000;
@@ -23,7 +24,9 @@ const MAX_ATTEMPTS = 10;
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
 function attemptKey(req: Request, scope: string) {
-  return `${scope}:${req.socket.remoteAddress ?? "unknown"}`;
+  // Phase 46 — key by the real client IP. Behind nginx every request
+  // used to share one bucket, so 10 failed logins locked out everyone.
+  return `${scope}:${clientIp(req)}`;
 }
 
 function isThrottled(key: string) {
@@ -52,9 +55,9 @@ function recordAttempt(key: string) {
 async function startSession(req: Request, res: Response, openId: string, name: string | null) {
   const sessionToken = await sdk.createSessionToken(openId, {
     name: name ?? "",
-    expiresInMs: ONE_YEAR_MS,
+    expiresInMs: SESSION_MS,
   });
-  res.cookie(COOKIE_NAME, sessionToken, { ...getRequestSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
+  res.cookie(COOKIE_NAME, sessionToken, { ...getRequestSessionCookieOptions(req), maxAge: SESSION_MS });
 }
 
 function fieldErrors(fields: Record<string, string | null>) {

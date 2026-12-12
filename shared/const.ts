@@ -1,5 +1,8 @@
 export const COOKIE_NAME = "webdev_app_session";
 export const ONE_YEAR_MS = 1000 * 60 * 60 * 24 * 365;
+// Phase 46 — sessions last 90 days, not a year: a stolen cookie dies
+// sooner, and sellers sign in again a few times a year.
+export const SESSION_MS = 1000 * 60 * 60 * 24 * 90;
 export const AXIOS_TIMEOUT_MS = 30_000;
 export const UNAUTHED_ERR_MSG = 'Please login (10001)';
 export const NOT_ADMIN_ERR_MSG = 'You do not have required permission (10002)';

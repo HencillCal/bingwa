@@ -326,3 +326,11 @@ Advance only after the current phase is completed and the user explicitly says `
 
 - [x] Five outcome templates + switches in Advanced Setup (Failed, Unavailable, Disabled, Already recommended, Auto-scheduled), defaults off, once-per-target, real triggers only. Migration 0031.
 - [x] Tests: stored-settings + settings 48/48; typecheck + client build clean.
+
+## Phase 48 — Encrypted Backup & Restore (2026-12-13)
+
+- [x] Advanced Setup → Backup & restore: pick Plans/Settings/Customers/Schedules, password (min 8, confirmed), browser-side AES-GCM + PBKDF2-SHA256 (210k) `.bingwa-backup` download; server never sees the password.
+- [x] Restore decrypts in browser (wrong password = clean error), summary + confirm, then strict server validation in shared/backup.ts (caps 1000 plans / 5000 customers / 1000 schedules, ids stripped, token/balance/subscription/order/payment fields rejected whole — never exported or restored).
+- [x] Upserts: plans by name+category, customers by phone, settings via validateSellerSettingsInput, schedules inserted only for existing plans/future times/non-blacklisted/non-duplicates, skipped counted; no SMS sent on restore.
+- [x] Fixed seller.settings.update strict input missing the Phase 47 message fields.
+- [x] Tests: shared/backup 11/11 + stored-settings re-run; typecheck + client build clean. Not deployed yet; DB write paths not run against live MySQL.

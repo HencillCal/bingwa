@@ -62,11 +62,14 @@ export function smsTemplateByKey(key: string | null | undefined): SmsTemplate | 
  */
 export function renderSmsTemplate(
   template: string,
-  variables: { shopName?: string | null; bundle?: string | null },
+  variables: { shopName?: string | null; bundle?: string | null; amount?: string | number | null; phone?: string | null; date?: string | null },
 ): string {
   return template
     .replaceAll("{shopName}", variables.shopName?.trim() ?? "")
-    .replaceAll("{bundle}", variables.bundle?.trim() ?? "");
+    .replaceAll("{bundle}", variables.bundle?.trim() ?? "")
+    .replaceAll("{amount}", variables.amount == null ? "" : String(variables.amount))
+    .replaceAll("{phone}", variables.phone?.trim() ?? "")
+    .replaceAll("{date}", variables.date?.trim() ?? "");
 }
 
 // GSM 03.38 default alphabet, extension-table characters, and the Latin

@@ -321,3 +321,8 @@ Advance only after the current phase is completed and the user explicitly says `
 
 - [x] Existing accounts without a shop (incl. owner/admin Google account) are provisioned automatically; requireSeller self-heals instead of locking out. Suspended memberships stay blocked.
 - [ ] Osijo refreshes the dashboard and confirms it loads.
+
+## Phase 47 — Customer outcome messages (2026-12-13)
+
+- [x] Five outcome templates + switches in Advanced Setup (Failed, Unavailable, Disabled, Already recommended, Auto-scheduled), defaults off, once-per-target, real triggers only. Migration 0031.
+- [x] Tests: stored-settings + settings 48/48; typecheck + client build clean.

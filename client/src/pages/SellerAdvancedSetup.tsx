@@ -26,7 +26,30 @@ type FormState = {
   welcomeSms: boolean;
   welcomeSmsText: string;
   globalAutoConfirmationSms: boolean;
+  failedSms: boolean;
+  failedSmsText: string;
+  unavailableSms: boolean;
+  unavailableSmsText: string;
+  disabledSms: boolean;
+  disabledSmsText: string;
+  alreadyRecommendedSms: boolean;
+  alreadyRecommendedSmsText: string;
+  autoScheduledSms: boolean;
+  autoScheduledSmsText: string;
 };
+
+const OUTCOME_MESSAGES: Array<{
+  toggle: "failedSms" | "unavailableSms" | "disabledSms" | "alreadyRecommendedSms" | "autoScheduledSms";
+  text: "failedSmsText" | "unavailableSmsText" | "disabledSmsText" | "alreadyRecommendedSmsText" | "autoScheduledSmsText";
+  title: string;
+  hint: string;
+}> = [
+  { toggle: "failedSms", text: "failedSmsText", title: "Failed", hint: "Sent once per order when delivery finally fails and no retry is left." },
+  { toggle: "unavailableSms", text: "unavailableSmsText", title: "Unavailable offer", hint: "Sent when a till payment arrives that matches no waiting order or package amount." },
+  { toggle: "disabledSms", text: "disabledSmsText", title: "Plan / system disabled", hint: "Sent when a scheduled package is no longer available, or till processing is switched off." },
+  { toggle: "alreadyRecommendedSms", text: "alreadyRecommendedSmsText", title: "Already recommended", hint: "Sent instead of Failed when the phone reports the bundle is already active on the customer's number today." },
+  { toggle: "autoScheduledSms", text: "autoScheduledSmsText", title: "Auto-scheduled", hint: "Sent when a sale is scheduled for a customer, with the date it will run." },
+];
 
 const SPEED_LABELS: Record<SpeedMode, string> = {
   SLOW: "Slow — checks for paid orders every 30 seconds",
@@ -111,6 +134,16 @@ export default function SellerAdvancedSetup() {
         welcomeSms: data.welcomeSms,
         welcomeSmsText: data.welcomeSmsText,
         globalAutoConfirmationSms: data.globalAutoConfirmationSms,
+        failedSms: data.failedSms,
+        failedSmsText: data.failedSmsText,
+        unavailableSms: data.unavailableSms,
+        unavailableSmsText: data.unavailableSmsText,
+        disabledSms: data.disabledSms,
+        disabledSmsText: data.disabledSmsText,
+        alreadyRecommendedSms: data.alreadyRecommendedSms,
+        alreadyRecommendedSmsText: data.alreadyRecommendedSmsText,
+        autoScheduledSms: data.autoScheduledSms,
+        autoScheduledSmsText: data.autoScheduledSmsText,
       });
     }
   }, [settingsQuery.data, form]);
@@ -263,6 +296,31 @@ export default function SellerAdvancedSetup() {
                 checked={form.globalAutoConfirmationSms}
                 onChange={checked => set("globalAutoConfirmationSms", checked)}
               />
+            </div>
+
+            <h2 className="mt-6 text-lg font-bold">Customer messages</h2>
+            <p className="mt-1 text-sm leading-6 text-[#66736f]">One message per outcome, sent once, only while its switch is on. Placeholders: {"{bundle}"} {"{amount}"} {"{phone}"} {"{date}"} {"{shopName}"}. Completed uses the confirmation switch above.</p>
+            <div className="mt-4 grid gap-2">
+              {OUTCOME_MESSAGES.map(outcome => (
+                <div key={outcome.toggle} className="grid gap-2">
+                  <ToggleRow
+                    title={outcome.title}
+                    hint={outcome.hint}
+                    checked={form[outcome.toggle]}
+                    onChange={checked => set(outcome.toggle, checked)}
+                  />
+                  <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                    {outcome.title} message
+                    <textarea
+                      value={form[outcome.text]}
+                      onChange={event => set(outcome.text, event.target.value)}
+                      rows={2}
+                      maxLength={500}
+                      className="rounded-xl border border-[#d7e3dc] px-3 py-2 font-normal outline-none focus:border-[#087e58]"
+                    />
+                  </label>
+                </div>
+              ))}
             </div>
 
             <h2 className="mt-6 text-lg font-bold">Cloud</h2>

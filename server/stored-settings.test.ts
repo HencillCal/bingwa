@@ -13,6 +13,7 @@ import {
   markOrderDeliveredWithDb,
   queueAutoSmsWithDb,
   queueOrderConfirmationSmsWithDb,
+  queueOutcomeSmsWithDb,
   queueWelcomeSmsWithDb,
   recordCustomerPurchaseWithDb,
   reportDeviceJobWithDb,
@@ -1007,5 +1008,36 @@ describe("cloud sync gate (Phase 18)", () => {
     expect(reported).toEqual({ success: true });
     const link = (db._tables.get(deviceLinks) as Row[])[0];
     expect(JSON.parse(link.permissionState).accessibility).toBe(true);
+  });
+});
+
+
+describe("customer outcome messages (Phase 47)", () => {
+  it("defaults off: nothing queued until the seller enables an outcome", async () => {
+    const db = createFakeDb(baseSeed());
+    const result = await queueOutcomeSmsWithDb(db, 1, "FAILED", "order:9", "+254712345678", { bundle: "1GB Daily", amount: 50 });
+    expect(result.queued).toBe(false);
+    expect(db._tables.get(sellerAutoSms) as Row[]).toHaveLength(0);
+  });
+
+  it("queues once per target with placeholders filled when enabled", async () => {
+    const db = createFakeDb(baseSeed());
+    await updateSellerSettingsWithDb(db, 1, {
+      failedSms: true,
+      failedSmsText: "Sorry, {bundle} for KES {amount} could not be sent to {phone}.",
+    });
+    const first = await queueOutcomeSmsWithDb(db, 1, "FAILED", "order:9", "+254712345678", { bundle: "1GB Daily", amount: 50 });
+    const second = await queueOutcomeSmsWithDb(db, 1, "FAILED", "order:9", "+254712345678", { bundle: "1GB Daily", amount: 50 });
+    expect(first.queued).toBe(true);
+    expect(second.queued).toBe(false);
+    const campaigns = db._tables.get(bulkSmsCampaigns) as Row[];
+    expect(campaigns).toHaveLength(1);
+    expect(campaigns[0].message).toBe("Sorry, 1GB Daily for KES 50 could not be sent to +254712345678.");
+    expect((db._tables.get(sellerAutoSms) as Row[])[0].kind).toBe("FAILED");
+  });
+
+  it("rejects over-long outcome templates", async () => {
+    const db = createFakeDb(baseSeed());
+    await expect(updateSellerSettingsWithDb(db, 1, { failedSmsText: "x".repeat(501) })).rejects.toThrow(/500/);
   });
 });

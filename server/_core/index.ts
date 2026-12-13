@@ -13,7 +13,7 @@ import { publicPlatformScript } from "./publicConfig";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, listOpenStorefrontSlugs, nextBulkSmsBatch, promoteDueScheduledSales, recordStkCallbackRaw, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
+import { applyDarajaCallback, applyDarajaC2bCallback, authenticateDeviceToken, claimNextDeviceJob, createPackageForStorefront, createPhase9DatabaseScheduler, getDeviceStatus, getSellerSettingsForStorefront, listCatalogueForStorefront, listOpenStorefrontSlugs, nextBulkSmsBatch, promoteDueScheduledSales, recordStkCallbackRaw, reportBulkSmsRecipient, reportDeviceAppVersion, reportDeviceJob, reportDevicePermissions, syncDeviceContacts, syncMpesaInbox, updateDeviceLinkLine, updateSellerSettingsForDevice } from "../db";
 import { buildRobotsTxt, buildSitemapXml } from "../seo";
 import { sellerPackageInput } from "../sellerValidation";
 import { parseDarajaCallback, parseDarajaC2bCallback } from "../daraja";
@@ -234,6 +234,34 @@ async function startServer() {
     } catch (error) {
       console.error("[Device] Contacts sync failed:", error instanceof Error ? error.message : "unknown error");
       return res.status(500).json({ error: "Contacts could not be synced." });
+    }
+  });
+  // Phase 49 — M-PESA inbox sync. The executor posts payment SMS it read
+  // from verified senders (live receiver + missed-messages scan). The
+  // pairing token scopes the write to the linked storefront; the server
+  // re-checks the verified-sender filter, dedupes by hash, and parses
+  // receipt/amount/phone. A synced SMS never marks an order paid.
+  app.post("/api/device/mpesa-inbox", async (req, res) => {
+    const auth = await deviceAuthorization(req.headers.authorization);
+    if (!auth) return res.status(401).json({ error: "Invalid device token." });
+    const body = req.body as { messages?: unknown };
+    if (!Array.isArray(body?.messages)) return res.status(400).json({ error: "messages must be an array of { sender, body, receivedAt }." });
+    const messages = (body.messages as unknown[]).slice(0, 200).map(item => {
+      const entry = (item ?? {}) as { sender?: unknown; body?: unknown; receivedAt?: unknown };
+      return {
+        sender: typeof entry.sender === "string" ? entry.sender.slice(0, 64) : "",
+        body: typeof entry.body === "string" ? entry.body.slice(0, 2000) : "",
+        receivedAt: typeof entry.receivedAt === "string" ? entry.receivedAt : "",
+      };
+    });
+    try {
+      const settings = await getSellerSettingsForStorefront(auth.storefront.id);
+      if (!settings.cloudSync) return res.status(403).json({ error: "Cloud sync is off for this shop — turn it on in Advanced Setup to sync M-PESA messages." });
+      if (!settings.mpesaInboxSync) return res.status(403).json({ error: "M-PESA inbox sync is off for this shop — turn it on in Advanced Setup." });
+      return res.status(200).json(await syncMpesaInbox(auth.link.id, messages));
+    } catch (error) {
+      console.error("[Device] M-PESA inbox sync failed:", error instanceof Error ? error.message : "unknown error");
+      return res.status(500).json({ error: "M-PESA messages could not be synced." });
     }
   });
   // Phase 14 — Bulk SMS. The executor polls for the next batch of a

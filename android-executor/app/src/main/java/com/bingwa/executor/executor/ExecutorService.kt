@@ -18,8 +18,10 @@ import com.bingwa.executor.api.DeviceApi
 import com.bingwa.executor.api.DeviceApiAuthException
 import com.bingwa.executor.api.DeviceApiException
 import com.bingwa.executor.api.SellerSettingsState
+import com.bingwa.executor.app.ExecutorLog
 import com.bingwa.executor.sim.SimLines
 import com.bingwa.executor.sms.BulkSmsSender
+import com.bingwa.executor.ussd.UssdAccessibilityService
 import com.bingwa.executor.ussd.UssdController
 import com.bingwa.executor.ussd.UssdResult
 import kotlinx.coroutines.CancellationException
@@ -121,12 +123,22 @@ class ExecutorService : Service() {
                     delay(pollIntervalMs())
                     continue
                 }
-                updateNotification(getString(R.string.executing_text, job.orderReference))
+                // Phase 49 — notify-on-processing off keeps the idle
+                // notification text while a job dials.
+                if (cachedSettings?.notifyOnProcessing != false) {
+                    updateNotification(getString(R.string.executing_text, job.orderReference))
+                }
                 // Phase 16 — Advanced Setup: wait out the seller's delay
                 // after payment, then dial with their USSD timeout instead
                 // of the old hard-coded 45 seconds.
                 val delayAfterPaymentMs = (cachedSettings?.delayAfterPaymentSeconds ?: 0).coerceIn(0, 300) * 1_000L
                 if (delayAfterPaymentMs > 0) delay(delayAfterPaymentMs)
+                // Phase 49 — retry delay: a retry job waits before
+                // re-dialling so the network settles.
+                if (job.retryNumber > 0) {
+                    val retryDelayMs = (cachedSettings?.retryDelaySeconds ?: 0).coerceIn(0, 120) * 1_000L
+                    if (retryDelayMs > 0) delay(retryDelayMs)
+                }
                 val timeoutMs = (cachedSettings?.ussdTimeoutSeconds ?: 40).coerceIn(10, 120) * 1_000L
                 val result = ussd.execute(job, timeoutMillis = timeoutMs)
                 val (status, receipt, message) = when (result) {
@@ -149,6 +161,19 @@ class ExecutorService : Service() {
                 }
                 api.report(job.attemptKey, status, message, receipt)
                 updateNotification("Order ${job.orderReference}: $status")
+                ExecutorLog.append(this, "Order ${job.orderReference}: $status")
+                // Phase 49 — failure alerts + vibration, both opt-in and
+                // gated by the phone-notifications switch.
+                if (status != "DELIVERED" && cachedSettings?.notifyOnFailed == true &&
+                    cachedSettings?.pushNotifications != false
+                ) {
+                    alertNotification(
+                        "Order ${job.orderReference} needs attention",
+                        if (status == "FAILED") "Delivery failed — open Bingwa to see why."
+                        else "The result could not be confirmed — check the order before re-sending.",
+                    )
+                }
+                if (cachedSettings?.hapticFeedback == true) vibrate()
                 // A delivered/failed job does not block bulk SMS: send one
                 // queued batch (20 recipients) before the next poll.
                 sendBulkSmsBatch()
@@ -196,6 +221,7 @@ class ExecutorService : Service() {
         settingsOverride?.let {
             cachedSettings = it
             settingsOverride = null
+            applyUssdSettings(it)
             return
         }
         runCatching { api.status() }.onSuccess { status ->
@@ -206,6 +232,46 @@ class ExecutorService : Service() {
             val fresh = status.settings ?: return@onSuccess
             if (!fresh.remoteControl && cachedSettings != null) return@onSuccess
             cachedSettings = fresh
+            applyUssdSettings(fresh)
+        }
+    }
+
+    /** Phase 49 — push USSD dialog settings into the accessibility service and prune the local log. */
+    private fun applyUssdSettings(settings: SellerSettingsState) {
+        UssdAccessibilityService.autoCloseDialogs = settings.autoCloseDialogs
+        UssdAccessibilityService.keyInputDelayMs = settings.keyInputDelayMs
+        ExecutorLog.prune(this, settings.autoDeleteDays)
+    }
+
+    private fun alertNotification(title: String, text: String) {
+        val channelId = "executor-alerts"
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(
+            NotificationChannel(channelId, "Bingwa alerts", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val openApp = PendingIntent.getActivity(
+            this, 1, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = Notification.Builder(this, channelId)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_sys_warning)
+            .setContentIntent(openApp)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(ALERT_NOTIFICATION_ID, notification)
+    }
+
+    private fun vibrate() {
+        runCatching {
+            val vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(android.os.VibrationEffect.createOneShot(200, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(200)
+            }
         }
     }
 
@@ -222,6 +288,8 @@ class ExecutorService : Service() {
                     checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
                 ),
             "readContacts" to (checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED),
+            "readSms" to (checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED),
+            "receiveSms" to (checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED),
             "batteryUnrestricted" to powerManager.isIgnoringBatteryOptimizations(packageName),
             "notifications" to notificationManager.areNotificationsEnabled(),
         )
@@ -294,6 +362,7 @@ class ExecutorService : Service() {
 
     companion object {
         private const val NOTIFICATION_ID = 1001
+        private const val ALERT_NOTIFICATION_ID = 1002
         private const val POLL_IDLE_MS = 15_000L
         private const val POLL_ERROR_MS = 30_000L
         private const val POLL_AUTH_MS = 60_000L

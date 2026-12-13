@@ -334,3 +334,12 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Upserts: plans by name+category, customers by phone, settings via validateSellerSettingsInput, schedules inserted only for existing plans/future times/non-blacklisted/non-duplicates, skipped counted; no SMS sent on restore.
 - [x] Fixed seller.settings.update strict input missing the Phase 47 message fields.
 - [x] Tests: shared/backup 11/11 + stored-settings re-run; typecheck + client build clean. Not deployed yet; DB write paths not run against live MySQL.
+
+## Phase 49 — M-PESA inbox + executor settings (2026-12-13)
+- [x] Executor M-PESA inbox: READ_SMS/RECEIVE_SMS, live receiver + missed-messages scan on launch, verified-senders filter (default MPESA,SAFARICOM,BINGWA-PAY,334; checked on phone and server), batch sync endpoint with dedupe, tested SMS parser (shared/mpesaInbox.ts). Migration 0032.
+- [x] M-PESA Messages page (search, Copy, Rerun, status chips) + nav + dashboard card. Rerun never marks an order paid from SMS text: links only to an already-verified payment by receipt code, otherwise flags a matching waiting order for manual review (idempotent, audited).
+- [x] OFFERS auto-reply (cached price list from server, organisation header, max 1/hour/sender, default off).
+- [x] USSD settings wired in executor: retry delay, key input delay, auto-close dialogs, notify on processing/failed, vibration. App settings: theme, home data range (dashboard), auto-delete retention, client-metrics thresholds (Customers badges), save clients to phone contacts, phone notifications, share/clear redacted logs.
+- [x] Eddy Pay token field: stored server-side, masked everywhere, excluded from backups, honestly "not connected" (no endpoint invented). Week start + signature learning number stored-only and labelled. Organization field on Profile.
+- [x] Executor bumped to 0.4.7 (code 24) in build.gradle.kts.
+- [ ] NOT verified: Kotlin not compiled here (APK build on VPS), no real-device SMS/OFFERS/theme run, DB paths not run against MySQL, migration 0032 not applied. Deploy handled separately.

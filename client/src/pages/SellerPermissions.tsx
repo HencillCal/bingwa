@@ -57,6 +57,18 @@ const PERMISSIONS: PermissionRow[] = [
     howToGrant: "On the phone: Bingwa app → Device screen → Allow contacts access.",
   },
   {
+    key: "readSms",
+    title: "Read SMS",
+    breaks: "Without it the phone cannot scan the inbox for missed M-PESA messages when the app opens.",
+    howToGrant: "On the phone: Bingwa app → Device screen → Permissions → READ_SMS, or Android Settings → Apps → Bingwa → Permissions → SMS.",
+  },
+  {
+    key: "receiveSms",
+    title: "Receive SMS",
+    breaks: "Without it new M-PESA messages and OFFERS texts are not seen as they arrive (the launch scan can still catch payment messages).",
+    howToGrant: "On the phone: Bingwa app → Device screen → Permissions → RECEIVE_SMS, or Android Settings → Apps → Bingwa → Permissions → SMS.",
+  },
+  {
     key: "batteryUnrestricted",
     title: "Unrestricted battery",
     breaks: "Without it Android may stop the executor in the background and paid orders wait until you open the app.",

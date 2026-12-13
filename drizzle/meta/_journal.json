@@ -225,6 +225,13 @@
       "when": 1797158683694,
       "tag": "0031_customer-outcome-messages",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "5",
+      "when": 1797166547813,
+      "tag": "0032_mpesa-inbox-executor-settings",
+      "breakpoints": true
     }
   ]
 }

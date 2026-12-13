@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { format } from "date-fns";
 import { ArrowRight, Coins, CreditCard, Download, ExternalLink, Headphones, Layers, Package, Play, QrCode, ReceiptText, ShieldCheck, Smartphone, Store, UserRound, X } from "lucide-react";
 import { Link } from "wouter";
@@ -17,6 +17,7 @@ const shortcuts = [
   { href: "/seller/devices", icon: Smartphone, title: "Executor phones", body: "Pair the phone that dials USSD codes and watch it connect." },
   { href: "/seller/shop", icon: Store, title: "Packages", body: "Packages, plan cards and what customers see on your public shop page." },
   { href: "/seller/qr", icon: QrCode, title: "Shop QR code", body: "Print or share a QR code that opens your shop for customers." },
+  { href: "/seller/mpesa-messages", icon: CreditCard, title: "M-PESA Messages", body: "Payment messages synced from your executor phone, with Rerun to re-check a payment." },
   { href: "/seller/profile", icon: UserRound, title: "Profile", body: "Your shop name, contact email, support phone and how customers reach you." },
   { href: "/seller/support", icon: Headphones, title: "Support & Help", body: "FAQs written from how Bingwa works, a setup guide that checks your shop, and WhatsApp support." },
 ];
@@ -44,6 +45,15 @@ export default function SellerDashboard() {
     try { localStorage.setItem("bingwa-setup-banner-dismissed", "1"); } catch { /* private mode — banner returns next visit */ }
   };
   const [overviewTimeFilter, setOverviewTimeFilter] = useState<TransactionTimeFilter>("LAST_7_DAYS");
+  // Phase 49 — Home data range (Advanced Setup) is the overview's
+  // starting range; the chips below still change it for this visit.
+  const settingsQuery = trpc.seller.settings.get.useQuery(undefined, { enabled: isSeller });
+  const homeRangeApplied = useRef(false);
+  useEffect(() => {
+    if (homeRangeApplied.current || !settingsQuery.data) return;
+    homeRangeApplied.current = true;
+    setOverviewTimeFilter(settingsQuery.data.homeDataRange);
+  }, [settingsQuery.data]);
   const overviewQuery = trpc.seller.dashboardOverview.useQuery({ timeFilter: overviewTimeFilter }, { enabled: isSeller });
   const executorQuery = trpc.seller.executor.status.useQuery(undefined, { enabled: isSeller });
 
@@ -176,7 +186,7 @@ export default function SellerDashboard() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-bold">Sales overview</h2>
         <div className="flex flex-wrap gap-2">
-          {(["TODAY", "YESTERDAY", "LAST_7_DAYS", "ALL_TIME"] as TransactionTimeFilter[]).map(filter => <button
+          {(["TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_30_DAYS", "ALL_TIME"] as TransactionTimeFilter[]).map(filter => <button
             key={filter}
             type="button"
             onClick={() => setOverviewTimeFilter(filter)}

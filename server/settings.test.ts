@@ -349,7 +349,7 @@ describe("seller settings defaults (Phase 16)", () => {
     expect(settings.storefrontId).toBe(1);
     expect(settings.ussdSim).toBe("AUTO");
     expect(settings.ussdTimeoutSeconds).toBe(40);
-    expect(settings.senderFilter).toBe("MPESA,Paybill");
+    expect(settings.senderFilter).toBe("MPESA,SAFARICOM,BINGWA-PAY,334");
     expect(settings.processPaybillSales).toBe(true);
     expect(settings.delayAfterPaymentSeconds).toBe(0);
     expect(settings.autoRetry).toBe(true);

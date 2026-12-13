@@ -55,7 +55,21 @@ class UssdAccessibilityService : AccessibilityService() {
         }
         if (!pending.seenTerminalTexts.add(dialogText)) return
         pending.complete(UssdResponseClassifier.classify(dialogText, dialog.hasInputField))
-        closeDialog(dialog.root)
+        // Phase 49 — auto-close + key input delay settings. With
+        // auto-close off the finished dialog stays for the seller to
+        // dismiss; the delay lets the dialog settle before closing.
+        if (autoCloseDialogs) {
+            val root = dialog.root
+            val delayMs = keyInputDelayMs.coerceIn(0, 5000).toLong()
+            if (delayMs > 0) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    { runCatching { closeDialog(root) } },
+                    delayMs,
+                )
+            } else {
+                closeDialog(root)
+            }
+        }
     }
 
     /** One USSD dialog found among the windows, with its text and shape. */
@@ -210,6 +224,13 @@ class UssdAccessibilityService : AccessibilityService() {
 
     companion object {
         val pendingExecution = AtomicReference<PendingExecution?>()
+
+        /** Phase 49 — set from the shop's settings by ExecutorService/MainActivity. */
+        @Volatile
+        var autoCloseDialogs: Boolean = true
+
+        @Volatile
+        var keyInputDelayMs: Int = 0
 
         /** Screens seen during the most recent USSD run, in order — read by the USSD console. */
         @Volatile

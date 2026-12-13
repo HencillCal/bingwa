@@ -40,7 +40,7 @@ export function transactionStatusGroup(status: string): TransactionStatusGroup |
   return null;
 }
 
-export const TRANSACTION_TIME_FILTERS = ["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"] as const;
+export const TRANSACTION_TIME_FILTERS = ["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_30_DAYS"] as const;
 export type TransactionTimeFilter = (typeof TRANSACTION_TIME_FILTERS)[number];
 
 export const TRANSACTION_TIME_FILTER_LABELS: Record<TransactionTimeFilter, string> = {
@@ -48,6 +48,7 @@ export const TRANSACTION_TIME_FILTER_LABELS: Record<TransactionTimeFilter, strin
   TODAY: "Today",
   YESTERDAY: "Yesterday",
   LAST_7_DAYS: "Last 7 days",
+  LAST_30_DAYS: "Last 30 days",
 };
 
 /** Nairobi is UTC+3 all year (no DST), so a fixed offset is exact. */
@@ -98,6 +99,8 @@ export function transactionTimeWindow(
       return { from: new Date(todayStart.getTime() - DAY_MS), to: todayStart };
     case "LAST_7_DAYS":
       return { from: new Date(todayStart.getTime() - 6 * DAY_MS), to: new Date(todayStart.getTime() + DAY_MS) };
+    case "LAST_30_DAYS":
+      return { from: new Date(todayStart.getTime() - 29 * DAY_MS), to: new Date(todayStart.getTime() + DAY_MS) };
   }
 }
 

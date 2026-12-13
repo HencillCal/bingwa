@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -38,7 +39,9 @@ import com.bingwa.executor.api.DeviceContact
 import com.bingwa.executor.api.DeviceStatus
 import com.bingwa.executor.api.SellerPlan
 import com.bingwa.executor.api.SellerSettingsState
+import com.bingwa.executor.app.ExecutorLog
 import com.bingwa.executor.app.Ui
+import com.bingwa.executor.sms.SmsInbox
 import com.bingwa.executor.executor.ExecutorService
 import com.bingwa.executor.sim.PhoneNumbers
 import com.bingwa.executor.sim.SimLine
@@ -122,6 +125,10 @@ class MainActivity : Activity() {
     // contacts); the server also rejects both uploads.
     private var cloudSyncEnabled = true
     private var pendingContactsSync = false
+    // Phase 49 — SMS features run once per launch: permission ask and
+    // the missed-messages scan.
+    private var smsPermissionAskedThisLaunch = false
+    private var smsScanDoneThisLaunch = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +138,11 @@ class MainActivity : Activity() {
         window.decorView.systemUiVisibility = 0
 
         api = DeviceApi(this)
+        // Phase 49 — start in the shop's cached theme so the first
+        // screen already matches the setting.
+        api.cachedSettings()?.let { applyTheme(it.theme) }
+        window.statusBarColor = Ui.BG
+        window.navigationBarColor = Ui.BG
         ussd = UssdController(this)
         lines = SimLines(this)
         prefs = getSharedPreferences("bingwa_executor", Context.MODE_PRIVATE)
@@ -1056,6 +1068,9 @@ class MainActivity : Activity() {
             // SmsManager. Without it the executor reports every recipient
             // FAILED and the website shows the reason.
             addView(permissionRow("SEND_SMS", hasSmsPermission()) { requestSmsPermission() })
+            // Phase 49 — M-PESA inbox sync + OFFERS auto-reply.
+            addView(permissionRow("READ_SMS", hasReadSmsPermission()) { requestSmsReadPermissions() })
+            addView(permissionRow("RECEIVE_SMS", hasReceiveSmsPermission()) { requestSmsReadPermissions() })
             addView(permissionRow("Accessibility service", ussd.isAccessibilityEnabled()) { promptAccessibility() })
         })
         updateHeader()
@@ -1668,7 +1683,47 @@ class MainActivity : Activity() {
                 addView(settingRow("Cloud Sync", if (automation.cloudSync) "On — this phone uploads permission reports and contacts." else "Off — nothing is uploaded from this phone.", !automation.cloudSync) {
                     saveAutomationSetting(JSONObject().put("cloudSync", !automation.cloudSync))
                 })
+                // Phase 49 — M-PESA inbox, OFFERS reply, theme, alerts.
+                addView(settingRow("Sync M-PESA messages", if (automation.mpesaInboxSync) "On — payment messages from verified senders sync to M-PESA Messages." else "Off — payment messages stay on this phone only.", false) {
+                    if (!automation.mpesaInboxSync && !hasReceiveSmsPermission()) requestSmsReadPermissions()
+                    saveAutomationSetting(JSONObject().put("mpesaInboxSync", !automation.mpesaInboxSync))
+                })
+                addView(settingRow("Scan missed messages on launch", if (automation.scanMissedSmsOnLaunch) "On — opening the app checks the inbox for missed payment messages." else "Off — only messages received while the app runs are synced.", false) {
+                    if (!automation.scanMissedSmsOnLaunch && !hasReadSmsPermission()) requestSmsReadPermissions()
+                    saveAutomationSetting(JSONObject().put("scanMissedSmsOnLaunch", !automation.scanMissedSmsOnLaunch))
+                })
+                addView(settingRow("OFFERS auto-reply", if (automation.offersAutoReply) "On — a customer who texts OFFERS gets your price list (once per hour each)." else "Off — OFFERS texts get no reply.", false) {
+                    if (!automation.offersAutoReply && !hasReceiveSmsPermission()) requestSmsReadPermissions()
+                    saveAutomationSetting(JSONObject().put("offersAutoReply", !automation.offersAutoReply))
+                })
+                addView(settingRow("Theme", when (automation.theme) { "LIGHT" -> "Light"; "DARK" -> "Dark"; else -> "System — follow the phone" }, false) {
+                    chooseAutomationOption(
+                        "Theme",
+                        arrayOf("System — follow the phone", "Light", "Dark"),
+                        when (automation.theme) { "LIGHT" -> 1; "DARK" -> 2; else -> 0 },
+                    ) { which -> saveAutomationSetting(JSONObject().put("theme", arrayOf("SYSTEM", "LIGHT", "DARK")[which])) }
+                })
+                addView(settingRow("Notify on failed", if (automation.notifyOnFailed) "On — failed jobs post a phone notification." else "Off — failures only show in the app.", false) {
+                    saveAutomationSetting(JSONObject().put("notifyOnFailed", !automation.notifyOnFailed))
+                })
+                addView(settingRow("Vibration", if (automation.hapticFeedback) "On — the phone vibrates when a job finishes." else "Off.", false) {
+                    saveAutomationSetting(JSONObject().put("hapticFeedback", !automation.hapticFeedback))
+                })
             }
+            // Phase 49 — local log share/clear (redacted before sharing).
+            addView(Ui.sectionLabel(this@MainActivity, "Logs"))
+            addView(settingRow("Share logs", "Send the executor log for support. Phone numbers are masked first.", false) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Bingwa executor log")
+                    putExtra(Intent.EXTRA_TEXT, ExecutorLog.redactedText(this@MainActivity))
+                }
+                startActivity(Intent.createChooser(share, "Share executor log"))
+            })
+            addView(settingRow("Clear logs", "Delete the executor log stored on this phone.", false) {
+                ExecutorLog.clear(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Logs cleared.", Toast.LENGTH_SHORT).show()
+            })
             addView(Ui.sectionLabel(this@MainActivity, "Connection"))
             addView(settingRow(
                 "Pairing",
@@ -2247,6 +2302,7 @@ class MainActivity : Activity() {
                 cloudSyncEnabled = it.settings?.cloudSync ?: true
                 applySellerSettings(it.settings)
                 reportPermissionsNow()
+                maybeStartSmsFeatures(it.settings)
                 // Phase 13 — the seller asked for a contacts sync on the
                 // website. Run it once for this request; the server clears
                 // the flag when the sync lands.
@@ -2550,6 +2606,8 @@ class MainActivity : Activity() {
                 checkSelfPermission(Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
             ),
         "readContacts" to hasContactsPermission(),
+        "readSms" to hasReadSmsPermission(),
+        "receiveSms" to hasReceiveSmsPermission(),
         "batteryUnrestricted" to isIgnoringBatteryOptimizations(),
         "notifications" to notificationsAllowed(),
     )
@@ -2565,9 +2623,28 @@ class MainActivity : Activity() {
     }
 
     /** Applies the shop's Advanced Setup settings that this screen owns. Phase 18 — Remote Control off means the website cannot reconfigure this phone: the settings are ignored and the phone keeps its own screen/SIM choices. */
+    private fun applyTheme(theme: String) {
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val light = when (theme) {
+            "LIGHT" -> true
+            "DARK" -> false
+            else -> !night
+        }
+        if (Ui.isLight != light) {
+            Ui.applyTheme(light)
+            window.statusBarColor = Ui.BG
+            window.navigationBarColor = Ui.BG
+        }
+    }
+
     private fun applySellerSettings(settings: SellerSettingsState?) {
         if (settings == null) return
         if (!settings.remoteControl) return
+        applyTheme(settings.theme)
+        UssdAccessibilityService.autoCloseDialogs = settings.autoCloseDialogs
+        UssdAccessibilityService.keyInputDelayMs = settings.keyInputDelayMs
+        ExecutorLog.prune(this, settings.autoDeleteDays)
         if (settings.keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -2601,6 +2678,55 @@ class MainActivity : Activity() {
 
     private fun requestSmsPermission() {
         requestPermissions(arrayOf(Manifest.permission.SEND_SMS), REQUEST_PERMISSIONS)
+    }
+
+    // Phase 49 — M-PESA inbox / OFFERS permissions. Asked only when the
+    // seller turns a feature on (or it is already on), never at first
+    // launch for everyone.
+    private fun hasReadSmsPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasReceiveSmsPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestSmsReadPermissions() {
+        val missing = mutableListOf<String>()
+        if (!hasReadSmsPermission()) missing.add(Manifest.permission.READ_SMS)
+        if (!hasReceiveSmsPermission()) missing.add(Manifest.permission.RECEIVE_SMS)
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), REQUEST_PERMISSIONS)
+    }
+
+    /**
+     * Once per launch, after settings load: ask for SMS permission when
+     * an SMS feature is on, and run the missed-messages scan when the
+     * seller enabled it.
+     */
+    private fun maybeStartSmsFeatures(settings: SellerSettingsState?) {
+        if (settings == null) return
+        val smsFeatureOn = settings.mpesaInboxSync || settings.offersAutoReply
+        if (smsFeatureOn && !smsPermissionAskedThisLaunch &&
+            (!hasReadSmsPermission() || !hasReceiveSmsPermission())
+        ) {
+            smsPermissionAskedThisLaunch = true
+            requestSmsReadPermissions()
+        }
+        if (settings.scanMissedSmsOnLaunch && settings.mpesaInboxSync &&
+            !smsScanDoneThisLaunch && hasReadSmsPermission()
+        ) {
+            smsScanDoneThisLaunch = true
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching { SmsInbox.scanMissed(this@MainActivity, api, settings) }
+                }
+            }
+        }
+        if (settings.clientToContactsSync &&
+            checkSelfPermission(Manifest.permission.WRITE_CONTACTS) != PackageManager.PERMISSION_GRANTED &&
+            !smsPermissionAskedThisLaunch
+        ) {
+            smsPermissionAskedThisLaunch = true
+            requestPermissions(arrayOf(Manifest.permission.WRITE_CONTACTS), REQUEST_PERMISSIONS)
+        }
     }
 
     /** Normalise a contact number to +2547xxxxxxxx / +2541xxxxxxxx; null when it is not a Kenyan mobile. */

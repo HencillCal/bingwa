@@ -11,19 +11,49 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** Small styling kit for the dark Bingwa shell (plain android.widget, no AppCompat). */
+/** Small styling kit for the Bingwa shell (plain android.widget, no AppCompat). Phase 49 — the palette is switchable: the shop's theme setting (Light/Dark/System) swaps these values and the current screen re-renders. */
 object Ui {
 
-    val BG = Color.parseColor("#070C09")
-    val CARD = Color.parseColor("#111A15")
-    val CARD_ALT = Color.parseColor("#16211B")
-    val BORDER = Color.parseColor("#223128")
-    val TEXT = Color.parseColor("#E9F1EB")
-    val MUTED = Color.parseColor("#93A79A")
-    val GREEN = Color.parseColor("#19C37D")
-    val GOLD = Color.parseColor("#D9A14B")
-    val WARN = Color.parseColor("#F3C14B")
-    val DANGER = Color.parseColor("#EF6B6B")
+    var BG = Color.parseColor("#070C09")
+    var CARD = Color.parseColor("#111A15")
+    var CARD_ALT = Color.parseColor("#16211B")
+    var BORDER = Color.parseColor("#223128")
+    var TEXT = Color.parseColor("#E9F1EB")
+    var MUTED = Color.parseColor("#93A79A")
+    var GREEN = Color.parseColor("#19C37D")
+    var GOLD = Color.parseColor("#D9A14B")
+    var WARN = Color.parseColor("#F3C14B")
+    var DANGER = Color.parseColor("#EF6B6B")
+
+    var isLight: Boolean = false
+        private set
+
+    fun applyTheme(light: Boolean) {
+        isLight = light
+        if (light) {
+            BG = Color.parseColor("#F6F7F6")
+            CARD = Color.parseColor("#FFFFFF")
+            CARD_ALT = Color.parseColor("#EEF3F0")
+            BORDER = Color.parseColor("#DCE7DF")
+            TEXT = Color.parseColor("#1B2A26")
+            MUTED = Color.parseColor("#5F7168")
+            GREEN = Color.parseColor("#087E58")
+            GOLD = Color.parseColor("#9A6B1F")
+            WARN = Color.parseColor("#80651F")
+            DANGER = Color.parseColor("#B34037")
+        } else {
+            BG = Color.parseColor("#070C09")
+            CARD = Color.parseColor("#111A15")
+            CARD_ALT = Color.parseColor("#16211B")
+            BORDER = Color.parseColor("#223128")
+            TEXT = Color.parseColor("#E9F1EB")
+            MUTED = Color.parseColor("#93A79A")
+            GREEN = Color.parseColor("#19C37D")
+            GOLD = Color.parseColor("#D9A14B")
+            WARN = Color.parseColor("#F3C14B")
+            DANGER = Color.parseColor("#EF6B6B")
+        }
+    }
 
     fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 

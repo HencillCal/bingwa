@@ -40,6 +40,7 @@ export default function SellerProfile() {
     onSuccess: () => { securityQuery.refetch(); setPasswordSaved(true); setCurrentPassword(""); setNewPassword(""); },
   });
   const [storeName, setStoreName] = useState("");
+  const [organization, setOrganization] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [supportPhone, setSupportPhone] = useState("");
   const [saved, setSaved] = useState(false);
@@ -71,6 +72,7 @@ export default function SellerProfile() {
   useEffect(() => {
     if (!store) return;
     setStoreName(store.name);
+    setOrganization(store.organization || "");
     setContactEmail(store.contactEmail || "");
     setSupportPhone(store.supportPhone || "");
   }, [store]);
@@ -98,6 +100,7 @@ export default function SellerProfile() {
           setSaved(false);
           storefrontMutation.mutate({
             name: storeName,
+            organization,
             supportPhone,
             contactEmail,
             tillNumber: store?.tillNumber || "",
@@ -105,7 +108,8 @@ export default function SellerProfile() {
             status: store?.status || "draft",
           }, { onSuccess: () => setSaved(true) });
         }}>
-          <Field label="Organization / shop name" value={storeName} onChange={setStoreName} placeholder="Mwangaza Data" hint="Shown on your storefront and order messages." />
+          <Field label="Shop name" value={storeName} onChange={setStoreName} placeholder="Mwangaza Data" hint="Shown on your storefront and order messages." />
+          <Field label="Organization" value={organization} onChange={setOrganization} placeholder="Mwangaza Ltd" hint="Optional. Shown at the top of the OFFERS auto-reply when a customer texts OFFERS to your executor phone." />
           <Field label="Contact email" value={contactEmail} onChange={setContactEmail} placeholder="orders@your-shop.co.ke" hint="Where order questions are sent. Kept separate from your sign-in email." />
           <Field label="Support phone" value={supportPhone} onChange={setSupportPhone} placeholder="0712 345 678" hint="The number customers call when an order needs help." />
           <div className="flex items-center gap-3">

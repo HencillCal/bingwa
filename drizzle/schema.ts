@@ -627,7 +627,7 @@ export const sellerAutoSms = mysqlTable("sellerAutoSms", {
   // message sent when the executor reports UNKNOWN. It is a separate
   // kind from CONFIRMATION so the once-per-order delivery-confirmation
   // guard is never consumed by the checking message.
-  kind: mysqlEnum("kind", ["WELCOME", "CONFIRMATION", "CHECKING"]).notNull(),
+  kind: mysqlEnum("kind", ["WELCOME", "CONFIRMATION", "CHECKING", "FAILED", "UNAVAILABLE", "DISABLED", "ALREADY_RECOMMENDED", "AUTO_SCHEDULED"]).notNull(),
   targetKey: varchar("targetKey", { length: 64 }).notNull(),
   campaignId: int("campaignId").notNull(),
   phone: varchar("phone", { length: 16 }).notNull(),
@@ -665,6 +665,17 @@ export const sellerSettings = mysqlTable("sellerSettings", {
   welcomeSms: boolean("welcomeSms").default(false).notNull(),
   welcomeSmsText: varchar("welcomeSmsText", { length: 500 }).default("").notNull(),
   globalAutoConfirmationSms: boolean("globalAutoConfirmationSms").default(false).notNull(),
+  // Phase 47 — customer outcome messages (all default off).
+  failedSms: boolean("failedSms").default(false).notNull(),
+  failedSmsText: varchar("failedSmsText", { length: 500 }).default("").notNull(),
+  unavailableSms: boolean("unavailableSms").default(false).notNull(),
+  unavailableSmsText: varchar("unavailableSmsText", { length: 500 }).default("").notNull(),
+  disabledSms: boolean("disabledSms").default(false).notNull(),
+  disabledSmsText: varchar("disabledSmsText", { length: 500 }).default("").notNull(),
+  alreadyRecommendedSms: boolean("alreadyRecommendedSms").default(false).notNull(),
+  alreadyRecommendedSmsText: varchar("alreadyRecommendedSmsText", { length: 500 }).default("").notNull(),
+  autoScheduledSms: boolean("autoScheduledSms").default(false).notNull(),
+  autoScheduledSmsText: varchar("autoScheduledSmsText", { length: 500 }).default("").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

@@ -40,6 +40,20 @@ export interface SellerSettings {
   welcomeSms: boolean;
   welcomeSmsText: string;
   globalAutoConfirmationSms: boolean;
+  // Phase 47 — customer outcome messages. Each outcome has its own
+  // switch + editable template; all default OFF, so nothing changes
+  // until the seller turns one on. Placeholders: {bundle} {amount}
+  // {phone} {date} {shopName}.
+  failedSms: boolean;
+  failedSmsText: string;
+  unavailableSms: boolean;
+  unavailableSmsText: string;
+  disabledSms: boolean;
+  disabledSmsText: string;
+  alreadyRecommendedSms: boolean;
+  alreadyRecommendedSmsText: string;
+  autoScheduledSms: boolean;
+  autoScheduledSmsText: string;
 }
 
 export type SellerSettingsInput = Partial<Omit<SellerSettings, "storefrontId">>;
@@ -74,6 +88,16 @@ export const DEFAULT_SELLER_SETTINGS: Omit<SellerSettings, "storefrontId"> = {
   welcomeSms: false,
   welcomeSmsText: "",
   globalAutoConfirmationSms: false,
+  failedSms: false,
+  failedSmsText: "Sorry, we could not send {bundle} to {phone}. Please contact us and we will help you.",
+  unavailableSms: false,
+  unavailableSmsText: "We received KES {amount} but it does not match any package. Text us for the available offers.",
+  disabledSms: false,
+  disabledSmsText: "Sorry, {bundle} is temporarily unavailable. Please try again later or contact us.",
+  alreadyRecommendedSms: false,
+  alreadyRecommendedSmsText: "Your number already has {bundle} active today, so it was not sent again.",
+  autoScheduledSms: false,
+  autoScheduledSmsText: "Your {bundle} is scheduled for {date}. Thank you for choosing us.",
 };
 
 /** Executor poll interval per speed mode. NORMAL (15s) is the previous hard-coded interval. */
@@ -156,6 +180,11 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
       case "resolveMaskedNumbers":
       case "welcomeSms":
       case "globalAutoConfirmationSms":
+      case "failedSms":
+      case "unavailableSms":
+      case "disabledSms":
+      case "alreadyRecommendedSms":
+      case "autoScheduledSms":
         if (typeof raw !== "boolean") return { ok: false, error: `${key} must be true or false.` };
         (value as Record<string, boolean>)[key] = raw;
         break;
@@ -174,9 +203,14 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
         value.speedMode = raw;
         break;
       case "welcomeSmsText":
-        if (typeof raw !== "string") return { ok: false, error: "Welcome SMS text must be text." };
-        if (raw.trim().length > 500) return { ok: false, error: "Welcome SMS text must be at most 500 characters." };
-        value.welcomeSmsText = raw.trim();
+      case "failedSmsText":
+      case "unavailableSmsText":
+      case "disabledSmsText":
+      case "alreadyRecommendedSmsText":
+      case "autoScheduledSmsText":
+        if (typeof raw !== "string") return { ok: false, error: "Message text must be text." };
+        if (raw.trim().length > 500) return { ok: false, error: "Message text must be at most 500 characters." };
+        (value as Record<string, string>)[key] = raw.trim();
         break;
       default:
         return { ok: false, error: `Unknown setting: ${key}.` };

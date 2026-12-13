@@ -2897,6 +2897,15 @@ export async function createScheduledSaleWithDb(
     lastCheckedAt: null,
   });
   const id = Number(inserted[0].insertId);
+  try {
+    await queueOutcomeSmsWithDb(db, storefrontId, "AUTO_SCHEDULED", `scheduled:${id}`, phone, {
+      bundle: offerRow.product.name,
+      amount: Number(offerRow.offer.priceKes),
+      date: scheduledFor.toLocaleString("en-KE", { timeZone: "Africa/Nairobi" }),
+    });
+  } catch (error) {
+    console.error("[auto-sms] auto-scheduled SMS queueing failed", error);
+  }
   return {
     id,
     customerPhone: phone,
@@ -3049,6 +3058,13 @@ export async function promoteDueScheduledSalesWithDb(
       if (!offerRow || !offerRow.offer.available || !offerRow.product.active) {
         await db.update(scheduledSales).set({ status: "FAILED", failureReason: "The package is no longer available.", lastCheckedAt: now }).where(eq(scheduledSales.id, sale.id));
         result.failed += 1;
+        try {
+          await queueOutcomeSmsWithDb(db, sale.storefrontId, "DISABLED", `scheduled:${sale.id}`, sale.customerPhone, {
+            bundle: offerRow?.product.name ?? null,
+          });
+        } catch (error) {
+          console.error("[auto-sms] disabled SMS queueing failed", error);
+        }
         continue;
       }
       // Phase 17: automation paused means the sale waits, exactly like
@@ -3802,6 +3818,21 @@ export async function applyDarajaC2bCallbackWithDb(db: Database, callback: Daraj
     if (!isDuplicateKeyError(error)) throw error;
     return { status: "DUPLICATE" as const, acknowledged: true };
   }
+  // Phase 47 — a till payment that matched no waiting order (amount
+  // matches no package) or was ignored because till processing is off:
+  // tell the payer, once per transaction, if the seller enabled it.
+  if (sellerRows[0] && (matchState === "UNMATCHED" || matchState === "IGNORED")) {
+    try {
+      await queueOutcomeSmsWithDb(
+        db, sellerRows[0].id,
+        matchState === "UNMATCHED" ? "UNAVAILABLE" : "DISABLED",
+        `c2b:${callback.transId}`, msisdn,
+        { amount: callback.transAmount },
+      );
+    } catch (error) {
+      console.error("[auto-sms] outcome SMS queueing failed after till payment", error);
+    }
+  }
   if (matchState === "MATCHED" && matchedOrderId) {
     const paymentRows = await db.select().from(paymentTransactions).where(eq(paymentTransactions.orderId, matchedOrderId)).orderBy(desc(paymentTransactions.createdAt)).limit(1);
     await db.transaction(async tx => {
@@ -4099,6 +4130,16 @@ export function sellerSettingsFromRow(storefrontId: number, row: Record<string, 
     welcomeSms: settingsBool(row?.welcomeSms, d.welcomeSms),
     welcomeSmsText: settingsString(row?.welcomeSmsText, d.welcomeSmsText),
     globalAutoConfirmationSms: settingsBool(row?.globalAutoConfirmationSms, d.globalAutoConfirmationSms),
+    failedSms: settingsBool(row?.failedSms, d.failedSms),
+    failedSmsText: settingsString(row?.failedSmsText, "") || d.failedSmsText,
+    unavailableSms: settingsBool(row?.unavailableSms, d.unavailableSms),
+    unavailableSmsText: settingsString(row?.unavailableSmsText, "") || d.unavailableSmsText,
+    disabledSms: settingsBool(row?.disabledSms, d.disabledSms),
+    disabledSmsText: settingsString(row?.disabledSmsText, "") || d.disabledSmsText,
+    alreadyRecommendedSms: settingsBool(row?.alreadyRecommendedSms, d.alreadyRecommendedSms),
+    alreadyRecommendedSmsText: settingsString(row?.alreadyRecommendedSmsText, "") || d.alreadyRecommendedSmsText,
+    autoScheduledSms: settingsBool(row?.autoScheduledSms, d.autoScheduledSms),
+    autoScheduledSmsText: settingsString(row?.autoScheduledSmsText, "") || d.autoScheduledSmsText,
   };
 }
 
@@ -4373,7 +4414,7 @@ export async function listDevicePermissionStates(userId: number) {
 //     labelled until that path exists.
 // ---------------------------------------------------------------------------
 
-export type AutoSmsKind = "WELCOME" | "CONFIRMATION" | "CHECKING";
+export type AutoSmsKind = "WELCOME" | "CONFIRMATION" | "CHECKING" | "FAILED" | "UNAVAILABLE" | "DISABLED" | "ALREADY_RECOMMENDED" | "AUTO_SCHEDULED";
 
 /** The APK's standard confirmation text (offers__4.json), with {bundle} filled in from the order. Sent only after delivery is confirmed. */
 export const CONFIRMATION_SMS_TEMPLATE = "Confirmed! You have received {bundle}. Thank you for choosing us.";
@@ -4541,6 +4582,42 @@ export async function queueOrderCheckingSmsWithDb(
   const bundleName = itemRows[0]?.productNameSnapshot?.trim() || "your bundle";
   const message = renderSmsTemplate(ORDER_CHECKING_SMS_TEMPLATE, { bundle: bundleName });
   return queueAutoSmsWithDb(db, storefrontId, "CHECKING", `order:${orderId}`, order.receivingPhone, message);
+}
+
+export type OutcomeSmsKind = "FAILED" | "UNAVAILABLE" | "DISABLED" | "ALREADY_RECOMMENDED" | "AUTO_SCHEDULED";
+
+/**
+ * Phase 47 — queue a customer outcome message (failed / unavailable /
+ * disabled / already-recommended / auto-scheduled), once per target,
+ * only when the seller enabled that outcome. Defaults are off, so this
+ * changes nothing until a seller opts in. Never claims a delivery.
+ */
+export async function queueOutcomeSmsWithDb(
+  db: Database,
+  storefrontId: number,
+  kind: OutcomeSmsKind,
+  targetKey: string,
+  phone: string,
+  vars: { bundle?: string | null; amount?: string | number | null; date?: string | null } = {},
+): Promise<{ queued: boolean; campaignId: number | null }> {
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  const config = {
+    FAILED: [settings.failedSms, settings.failedSmsText],
+    UNAVAILABLE: [settings.unavailableSms, settings.unavailableSmsText],
+    DISABLED: [settings.disabledSms, settings.disabledSmsText],
+    ALREADY_RECOMMENDED: [settings.alreadyRecommendedSms, settings.alreadyRecommendedSmsText],
+    AUTO_SCHEDULED: [settings.autoScheduledSms, settings.autoScheduledSmsText],
+  }[kind] as [boolean, string];
+  if (!config[0] || !config[1].trim()) return { queued: false, campaignId: null };
+  const shopRows = await db.select().from(storefronts).where(eq(storefronts.id, storefrontId)).limit(1);
+  const message = renderSmsTemplate(config[1], {
+    bundle: vars.bundle ?? "your bundle",
+    amount: vars.amount ?? null,
+    phone,
+    date: vars.date ?? null,
+    shopName: shopRows[0]?.name ?? null,
+  });
+  return queueAutoSmsWithDb(db, storefrontId, kind, targetKey, phone, message);
 }
 
 // ---------------------------------------------------------------------------
@@ -4791,6 +4868,23 @@ export async function reportDeviceJobWithDb(db: Database, deviceLinkId: number, 
     await releaseReservation(db, attempt.storefrontId, attemptKey);
   } catch (error) {
     console.error("[USSD tokens] Reservation release failed after failure:", error instanceof Error ? error.message : error);
+  }
+  // Phase 47 — final failure (no retry left): tell the customer, once
+  // per order, if the seller enabled outcome messages. An executor
+  // report that the bundle is already active/recommended today gets
+  // the already-recommended message instead of the generic failure.
+  if (!willRetry) {
+    try {
+      const alreadyActive = /already\s+(recommended|subscribed|active|has)/i.test(report.message ?? "");
+      await queueOutcomeSmsWithDb(
+        db, attempt.storefrontId,
+        alreadyActive ? "ALREADY_RECOMMENDED" : "FAILED",
+        `order:${order.id}`, order.receivingPhone,
+        { bundle: itemRows[0]?.productNameSnapshot ?? null, amount: order.totalKes },
+      );
+    } catch (error) {
+      console.error("[auto-sms] outcome SMS queueing failed after final failure", error);
+    }
   }
   return { reused: false as const, status: "FAILED" as const, retried: willRetry };
 }

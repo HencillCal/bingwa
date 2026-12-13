@@ -5,14 +5,17 @@
 // on the server so the website and the executor phone always agree.
 //
 // Honesty rule: a setting is only "honoured" when some code actually
-// reads it. Which settings are honoured where is listed in
-// docs/phases/PHASE-16-PERMISSIONS-ADVANCED-SETUP.md and
-// docs/phases/PHASE-18-STORED-SETTINGS.md. Phase 18 gave machinery to
-// every stored-only setting except the sender filter (see below), so only
-// the sender filter is still "saved — not yet active".
+// reads it. Phase 49 gave the sender filter real machinery (the executor
+// only syncs SMS from verified senders) and added USSD/app settings; the
+// few still stored-only are listed in STORED_ONLY_SETTING_KEYS below and
+// labelled "saved — not yet active" in the UI. See
+// docs/phases/PHASE-49-MPESA-INBOX-EXECUTOR-SETTINGS.md.
 
 export type UssdSimSetting = "AUTO" | "SIM1" | "SIM2";
 export type SpeedMode = "SLOW" | "NORMAL" | "FAST" | "ULTRA";
+export type ThemeSetting = "LIGHT" | "DARK" | "SYSTEM";
+export type WeekStartSetting = "MONDAY" | "SUNDAY";
+export type HomeDataRange = "TODAY" | "LAST_7_DAYS" | "LAST_30_DAYS" | "ALL_TIME";
 
 export interface SellerSettings {
   storefrontId: number;
@@ -20,7 +23,7 @@ export interface SellerSettings {
   ussdSim: UssdSimSetting;
   /** Seconds the executor waits for a USSD dialog before giving up. */
   ussdTimeoutSeconds: number;
-  /** Incoming-SMS sender IDs whose payments the shop listens for. Still stored only: payments arrive as Daraja C2B callbacks, which carry no sender ID, and the executor does not observe SMS — there is no sender to filter. See docs/phases/PHASE-18-STORED-SETTINGS.md. */
+  /** Verified Senders (Phase 49): incoming-SMS sender IDs the executor may sync to the M-PESA inbox. Any other sender is ignored on the phone and rejected again on the server. */
   senderFilter: string;
   /** When off, Daraja C2B (Paybill) payments for this shop are recorded as IGNORED and never mark an order PAID. */
   processPaybillSales: boolean;
@@ -54,6 +57,50 @@ export interface SellerSettings {
   alreadyRecommendedSmsText: string;
   autoScheduledSms: boolean;
   autoScheduledSmsText: string;
+  // Phase 49 — M-PESA inbox + OFFERS auto-reply. All default OFF.
+  /** Sync payment SMS from verified senders to the M-PESA Messages page. */
+  mpesaInboxSync: boolean;
+  /** On app launch, scan the SMS inbox for payment messages missed while the app was closed. */
+  scanMissedSmsOnLaunch: boolean;
+  /** Reply to an incoming SMS containing OFFERS with the published price list (max 1/hour per sender). */
+  offersAutoReply: boolean;
+  // Phase 49 — USSD settings (executor-applied).
+  /** Seconds the executor waits before dialling a retry job. */
+  retryDelaySeconds: number;
+  /** Milliseconds to let a USSD dialog settle before closing it / between key steps. */
+  keyInputDelayMs: number;
+  /** Close finished USSD dialogs automatically (current behaviour). */
+  autoCloseDialogs: boolean;
+  /** Post a phone notification when a job fails or cannot be confirmed. */
+  notifyOnFailed: boolean;
+  /** Show "processing" in the executor notification while a job runs. */
+  notifyOnProcessing: boolean;
+  /** Vibrate the executor phone when a job finishes. */
+  hapticFeedback: boolean;
+  // Phase 49 — app settings.
+  theme: ThemeSetting;
+  /** Stored only: no weekly view aligns to a week start yet. */
+  weekStart: WeekStartSetting;
+  homeDataRange: HomeDataRange;
+  /** Delete inbox messages / executor logs older than this many days. 0 = keep forever. */
+  autoDeleteDays: number;
+  /** Client metrics: a buyer first seen within this many days counts as new. */
+  newClientDays: number;
+  /** Client metrics: a buyer with no purchase for this many days counts as churn risk. */
+  churnClientDays: number;
+  /** Stored only: number used to learn USSD menu signatures; no learning runs yet. */
+  signatureLearningNumber: string;
+  /** Write new customers into the phone's contacts (needs contacts permission on the phone). */
+  clientToContactsSync: boolean;
+  /** Executor local notifications (alerts; the running-service notice always shows). */
+  pushNotifications: boolean;
+  /**
+   * Eddy Pay SMS API token. Write-only: the server stores it and only
+   * ever returns it masked (••••last4). Not connected to anything yet —
+   * no Eddy Pay endpoint is called. Sending the masked value back means
+   * "keep the saved token"; sending "" clears it.
+   */
+  eddyPayApiToken: string;
 }
 
 export type SellerSettingsInput = Partial<Omit<SellerSettings, "storefrontId">>;
@@ -63,7 +110,7 @@ export const DEFAULT_SELLER_SETTINGS: Omit<SellerSettings, "storefrontId"> = {
   // The APK default is 40s; the executor's previous hard-coded default was
   // 45s for a job and 30s for a manual dial. 40 matches the APK.
   ussdTimeoutSeconds: 40,
-  senderFilter: "MPESA,Paybill",
+  senderFilter: "MPESA,SAFARICOM,BINGWA-PAY,334",
   processPaybillSales: true,
   delayAfterPaymentSeconds: 0,
   autoRetry: true,
@@ -98,6 +145,29 @@ export const DEFAULT_SELLER_SETTINGS: Omit<SellerSettings, "storefrontId"> = {
   alreadyRecommendedSmsText: "Your number already has {bundle} active today, so it was not sent again.",
   autoScheduledSms: false,
   autoScheduledSmsText: "Your {bundle} is scheduled for {date}. Thank you for choosing us.",
+  // Phase 49 — every new switch defaults to today's behaviour: inbox
+  // sync, missed-scan and OFFERS reply off; no retry/key delays; dialogs
+  // auto-close as they do now; processing notice on, failure alerts and
+  // vibration off; theme follows the phone; nothing auto-deletes.
+  mpesaInboxSync: false,
+  scanMissedSmsOnLaunch: false,
+  offersAutoReply: false,
+  retryDelaySeconds: 0,
+  keyInputDelayMs: 0,
+  autoCloseDialogs: true,
+  notifyOnFailed: false,
+  notifyOnProcessing: true,
+  hapticFeedback: false,
+  theme: "SYSTEM",
+  weekStart: "MONDAY",
+  homeDataRange: "LAST_7_DAYS",
+  autoDeleteDays: 0,
+  newClientDays: 7,
+  churnClientDays: 30,
+  signatureLearningNumber: "",
+  clientToContactsSync: false,
+  pushNotifications: true,
+  eddyPayApiToken: "",
 };
 
 /** Executor poll interval per speed mode. NORMAL (15s) is the previous hard-coded interval. */
@@ -114,14 +184,19 @@ export function pollIntervalForSpeedMode(mode: SpeedMode): number {
 
 export const USSD_SIM_SETTINGS: UssdSimSetting[] = ["AUTO", "SIM1", "SIM2"];
 export const SPEED_MODES: SpeedMode[] = ["SLOW", "NORMAL", "FAST", "ULTRA"];
+export const THEME_SETTINGS: ThemeSetting[] = ["LIGHT", "DARK", "SYSTEM"];
+export const WEEK_START_SETTINGS: WeekStartSetting[] = ["MONDAY", "SUNDAY"];
+export const HOME_DATA_RANGES: HomeDataRange[] = ["TODAY", "LAST_7_DAYS", "LAST_30_DAYS", "ALL_TIME"];
 
-/** Settings that are stored but have no machinery behind them yet. The UI must label them "saved — not yet active". Phase 18 left only the sender filter here: payments arrive as Daraja C2B callbacks, which carry no sender ID, and the executor does not observe SMS, so there is no sender to filter. */
+/** Settings that are stored but have no machinery behind them yet. The UI must label them "saved — not yet active". Phase 49 made the sender filter real (verified-sender SMS sync); these three remain stored-only: no weekly view aligns to weekStart, no signature learning runs, and Eddy Pay is not connected (token stored masked, never called). */
 export const STORED_ONLY_SETTING_KEYS = [
-  "senderFilter",
+  "weekStart",
+  "signatureLearningNumber",
+  "eddyPayApiToken",
 ] as const;
 
 const MAX_SENDER_FILTER_ENTRIES = 10;
-const SENDER_ID_PATTERN = /^[A-Z0-9]{1,11}$/;
+const SENDER_ID_PATTERN = /^[A-Z0-9][A-Z0-9-]{0,14}$/;
 
 /** Split a comma-separated sender filter into clean upper-case sender IDs. */
 export function parseSenderFilter(raw: string): string[] {
@@ -164,10 +239,10 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
       case "senderFilter": {
         if (typeof raw !== "string") return { ok: false, error: "Sender filter must be text." };
         const senders = parseSenderFilter(raw);
-        if (senders.length === 0) return { ok: false, error: "Sender filter needs at least one sender, e.g. MPESA,Paybill." };
+        if (senders.length === 0) return { ok: false, error: "Verified senders needs at least one sender, e.g. MPESA,SAFARICOM,BINGWA-PAY,334." };
         if (senders.length > MAX_SENDER_FILTER_ENTRIES) return { ok: false, error: `Sender filter allows at most ${MAX_SENDER_FILTER_ENTRIES} senders.` };
         const bad = senders.find(sender => !SENDER_ID_PATTERN.test(sender));
-        if (bad) return { ok: false, error: `Sender "${bad}" is invalid — use 1–11 letters or digits.` };
+        if (bad) return { ok: false, error: `Sender "${bad}" is invalid — use letters, digits and hyphens, e.g. BINGWA-PAY.` };
         value.senderFilter = [...new Set(senders)].join(",");
         break;
       }
@@ -185,6 +260,15 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
       case "disabledSms":
       case "alreadyRecommendedSms":
       case "autoScheduledSms":
+      case "mpesaInboxSync":
+      case "scanMissedSmsOnLaunch":
+      case "offersAutoReply":
+      case "autoCloseDialogs":
+      case "notifyOnFailed":
+      case "notifyOnProcessing":
+      case "hapticFeedback":
+      case "clientToContactsSync":
+      case "pushNotifications":
         if (typeof raw !== "boolean") return { ok: false, error: `${key} must be true or false.` };
         (value as Record<string, boolean>)[key] = raw;
         break;
@@ -212,6 +296,55 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
         if (raw.trim().length > 500) return { ok: false, error: "Message text must be at most 500 characters." };
         (value as Record<string, string>)[key] = raw.trim();
         break;
+      case "retryDelaySeconds":
+        if (!isIntInRange(raw, 0, 120)) return { ok: false, error: "Retry delay must be between 0 and 120 seconds." };
+        value.retryDelaySeconds = raw;
+        break;
+      case "keyInputDelayMs":
+        if (!isIntInRange(raw, 0, 5000)) return { ok: false, error: "Key input delay must be between 0 and 5000 milliseconds." };
+        value.keyInputDelayMs = raw;
+        break;
+      case "theme":
+        if (raw !== "LIGHT" && raw !== "DARK" && raw !== "SYSTEM") return { ok: false, error: "Theme must be Light, Dark or System." };
+        value.theme = raw;
+        break;
+      case "weekStart":
+        if (raw !== "MONDAY" && raw !== "SUNDAY") return { ok: false, error: "Week must start on Monday or Sunday." };
+        value.weekStart = raw;
+        break;
+      case "homeDataRange":
+        if (raw !== "TODAY" && raw !== "LAST_7_DAYS" && raw !== "LAST_30_DAYS" && raw !== "ALL_TIME") {
+          return { ok: false, error: "Home data range must be Today, Last 7 days, Last 30 days or All time." };
+        }
+        value.homeDataRange = raw;
+        break;
+      case "autoDeleteDays":
+        if (!isIntInRange(raw, 0, 3650)) return { ok: false, error: "Auto-delete must be between 0 (off) and 3650 days." };
+        value.autoDeleteDays = raw;
+        break;
+      case "newClientDays":
+        if (!isIntInRange(raw, 1, 90)) return { ok: false, error: "New-client window must be between 1 and 90 days." };
+        value.newClientDays = raw;
+        break;
+      case "churnClientDays":
+        if (!isIntInRange(raw, 1, 365)) return { ok: false, error: "Churn window must be between 1 and 365 days." };
+        value.churnClientDays = raw;
+        break;
+      case "signatureLearningNumber": {
+        if (typeof raw !== "string") return { ok: false, error: "Signature learning number must be text." };
+        const cleaned = raw.trim();
+        if (cleaned !== "" && !/^\+?\d{9,15}$/.test(cleaned)) {
+          return { ok: false, error: "Signature learning number must be a phone number, or empty." };
+        }
+        value.signatureLearningNumber = cleaned;
+        break;
+      }
+      case "eddyPayApiToken": {
+        if (typeof raw !== "string") return { ok: false, error: "Eddy Pay token must be text." };
+        if (raw.trim().length > 255) return { ok: false, error: "Eddy Pay token must be at most 255 characters." };
+        value.eddyPayApiToken = raw.trim();
+        break;
+      }
       default:
         return { ok: false, error: `Unknown setting: ${key}.` };
     }
@@ -235,6 +368,8 @@ export const DEVICE_PERMISSION_KEYS = [
   "readPhoneState",
   "readPhoneNumbers",
   "readContacts",
+  "readSms",
+  "receiveSms",
   "batteryUnrestricted",
   "notifications",
 ] as const;

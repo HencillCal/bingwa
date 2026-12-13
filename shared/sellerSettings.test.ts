@@ -65,6 +65,46 @@ describe("seller settings validation (Phase 16)", () => {
     expect(validateSellerSettingsInput({ senderFilter: tooMany }).ok).toBe(false);
   });
 
+  it("accepts the Phase 49 verified senders incl. BINGWA-PAY and 334", () => {
+    const result = validateSellerSettingsInput({ senderFilter: " mpesa , Safaricom, BINGWA-PAY, 334 " });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.senderFilter).toBe("MPESA,SAFARICOM,BINGWA-PAY,334");
+    expect(DEFAULT_SELLER_SETTINGS.senderFilter).toBe("MPESA,SAFARICOM,BINGWA-PAY,334");
+  });
+
+  it("Phase 49 defaults preserve current behaviour (new features off)", () => {
+    expect(DEFAULT_SELLER_SETTINGS.mpesaInboxSync).toBe(false);
+    expect(DEFAULT_SELLER_SETTINGS.scanMissedSmsOnLaunch).toBe(false);
+    expect(DEFAULT_SELLER_SETTINGS.offersAutoReply).toBe(false);
+    expect(DEFAULT_SELLER_SETTINGS.retryDelaySeconds).toBe(0);
+    expect(DEFAULT_SELLER_SETTINGS.keyInputDelayMs).toBe(0);
+    expect(DEFAULT_SELLER_SETTINGS.autoCloseDialogs).toBe(true);
+    expect(DEFAULT_SELLER_SETTINGS.notifyOnProcessing).toBe(true);
+    expect(DEFAULT_SELLER_SETTINGS.autoDeleteDays).toBe(0);
+    expect(DEFAULT_SELLER_SETTINGS.theme).toBe("SYSTEM");
+    expect(DEFAULT_SELLER_SETTINGS.eddyPayApiToken).toBe("");
+  });
+
+  it("validates Phase 49 ranges and enums", () => {
+    expect(validateSellerSettingsInput({ retryDelaySeconds: 121 }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ keyInputDelayMs: 5001 }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ theme: "BLUE" }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ weekStart: "FRIDAY" }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ homeDataRange: "YEAR" }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ autoDeleteDays: -1 }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ newClientDays: 0 }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ churnClientDays: 366 }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ signatureLearningNumber: "abc" }).ok).toBe(false);
+    expect(validateSellerSettingsInput({ signatureLearningNumber: "0712345678" }).ok).toBe(true);
+    expect(validateSellerSettingsInput({ eddyPayApiToken: "x".repeat(256) }).ok).toBe(false);
+    const ok = validateSellerSettingsInput({
+      mpesaInboxSync: true, offersAutoReply: true, theme: "DARK",
+      homeDataRange: "TODAY", autoDeleteDays: 90, hapticFeedback: true,
+    });
+    expect(ok.ok).toBe(true);
+  });
+
   it("rejects welcome text over 500 characters", () => {
     expect(validateSellerSettingsInput({ welcomeSmsText: "x".repeat(501) }).ok).toBe(false);
     expect(validateSellerSettingsInput({ welcomeSmsText: "x".repeat(500) }).ok).toBe(true);
@@ -104,6 +144,8 @@ describe("device permission reports (Phase 16)", () => {
     expect(result.value.callPhone).toBe(false);
     expect(result.value.readContacts).toBe(null);
     expect(result.value.notifications).toBe(null);
+    expect(result.value.readSms).toBe(null);
+    expect(result.value.receiveSms).toBe(null);
   });
 
   it("rejects non-boolean permission values", () => {

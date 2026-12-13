@@ -419,8 +419,8 @@ function seedActiveSubscription(db: any): void {
 
 
 describe("stored-only list (Phase 18)", () => {
-  it("only the sender filter is still stored-only", () => {
-    expect(STORED_ONLY_SETTING_KEYS).toEqual(["senderFilter"]);
+  it("sender filter is real since Phase 49; week start, signature learning and Eddy Pay stay stored-only", () => {
+    expect(STORED_ONLY_SETTING_KEYS).toEqual(["weekStart", "signatureLearningNumber", "eddyPayApiToken"]);
   });
 
   it("a partial save still resolves the new on-by-default toggles", async () => {

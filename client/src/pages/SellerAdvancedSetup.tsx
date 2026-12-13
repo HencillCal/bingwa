@@ -7,7 +7,7 @@ import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/Select";
 import { Switch } from "@/components/ui/switch";
-import { POLL_INTERVAL_MS, type SpeedMode, type UssdSimSetting } from "@shared/sellerSettings";
+import { POLL_INTERVAL_MS, type HomeDataRange, type SpeedMode, type ThemeSetting, type UssdSimSetting, type WeekStartSetting } from "@shared/sellerSettings";
 import {
   BACKUP_PASSWORD_MIN_LENGTH,
   decryptBackup,
@@ -45,6 +45,25 @@ type FormState = {
   alreadyRecommendedSmsText: string;
   autoScheduledSms: boolean;
   autoScheduledSmsText: string;
+  mpesaInboxSync: boolean;
+  scanMissedSmsOnLaunch: boolean;
+  offersAutoReply: boolean;
+  retryDelaySeconds: number;
+  keyInputDelayMs: number;
+  autoCloseDialogs: boolean;
+  notifyOnFailed: boolean;
+  notifyOnProcessing: boolean;
+  hapticFeedback: boolean;
+  theme: ThemeSetting;
+  weekStart: WeekStartSetting;
+  homeDataRange: HomeDataRange;
+  autoDeleteDays: number;
+  newClientDays: number;
+  churnClientDays: number;
+  signatureLearningNumber: string;
+  clientToContactsSync: boolean;
+  pushNotifications: boolean;
+  eddyPayApiToken: string;
 };
 
 const OUTCOME_MESSAGES: Array<{
@@ -355,6 +374,17 @@ export default function SellerAdvancedSetup() {
   const updateMutation = trpc.seller.settings.update.useMutation();
   const [form, setForm] = useState<FormState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [newSender, setNewSender] = useState("");
+
+  // Phase 49 — theme preview on this page (the executor applies the same
+  // setting to its own screens; most website pages keep their light
+  // shop colours, the dark class covers themed components).
+  useEffect(() => {
+    if (!form) return;
+    const dark = form.theme === "DARK" ||
+      (form.theme === "SYSTEM" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.classList.toggle("dark", dark);
+  }, [form?.theme]);
 
   useEffect(() => {
     if (settingsQuery.data && form === null) {
@@ -386,6 +416,27 @@ export default function SellerAdvancedSetup() {
         alreadyRecommendedSmsText: data.alreadyRecommendedSmsText,
         autoScheduledSms: data.autoScheduledSms,
         autoScheduledSmsText: data.autoScheduledSmsText,
+        mpesaInboxSync: data.mpesaInboxSync,
+        scanMissedSmsOnLaunch: data.scanMissedSmsOnLaunch,
+        offersAutoReply: data.offersAutoReply,
+        retryDelaySeconds: data.retryDelaySeconds,
+        keyInputDelayMs: data.keyInputDelayMs,
+        autoCloseDialogs: data.autoCloseDialogs,
+        notifyOnFailed: data.notifyOnFailed,
+        notifyOnProcessing: data.notifyOnProcessing,
+        hapticFeedback: data.hapticFeedback,
+        theme: data.theme,
+        weekStart: data.weekStart,
+        homeDataRange: data.homeDataRange,
+        autoDeleteDays: data.autoDeleteDays,
+        newClientDays: data.newClientDays,
+        churnClientDays: data.churnClientDays,
+        signatureLearningNumber: data.signatureLearningNumber,
+        clientToContactsSync: data.clientToContactsSync,
+        pushNotifications: data.pushNotifications,
+        // Masked by the server (••••last4). Saving it back unchanged
+        // keeps the saved token; typing a new one replaces it.
+        eddyPayApiToken: data.eddyPayApiToken,
       });
     }
   }, [settingsQuery.data, form]);
@@ -399,7 +450,7 @@ export default function SellerAdvancedSetup() {
     setNotice(null);
   };
 
-  return <SellerShell title="Advanced Setup" subtitle="How the executor phone dials USSD and handles payments. Only the sender filter is still saved-only — the rest of these settings work now.">
+  return <SellerShell title="Advanced Setup" subtitle="How the executor phone dials USSD, handles payments and syncs M-PESA messages. Settings marked saved-only are stored but not active yet.">
     {!form ? (
       <section className="rounded-3xl border border-[#dfe9e2] bg-white p-6 shadow-sm"><p className="text-sm text-[#66736f]">Loading settings…</p></section>
     ) : (
@@ -471,6 +522,48 @@ export default function SellerAdvancedSetup() {
                 suffix="retries"
                 onChange={value => set("autoRetryMax", value)}
               />
+              <NumberField
+                label="Retry delay"
+                hint="Seconds the executor waits before dialling a retry, so the network has time to settle."
+                value={form.retryDelaySeconds}
+                min={0}
+                max={120}
+                suffix="seconds"
+                onChange={value => set("retryDelaySeconds", value)}
+              />
+              <NumberField
+                label="Key input delay"
+                hint="Milliseconds a USSD dialog is left to settle before the executor closes it. Raise it if dialogs close before you can read them."
+                value={form.keyInputDelayMs}
+                min={0}
+                max={5000}
+                suffix="milliseconds"
+                onChange={value => set("keyInputDelayMs", value)}
+              />
+              <ToggleRow
+                title="Auto-close USSD dialogs"
+                hint="Close finished USSD dialogs automatically. When off, the final dialog stays on the phone screen until you dismiss it."
+                checked={form.autoCloseDialogs}
+                onChange={checked => set("autoCloseDialogs", checked)}
+              />
+              <ToggleRow
+                title="Notify on processing"
+                hint="Show the order being processed in the executor phone's notification while it dials."
+                checked={form.notifyOnProcessing}
+                onChange={checked => set("notifyOnProcessing", checked)}
+              />
+              <ToggleRow
+                title="Notify on failed"
+                hint="Post a phone notification when a job fails or its result cannot be confirmed."
+                checked={form.notifyOnFailed}
+                onChange={checked => set("notifyOnFailed", checked)}
+              />
+              <ToggleRow
+                title="Vibration"
+                hint="Vibrate the executor phone when a job finishes."
+                checked={form.hapticFeedback}
+                onChange={checked => set("hapticFeedback", checked)}
+              />
             </div>
           </section>
 
@@ -484,16 +577,63 @@ export default function SellerAdvancedSetup() {
                 onChange={checked => set("processPaybillSales", checked)}
                 warning={!form.processPaybillSales ? "When off, till payments are recorded but never mark an order paid — those orders stay awaiting payment." : null}
               />
-              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
-                <span className="flex flex-wrap items-center gap-2">Sender filter <StoredOnlyBadge /></span>
-                <input
-                  value={form.senderFilter}
-                  onChange={event => set("senderFilter", event.target.value)}
-                  placeholder="MPESA,Paybill"
-                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
-                />
-                <span className="text-xs font-normal text-[#5f7168]">Comma-separated sender IDs, e.g. MPESA. This filter is saved for a future SMS payment check and does not change anything yet.</span>
-              </label>
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                Verified senders
+                <div className="flex flex-wrap gap-2">
+                  {form.senderFilter.split(",").map(part => part.trim()).filter(Boolean).map(sender => (
+                    <span key={sender} className="inline-flex items-center gap-1.5 rounded-full bg-[#eaf6ef] px-3 py-1 text-xs font-bold text-[#0d6b5d]">
+                      {sender}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${sender}`}
+                        className="text-[#0d6b5d] hover:text-[#b34037]"
+                        onClick={() => set("senderFilter", form.senderFilter.split(",").map(part => part.trim()).filter(part => part && part !== sender).join(","))}
+                      >×</button>
+                    </span>
+                  ))}
+                </div>
+                <span className="flex gap-2">
+                  <input
+                    value={newSender}
+                    onChange={event => setNewSender(event.target.value.toUpperCase())}
+                    placeholder="Add sender, e.g. MPESA"
+                    aria-label="Add verified sender"
+                    className="h-11 flex-1 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="rounded-full"
+                    onClick={() => {
+                      const sender = newSender.trim();
+                      if (!sender) return;
+                      const current = form.senderFilter.split(",").map(part => part.trim()).filter(Boolean);
+                      if (!current.includes(sender)) set("senderFilter", [...current, sender].join(","));
+                      setNewSender("");
+                    }}
+                  >Add</Button>
+                </span>
+                <span className="text-xs font-normal text-[#5f7168]">Only SMS from these senders is synced to M-PESA Messages — everything else is ignored on the phone and rejected by the server. Keep at least one sender.</span>
+              </div>
+              <ToggleRow
+                title="Sync M-PESA messages"
+                hint="The executor phone sends payment messages from your verified senders to the M-PESA Messages page. Needs SMS permission on the phone. A synced message never marks an order paid by itself."
+                checked={form.mpesaInboxSync}
+                onChange={checked => set("mpesaInboxSync", checked)}
+              />
+              <ToggleRow
+                title="Scan missed messages on launch"
+                hint="When the executor app opens, it checks the SMS inbox for payment messages that arrived while it was closed."
+                checked={form.scanMissedSmsOnLaunch}
+                onChange={checked => set("scanMissedSmsOnLaunch", checked)}
+              />
+              <ToggleRow
+                title="OFFERS auto-reply"
+                hint="When a customer texts OFFERS to the executor phone, it replies with your published plans, prices and how to pay — at most once per hour per customer."
+                checked={form.offersAutoReply}
+                onChange={checked => set("offersAutoReply", checked)}
+              />
+              <a href="/seller/mpesa-messages" className="text-sm font-bold text-[#087e58] hover:underline">Open M-PESA Messages →</a>
             </div>
 
             <h2 className="mt-6 text-lg font-bold">Phone</h2>
@@ -579,6 +719,125 @@ export default function SellerAdvancedSetup() {
                 checked={form.cloudSync}
                 onChange={checked => set("cloudSync", checked)}
               />
+            </div>
+
+            <h2 className="mt-6 text-lg font-bold">App settings</h2>
+            <div className="mt-4 grid gap-2">
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                Theme
+                <Select
+                  value={form.theme}
+                  onChange={value => set("theme", value as ThemeSetting)}
+                  options={[
+                    { value: "SYSTEM", label: "System — follow the phone" },
+                    { value: "LIGHT", label: "Light" },
+                    { value: "DARK", label: "Dark" },
+                  ]}
+                  ariaLabel="Theme"
+                />
+                <span className="text-xs font-normal text-[#5f7168]">Applies to the executor app's screens. Website pages keep their shop colours.</span>
+              </div>
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                <span className="flex flex-wrap items-center gap-2">Week starts on <StoredOnlyBadge /></span>
+                <Select
+                  value={form.weekStart}
+                  onChange={value => set("weekStart", value as WeekStartSetting)}
+                  options={[
+                    { value: "MONDAY", label: "Monday" },
+                    { value: "SUNDAY", label: "Sunday" },
+                  ]}
+                  ariaLabel="Week starts on"
+                />
+              </div>
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                Home data range
+                <Select
+                  value={form.homeDataRange}
+                  onChange={value => set("homeDataRange", value as HomeDataRange)}
+                  options={[
+                    { value: "TODAY", label: "Today" },
+                    { value: "LAST_7_DAYS", label: "Last 7 days" },
+                    { value: "LAST_30_DAYS", label: "Last 30 days" },
+                    { value: "ALL_TIME", label: "All time" },
+                  ]}
+                  ariaLabel="Home data range"
+                />
+                <span className="text-xs font-normal text-[#5f7168]">The range the dashboard sales overview opens with.</span>
+              </div>
+              <NumberField
+                label="Auto-delete old messages & logs"
+                hint="Delete M-PESA messages and executor logs older than this. 0 keeps everything."
+                value={form.autoDeleteDays}
+                min={0}
+                max={3650}
+                suffix="days"
+                onChange={value => set("autoDeleteDays", value)}
+              />
+              <NumberField
+                label="New client window"
+                hint="A buyer first seen within this many days is marked New client on the Customers page."
+                value={form.newClientDays}
+                min={1}
+                max={90}
+                suffix="days"
+                onChange={value => set("newClientDays", value)}
+              />
+              <NumberField
+                label="Churn window"
+                hint="A buyer with no purchase for this many days is marked Churn risk on the Customers page."
+                value={form.churnClientDays}
+                min={1}
+                max={365}
+                suffix="days"
+                onChange={value => set("churnClientDays", value)}
+              />
+              <label className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                <span className="flex flex-wrap items-center gap-2">Signature learning number <StoredOnlyBadge /></span>
+                <input
+                  value={form.signatureLearningNumber}
+                  onChange={event => set("signatureLearningNumber", event.target.value)}
+                  placeholder="0712345678"
+                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
+                />
+                <span className="text-xs font-normal text-[#5f7168]">Saved for a future USSD menu learning feature. Nothing is dialled or learned yet.</span>
+              </label>
+              <ToggleRow
+                title="Save clients to phone contacts"
+                hint="Write new customers into the executor phone's contacts. Needs contacts permission on the phone; without it nothing is written."
+                checked={form.clientToContactsSync}
+                onChange={checked => set("clientToContactsSync", checked)}
+              />
+              <ToggleRow
+                title="Phone notifications"
+                hint="Allow the executor app's alert notifications (for example job failures). The running-service notice always shows while the executor is on."
+                checked={form.pushNotifications}
+                onChange={checked => set("pushNotifications", checked)}
+              />
+              <div className="grid gap-2 rounded-2xl border border-[#e4ece6] p-4 text-sm font-semibold text-[#31524a]">
+                <span className="flex flex-wrap items-center gap-2">Eddy Pay SMS API token <StoredOnlyBadge /></span>
+                <input
+                  type="password"
+                  value={form.eddyPayApiToken}
+                  onChange={event => set("eddyPayApiToken", event.target.value)}
+                  placeholder="Paste your Eddy Pay token"
+                  autoComplete="off"
+                  aria-label="Eddy Pay SMS API token"
+                  className="h-11 rounded-xl border border-[#d7e3dc] px-3 font-normal outline-none focus:border-[#087e58]"
+                />
+                <span className="text-xs font-normal leading-5 text-[#5f7168]">
+                  {form.eddyPayApiToken.startsWith("••••")
+                    ? `A token is saved (${form.eddyPayApiToken}). Type a new one to replace it, or clear it below. `
+                    : "No token saved. "}
+                  Eddy Pay is not connected yet — the token is stored safely and never shown in full, and nothing is sent to Eddy Pay.
+                </span>
+                {form.eddyPayApiToken !== "" && (
+                  <span>
+                    <Button type="button" variant="outline" className="rounded-full" onClick={() => set("eddyPayApiToken", "")}>
+                      Clear saved token
+                    </Button>
+                  </span>
+                )}
+              </div>
             </div>
           </section>
         </div>

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { accountVerificationCodes, adminOffers, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, tokenOffers, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
+import { accountVerificationCodes, adminOffers, auditEvents, backgroundJobs, bulkSmsCampaigns, bulkSmsRecipients, c2bCallbacks, catalogueProducts, customers, deviceLinks, mpesaInboxMessages, fulfillmentAttempts, InsertUser, offerSchedules, offerSignatures, orderItems, orders, passkeyChallenges, passkeyCredentials, paymentTransactions, scheduledSales, sellerApplications, sellerAutoSms, sellerMemberships, sellerOffers, sellerSettings, signatureSteps, supportMessages, tokenOffers, storefrontCards, storefronts, tokenReservations, users, ussdPurchases, ussdSubscriptions, ussdTokenBalances, ussdTokenDebits } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { canReviewSellerApplication, normalizeKenyanPhone } from "./sellerValidation";
 import { DarajaCallback, DarajaC2bCallback, DarajaStkQueryResult, buildStkReference, getDarajaConfig, initiateDarajaStkPush, queryDarajaStkPush } from "./daraja";
@@ -11,6 +11,18 @@ import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTem
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
 import { computeSetupGuide, type SetupGuide } from "@shared/setupGuide";
+import {
+  buildOffersReply,
+  customerInsight,
+  decideInboxRerun,
+  inboxDedupeKey,
+  isMaskedSecret,
+  maskSecret,
+  parseMpesaSms,
+  retentionCutoff,
+  senderMatchesFilter,
+  type CustomerInsight,
+} from "@shared/mpesaInbox";
 import {
   BACKUP_CAPS,
   offerBackupKey,
@@ -2491,6 +2503,8 @@ export type CustomerStatus = "ACTIVE" | "AUTO_OFF" | "BLACKLISTED";
 const CUSTOMER_STATUSES: CustomerStatus[] = ["ACTIVE", "AUTO_OFF", "BLACKLISTED"];
 
 export type CustomerListItem = {
+  /** Phase 49 — client-metrics bucket from the shop's thresholds; set by listCustomers. */
+  insight?: CustomerInsight;
   id: number;
   phone: string;
   name: string | null;
@@ -2680,8 +2694,22 @@ export async function listCustomers(
     db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1),
   ]);
   const storefront = storefrontRows[0];
+  // Phase 49 — client-metrics thresholds from Advanced Setup bucket each
+  // customer (NEW / REGULAR / CHURN_RISK / NEVER_BOUGHT) for the
+  // Customers page badges.
+  const withInsight = list.customers.map(customer => ({
+    ...customer,
+    insight: customerInsight({
+      totalPurchases: customer.totalPurchases,
+      createdAt: customer.createdAt,
+      lastPurchaseAt: customer.lastPurchaseAt,
+      newClientDays: settings.newClientDays,
+      churnClientDays: settings.churnClientDays,
+    }),
+  }));
   return {
     ...list,
+    customers: withInsight,
     contactsSync: {
       requestedAt: storefront?.contactsSyncRequestedAt ?? null,
       lastSyncedAt: storefront?.contactsLastSyncedAt ?? null,
@@ -3640,7 +3668,7 @@ export async function reportBulkSmsRecipient(
   return reportBulkSmsRecipientWithDb(db, storefrontId, input);
 }
 
-export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; status: "draft" | "open" | "paused" }) {
+export async function updateSellerStorefront(userId: number, input: { name: string; supportPhone: string; contactEmail?: string; tillNumber?: string; c2bShortcode?: string; organization?: string; status: "draft" | "open" | "paused" }) {
   const access = await requireSellerStorefront(userId);
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
@@ -3653,6 +3681,9 @@ export async function updateSellerStorefront(userId: number, input: { name: stri
   };
   // Omitted email (till-only saves) must not clear an existing contact address.
   if (input.contactEmail !== undefined) patch.contactEmail = input.contactEmail.trim() || null;
+  // Phase 49 — organisation name for the OFFERS reply header. Omitted
+  // (till-only saves) must not clear it; empty clears it.
+  if (input.organization !== undefined) patch.organization = input.organization.trim().slice(0, 160) || null;
   await db.update(storefronts).set(patch).where(eq(storefronts.id, access.storefront.id));
   return db.select().from(storefronts).where(eq(storefronts.id, access.storefront.id)).limit(1).then(rows => rows[0]);
 }
@@ -4152,6 +4183,30 @@ export function sellerSettingsFromRow(storefrontId: number, row: Record<string, 
     alreadyRecommendedSmsText: settingsString(row?.alreadyRecommendedSmsText, "") || d.alreadyRecommendedSmsText,
     autoScheduledSms: settingsBool(row?.autoScheduledSms, d.autoScheduledSms),
     autoScheduledSmsText: settingsString(row?.autoScheduledSmsText, "") || d.autoScheduledSmsText,
+    mpesaInboxSync: settingsBool(row?.mpesaInboxSync, d.mpesaInboxSync),
+    scanMissedSmsOnLaunch: settingsBool(row?.scanMissedSmsOnLaunch, d.scanMissedSmsOnLaunch),
+    offersAutoReply: settingsBool(row?.offersAutoReply, d.offersAutoReply),
+    retryDelaySeconds: settingsInt(row?.retryDelaySeconds, d.retryDelaySeconds),
+    keyInputDelayMs: settingsInt(row?.keyInputDelayMs, d.keyInputDelayMs),
+    autoCloseDialogs: settingsBool(row?.autoCloseDialogs, d.autoCloseDialogs),
+    notifyOnFailed: settingsBool(row?.notifyOnFailed, d.notifyOnFailed),
+    notifyOnProcessing: settingsBool(row?.notifyOnProcessing, d.notifyOnProcessing),
+    hapticFeedback: settingsBool(row?.hapticFeedback, d.hapticFeedback),
+    theme: row?.theme === "LIGHT" || row?.theme === "DARK" ? row.theme : d.theme,
+    weekStart: row?.weekStart === "SUNDAY" ? row.weekStart : d.weekStart,
+    homeDataRange:
+      row?.homeDataRange === "TODAY" || row?.homeDataRange === "LAST_30_DAYS" || row?.homeDataRange === "ALL_TIME"
+        ? row.homeDataRange
+        : d.homeDataRange,
+    autoDeleteDays: settingsInt(row?.autoDeleteDays, d.autoDeleteDays),
+    newClientDays: settingsInt(row?.newClientDays, d.newClientDays),
+    churnClientDays: settingsInt(row?.churnClientDays, d.churnClientDays),
+    signatureLearningNumber: settingsString(row?.signatureLearningNumber, d.signatureLearningNumber),
+    clientToContactsSync: settingsBool(row?.clientToContactsSync, d.clientToContactsSync),
+    pushNotifications: settingsBool(row?.pushNotifications, d.pushNotifications),
+    // Phase 49 — the Eddy Pay token is write-only: only its masked form
+    // ever leaves the server (settings page, device status, backup).
+    eddyPayApiToken: maskSecret(settingsString(row?.eddyPayApiToken, "")),
   };
 }
 
@@ -4180,6 +4235,12 @@ export async function updateSellerSettingsWithDb(db: Database, storefrontId: num
   // Purchasing customers are always saved automatically; older clients
   // may still send this setting, but it can no longer turn saving off.
   validated.value.autoSaveContacts = true;
+  // Phase 49 — a masked Eddy Pay token coming back means "keep the
+  // saved one" (the full value is never sent out, so it cannot be
+  // re-saved). An empty string is an explicit clear.
+  if (validated.value.eddyPayApiToken !== undefined && isMaskedSecret(validated.value.eddyPayApiToken)) {
+    delete validated.value.eddyPayApiToken;
+  }
   const existing = await db.select().from(sellerSettings).where(eq(sellerSettings.storefrontId, storefrontId)).limit(1);
   if (existing[0]) {
     await db.update(sellerSettings).set({ ...validated.value }).where(eq(sellerSettings.storefrontId, storefrontId));
@@ -4208,6 +4269,330 @@ export async function updateSellerSettingsForDevice(storefrontId: number, input:
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   return updateSellerSettingsWithDb(db, storefrontId, input);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 49 — M-PESA inbox (executor SMS sync + Rerun + OFFERS reply).
+//
+// The executor phone syncs payment SMS from verified senders only
+// (sellerSettings.senderFilter — checked on the phone and again here, so
+// a tampered client cannot inject messages from other senders). A synced
+// SMS is evidence for the seller to read, never a verified payment: SMS
+// text can be forged, so sync and Rerun never mark an order paid, never
+// credit tokens and never queue delivery. Rerun only links a message to
+// an order whose payment the server already verified with the same
+// receipt code (stored C2B callback / SUCCESS payment row — the same
+// verified path applyDarajaC2bCallbackWithDb uses), or flags a matching
+// waiting order for the seller's manual review. See
+// docs/phases/PHASE-49-MPESA-INBOX-EXECUTOR-SETTINGS.md.
+// ---------------------------------------------------------------------------
+
+export type MpesaInboxSyncMessage = {
+  sender: string;
+  body: string;
+  receivedAt: string;
+};
+
+export type MpesaInboxSyncResult = {
+  received: number;
+  inserted: number;
+  duplicates: number;
+  rejectedSender: number;
+  matched: number;
+  deletedExpired: number;
+};
+
+/** Order already verified as paid with this receipt code, or null. */
+async function verifiedOrderIdForReceiptWithDb(
+  db: Database,
+  storefrontId: number,
+  receiptCode: string | null,
+): Promise<number | null> {
+  if (!receiptCode) return null;
+  const c2bRows = await db.select().from(c2bCallbacks)
+    .where(eq(c2bCallbacks.transId, receiptCode)).limit(1);
+  const c2bOrderId = c2bRows[0]?.matchedOrderId ?? null;
+  if (c2bOrderId) {
+    const orderRows = await db.select().from(orders)
+      .where(and(eq(orders.id, c2bOrderId), eq(orders.storefrontId, storefrontId))).limit(1);
+    if (orderRows[0]) return c2bOrderId;
+  }
+  const paymentRows = await db.select().from(paymentTransactions)
+    .where(and(
+      eq(paymentTransactions.providerReference, receiptCode),
+      eq(paymentTransactions.state, "SUCCESS"),
+    )).limit(1);
+  const paymentOrderId = paymentRows[0]?.orderId ?? null;
+  if (paymentOrderId) {
+    const orderRows = await db.select().from(orders)
+      .where(and(eq(orders.id, paymentOrderId), eq(orders.storefrontId, storefrontId))).limit(1);
+    if (orderRows[0]) return paymentOrderId;
+  }
+  return null;
+}
+
+export async function syncMpesaInboxWithDb(
+  db: Database,
+  storefrontId: number,
+  deviceLinkId: number | null,
+  messages: MpesaInboxSyncMessage[],
+  now = new Date(),
+): Promise<MpesaInboxSyncResult> {
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  const result: MpesaInboxSyncResult = {
+    received: messages.length, inserted: 0, duplicates: 0,
+    rejectedSender: 0, matched: 0, deletedExpired: 0,
+  };
+  for (const message of messages.slice(0, 200)) {
+    const sender = typeof message?.sender === "string" ? message.sender.trim().slice(0, 64) : "";
+    const body = typeof message?.body === "string" ? message.body.trim().slice(0, 2000) : "";
+    const receivedAt = new Date(message?.receivedAt ?? "");
+    if (!sender || !body || Number.isNaN(receivedAt.getTime())) {
+      result.rejectedSender += 1;
+      continue;
+    }
+    // Verified Senders, enforced server-side as well as on the phone.
+    if (!senderMatchesFilter(sender, settings.senderFilter)) {
+      result.rejectedSender += 1;
+      continue;
+    }
+    const parsed = parseMpesaSms(body);
+    const dedupeHash = createHash("sha256")
+      .update(inboxDedupeKey({ sender, body, receiptCode: parsed.receiptCode, receivedAt }))
+      .digest("hex");
+    const existing = await db.select().from(mpesaInboxMessages)
+      .where(and(
+        eq(mpesaInboxMessages.storefrontId, storefrontId),
+        eq(mpesaInboxMessages.dedupeHash, dedupeHash),
+      )).limit(1);
+    if (existing[0]) {
+      result.duplicates += 1;
+      continue;
+    }
+    const verifiedOrderId = await verifiedOrderIdForReceiptWithDb(db, storefrontId, parsed.receiptCode);
+    const outgoing = parsed.kind === "SENT" || parsed.kind === "PAID";
+    try {
+      await db.insert(mpesaInboxMessages).values({
+        storefrontId,
+        deviceLinkId,
+        sender,
+        body,
+        receiptCode: parsed.receiptCode,
+        amountKes: parsed.amountKes,
+        phone: parsed.phone,
+        receivedAt,
+        dedupeHash,
+        status: verifiedOrderId ? "MATCHED" : outgoing ? "IGNORED" : "NEW",
+        matchedOrderId: verifiedOrderId,
+        rerunNote: verifiedOrderId
+          ? "Receipt code matches a payment the server already verified."
+          : outgoing
+            ? "Money going out, not a payment received."
+            : null,
+      });
+      result.inserted += 1;
+      if (verifiedOrderId) result.matched += 1;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      result.duplicates += 1;
+    }
+  }
+  // Auto-delete retention (Advanced Setup): inbox rows only, and only
+  // when the seller set a window. 0 = keep forever.
+  const cutoff = retentionCutoff(settings.autoDeleteDays, now);
+  if (cutoff) {
+    const deleted = await db.delete(mpesaInboxMessages)
+      .where(and(
+        eq(mpesaInboxMessages.storefrontId, storefrontId),
+        lt(mpesaInboxMessages.receivedAt, cutoff),
+      ));
+    result.deletedExpired = affectedRowCount(deleted);
+  }
+  return result;
+}
+
+export async function syncMpesaInbox(deviceLinkId: number, messages: MpesaInboxSyncMessage[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const storefrontId = await storefrontIdForDeviceLink(db, deviceLinkId);
+  return syncMpesaInboxWithDb(db, storefrontId, deviceLinkId, messages);
+}
+
+export type MpesaInboxListItem = {
+  id: number;
+  sender: string;
+  body: string;
+  receiptCode: string | null;
+  amountKes: number | null;
+  phone: string | null;
+  receivedAt: Date;
+  status: "NEW" | "MATCHED" | "IGNORED" | "RERUN_QUEUED";
+  matchedOrderId: number | null;
+  matchedOrderReference: string | null;
+  rerunNote: string | null;
+  createdAt: Date;
+};
+
+export async function listMpesaInboxWithDb(
+  db: Database,
+  storefrontId: number,
+  input: { search?: string; limit?: number } = {},
+): Promise<MpesaInboxListItem[]> {
+  const limit = Math.min(200, Math.max(1, input.limit ?? 100));
+  const rows = await db.select().from(mpesaInboxMessages)
+    .where(eq(mpesaInboxMessages.storefrontId, storefrontId))
+    .orderBy(desc(mpesaInboxMessages.receivedAt))
+    .limit(500);
+  const search = (input.search ?? "").trim().toLowerCase();
+  const filtered = rows.filter(row => {
+    if (!search) return true;
+    return [row.sender, row.body, row.receiptCode ?? "", row.phone ?? "", String(row.amountKes ?? "")]
+      .some(field => field.toLowerCase().includes(search));
+  }).slice(0, limit);
+  const orderIds = [...new Set(filtered.map(row => row.matchedOrderId).filter((id): id is number => id !== null))];
+  const orderRows = orderIds.length === 0 ? [] : await db.select().from(orders)
+    .where(and(eq(orders.storefrontId, storefrontId), inArray(orders.id, orderIds)));
+  const referenceById = new Map(orderRows.map(order => [order.id, order.publicId]));
+  return filtered.map(row => ({
+    id: row.id,
+    sender: row.sender,
+    body: row.body,
+    receiptCode: row.receiptCode,
+    amountKes: row.amountKes,
+    phone: row.phone,
+    receivedAt: row.receivedAt,
+    status: row.status,
+    matchedOrderId: row.matchedOrderId,
+    matchedOrderReference: row.matchedOrderId ? referenceById.get(row.matchedOrderId) ?? null : null,
+    rerunNote: row.rerunNote,
+    createdAt: row.createdAt,
+  }));
+}
+
+export async function listMpesaInbox(userId: number, input: { search?: string; limit?: number } = {}) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return listMpesaInboxWithDb(db, access.storefront.id, input);
+}
+
+/**
+ * Rerun one inbox message. Idempotent and money-safe: it never marks an
+ * order paid (an SMS can be forged). It links to an already-verified
+ * payment by receipt code, or flags a matching waiting order for the
+ * seller's manual review, and says plainly which happened.
+ */
+export async function rerunMpesaInboxMessageWithDb(
+  db: Database,
+  storefrontId: number,
+  messageId: number,
+  actorUserId?: number,
+) {
+  const rows = await db.select().from(mpesaInboxMessages)
+    .where(and(
+      eq(mpesaInboxMessages.id, messageId),
+      eq(mpesaInboxMessages.storefrontId, storefrontId),
+    )).limit(1);
+  const message = rows[0];
+  if (!message) throw new Error("That message was not found in your M-PESA inbox.");
+  const parsed = parseMpesaSms(message.body);
+  const verifiedOrderId = await verifiedOrderIdForReceiptWithDb(db, storefrontId, message.receiptCode);
+  let candidateOrderIds: number[] = [];
+  if (verifiedOrderId === null && message.amountKes !== null && message.phone) {
+    // Same amount + payer match the till-payment path uses, with a wider
+    // window: Rerun is the seller re-checking later, not a live callback.
+    const cutoff = new Date(new Date(message.receivedAt).getTime() - 7 * 86_400_000);
+    const candidates = await db.select().from(orders).where(and(
+      eq(orders.storefrontId, storefrontId),
+      eq(orders.status, "AWAITING_PAYMENT"),
+      eq(orders.totalKes, message.amountKes),
+      eq(orders.payingPhone, message.phone),
+      gte(orders.createdAt, cutoff),
+    )).orderBy(desc(orders.createdAt)).limit(5);
+    candidateOrderIds = candidates.map(order => order.id);
+  }
+  const decision = decideInboxRerun({
+    status: message.status,
+    matchedOrderId: message.matchedOrderId,
+    kind: parsed.kind,
+    amountKes: message.amountKes,
+    phone: message.phone,
+    verifiedOrderId,
+    candidateOrderIds,
+  });
+  if (decision.action !== "ALREADY_MATCHED") {
+    const nextStatus =
+      decision.action === "MATCH_VERIFIED" ? "MATCHED"
+      : decision.action === "FLAG_MANUAL_REVIEW" || decision.action === "FLAG_AMBIGUOUS" ? "RERUN_QUEUED"
+      : decision.action === "NOT_A_PAYMENT" ? "IGNORED"
+      : "NEW";
+    await db.update(mpesaInboxMessages).set({
+      status: nextStatus,
+      matchedOrderId: decision.matchedOrderId,
+      rerunNote: decision.note,
+    }).where(and(
+      eq(mpesaInboxMessages.id, message.id),
+      eq(mpesaInboxMessages.storefrontId, storefrontId),
+    ));
+    if (actorUserId) {
+      try {
+        await db.insert(auditEvents).values({
+          actorUserId,
+          action: "mpesa_inbox_rerun",
+          targetType: "mpesaInboxMessage",
+          targetReference: String(message.id),
+          storefrontId,
+          detail: `${decision.action}: ${decision.note}`,
+        });
+      } catch (error) {
+        console.error("[mpesa-inbox] rerun audit failed", error);
+      }
+    }
+  }
+  const updated = await listMpesaInboxWithDb(db, storefrontId, { limit: 500 });
+  return {
+    decision: decision.action,
+    note: decision.note,
+    message: updated.find(row => row.id === message.id) ?? null,
+  };
+}
+
+export async function rerunMpesaInboxMessage(userId: number, messageId: number) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return rerunMpesaInboxMessageWithDb(db, access.storefront.id, messageId, userId);
+}
+
+/**
+ * The OFFERS auto-reply for this shop, built from published plans. The
+ * executor caches the last text it fetched (device status) so a reply
+ * still goes out when the phone is briefly offline.
+ */
+export async function getOffersReplyForStorefrontWithDb(db: Database, storefrontId: number) {
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  if (!settings.offersAutoReply) return { enabled: false, text: null as string | null };
+  const storefrontRows = await db.select().from(storefronts)
+    .where(eq(storefronts.id, storefrontId)).limit(1);
+  const storefront = storefrontRows[0];
+  if (!storefront) return { enabled: false, text: null as string | null };
+  const rows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+    .from(sellerOffers)
+    .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+    .where(and(
+      eq(sellerOffers.storefrontId, storefrontId),
+      eq(catalogueProducts.ownerStorefrontId, storefrontId),
+      eq(sellerOffers.available, true),
+    ));
+  const text = buildOffersReply({
+    shopName: storefront.name,
+    organization: storefront.organization,
+    plans: rows.map(row => ({ name: row.product.name, priceKes: Number(row.offer.priceKes) })),
+    tillNumber: storefront.tillNumber,
+    c2bShortcode: storefront.c2bShortcode,
+    supportPhone: storefront.supportPhone,
+  });
+  return { enabled: true, text };
 }
 
 // ---------------------------------------------------------------------------
@@ -4308,7 +4693,9 @@ export async function exportSellerBackupWithDb(
 
   if (wanted.has("settings")) {
     const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
-    const { storefrontId: _ignored, ...rest } = settings;
+    // Phase 49 — the Eddy Pay token is a secret: never in a backup,
+    // not even masked.
+    const { storefrontId: _ignored, eddyPayApiToken: _secret, ...rest } = settings;
     payload.collections.settings = rest;
   }
 
@@ -5004,6 +5391,7 @@ export type SellerProfile = {
   storefront: {
     id: number;
     name: string;
+    organization: string | null;
     slug: string;
     contactEmail: string | null;
     supportPhone: string | null;
@@ -5030,6 +5418,7 @@ export async function getSellerProfileWithDb(db: Database, storefrontId: number,
     storefront: {
       id: storefront.id,
       name: storefront.name,
+      organization: storefront.organization ?? null,
       slug: storefront.slug,
       contactEmail: storefront.contactEmail ?? null,
       supportPhone: storefront.supportPhone ?? null,
@@ -5470,6 +5859,11 @@ export async function getDeviceStatusWithDb(db: Database, deviceLinkId: number) 
     // from this status (USSD timeout, SIM, speed, delay after payment,
     // keep screen on) and applies them on the phone.
     settings,
+    // Phase 49 — OFFERS auto-reply text (published plans + how to pay),
+    // or disabled. The phone caches the last text so a reply still goes
+    // out while it is briefly offline. The Eddy Pay token inside
+    // settings is masked; the full value never reaches the phone.
+    offersReply: await getOffersReplyForStorefrontWithDb(db, link.storefrontId),
   };
 }
 

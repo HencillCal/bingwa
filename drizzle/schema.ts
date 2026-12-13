@@ -23,6 +23,9 @@ export const storefronts = mysqlTable("storefronts", {
   ownerUserId: int("ownerUserId"),
   slug: varchar("slug", { length: 96 }).notNull().unique(),
   name: varchar("name", { length: 160 }).notNull(),
+  // Phase 49 — organisation name shown in the OFFERS auto-reply header
+  // when set (Profile page). Null = shop name only.
+  organization: varchar("organization", { length: 160 }),
   supportPhone: varchar("supportPhone", { length: 32 }),
   contactEmail: varchar("contactEmail", { length: 320 }),
   notificationPhone: varchar("notificationPhone", { length: 32 }),
@@ -639,7 +642,7 @@ export const sellerAutoSms = mysqlTable("sellerAutoSms", {
 // Phase 16 — Permissions + Advanced Setup (Bingwa Auto APK port).
 //
 // One settings row per storefront. Defaults match the APK where the APK
-// states one (USSD timeout 40s, sender filter MPESA,Paybill) and match
+// states one (USSD timeout 40s) and match
 // current repo behaviour elsewhere (no delay after payment, NORMAL speed
 // = the previous 15s poll interval, auto-retry on with a cap of 5 so no
 // offer's own retry limit is lowered by default). See shared/
@@ -651,7 +654,7 @@ export const sellerSettings = mysqlTable("sellerSettings", {
   storefrontId: int("storefrontId").notNull().unique(),
   ussdSim: mysqlEnum("ussdSim", ["AUTO", "SIM1", "SIM2"]).default("AUTO").notNull(),
   ussdTimeoutSeconds: int("ussdTimeoutSeconds").default(40).notNull(),
-  senderFilter: varchar("senderFilter", { length: 200 }).default("MPESA,Paybill").notNull(),
+  senderFilter: varchar("senderFilter", { length: 200 }).default("MPESA,SAFARICOM,BINGWA-PAY,334").notNull(),
   processPaybillSales: boolean("processPaybillSales").default(true).notNull(),
   delayAfterPaymentSeconds: int("delayAfterPaymentSeconds").default(0).notNull(),
   autoRetry: boolean("autoRetry").default(true).notNull(),
@@ -676,9 +679,63 @@ export const sellerSettings = mysqlTable("sellerSettings", {
   alreadyRecommendedSmsText: varchar("alreadyRecommendedSmsText", { length: 500 }).default("").notNull(),
   autoScheduledSms: boolean("autoScheduledSms").default(false).notNull(),
   autoScheduledSmsText: varchar("autoScheduledSmsText", { length: 500 }).default("").notNull(),
+  // Phase 49 — M-PESA inbox + OFFERS auto-reply (all default off).
+  mpesaInboxSync: boolean("mpesaInboxSync").default(false).notNull(),
+  scanMissedSmsOnLaunch: boolean("scanMissedSmsOnLaunch").default(false).notNull(),
+  offersAutoReply: boolean("offersAutoReply").default(false).notNull(),
+  // Phase 49 — USSD settings the executor applies.
+  retryDelaySeconds: int("retryDelaySeconds").default(0).notNull(),
+  keyInputDelayMs: int("keyInputDelayMs").default(0).notNull(),
+  autoCloseDialogs: boolean("autoCloseDialogs").default(true).notNull(),
+  notifyOnFailed: boolean("notifyOnFailed").default(false).notNull(),
+  notifyOnProcessing: boolean("notifyOnProcessing").default(true).notNull(),
+  hapticFeedback: boolean("hapticFeedback").default(false).notNull(),
+  // Phase 49 — app settings. weekStart + signatureLearningNumber are
+  // stored-only; eddyPayApiToken is stored but never returned in full
+  // (masked in sellerSettingsFromRow) and Eddy Pay is not connected.
+  theme: mysqlEnum("theme", ["LIGHT", "DARK", "SYSTEM"]).default("SYSTEM").notNull(),
+  weekStart: mysqlEnum("weekStart", ["MONDAY", "SUNDAY"]).default("MONDAY").notNull(),
+  homeDataRange: mysqlEnum("homeDataRange", ["TODAY", "LAST_7_DAYS", "LAST_30_DAYS", "ALL_TIME"]).default("LAST_7_DAYS").notNull(),
+  autoDeleteDays: int("autoDeleteDays").default(0).notNull(),
+  newClientDays: int("newClientDays").default(7).notNull(),
+  churnClientDays: int("churnClientDays").default(30).notNull(),
+  signatureLearningNumber: varchar("signatureLearningNumber", { length: 32 }).default("").notNull(),
+  clientToContactsSync: boolean("clientToContactsSync").default(false).notNull(),
+  pushNotifications: boolean("pushNotifications").default(true).notNull(),
+  eddyPayApiToken: varchar("eddyPayApiToken", { length: 255 }).default("").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
+
+// Phase 49 — M-PESA inbox. Payment SMS the executor phone synced from
+// verified senders only (sellerSettings.senderFilter, checked on the
+// phone and again on the server). A row is evidence for the seller to
+// read — it is NOT a verified payment and never marks an order paid by
+// itself (SMS text can be forged). Rerun links a row to an order only
+// when its receipt code matches a payment the server already verified;
+// otherwise it flags a candidate order for manual review
+// (RERUN_QUEUED + rerunNote) without touching money state. dedupeHash
+// is unique per storefront so the live receiver and the missed-messages
+// scan can both report the same SMS safely.
+export const mpesaInboxMessages = mysqlTable("mpesaInboxMessages", {
+  id: int("id").autoincrement().primaryKey(),
+  storefrontId: int("storefrontId").notNull(),
+  deviceLinkId: int("deviceLinkId"),
+  sender: varchar("sender", { length: 64 }).notNull(),
+  body: text("body").notNull(),
+  receiptCode: varchar("receiptCode", { length: 32 }),
+  amountKes: int("amountKes"),
+  phone: varchar("phone", { length: 16 }),
+  receivedAt: timestamp("receivedAt").notNull(),
+  dedupeHash: varchar("dedupeHash", { length: 128 }).notNull(),
+  status: mysqlEnum("status", ["NEW", "MATCHED", "IGNORED", "RERUN_QUEUED"]).default("NEW").notNull(),
+  matchedOrderId: int("matchedOrderId"),
+  rerunNote: varchar("rerunNote", { length: 500 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, table => ({
+  storefrontDedupeUnique: uniqueIndex("mpesa_inbox_storefront_dedupe_unique").on(table.storefrontId, table.dedupeHash),
+  storefrontReceivedIdx: index("mpesa_inbox_storefront_received_idx").on(table.storefrontId, table.receivedAt),
+}));
 
 export const backgroundJobs = mysqlTable("backgroundJobs", {
   id: int("id").autoincrement().primaryKey(),
@@ -811,6 +868,7 @@ export type ScheduledSale = typeof scheduledSales.$inferSelect;
 export type BulkSmsCampaign = typeof bulkSmsCampaigns.$inferSelect;
 export type BulkSmsRecipient = typeof bulkSmsRecipients.$inferSelect;
 export type SellerSettingsRow = typeof sellerSettings.$inferSelect;
+export type MpesaInboxMessage = typeof mpesaInboxMessages.$inferSelect;
 export type SellerApplication = typeof sellerApplications.$inferSelect;
 export type SellerMembership = typeof sellerMemberships.$inferSelect;
 export type AccountingSettings = typeof accountingSettings.$inferSelect;

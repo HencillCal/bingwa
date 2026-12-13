@@ -92,7 +92,62 @@ class DeviceApi(private val context: Context) {
         client.newCall(request).execute().use { response ->
             if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
             if (!response.isSuccessful) throw DeviceApiException("Server returned HTTP ${response.code}.")
-            return DeviceStatus.fromJson(JSONObject(response.body?.string().orEmpty()))
+            val status = DeviceStatus.fromJson(JSONObject(response.body?.string().orEmpty()))
+            // Phase 49 — cache settings + the OFFERS reply text so the SMS
+            // receiver can act while the app is closed / briefly offline.
+            status.settings?.let { cacheSettings(it, status.offersReplyText) }
+            return status
+        }
+    }
+
+    /** Last settings the server reported, for the SMS receiver. Null until first status. */
+    fun cachedSettings(): SellerSettingsState? {
+        val raw = prefs.getString(KEY_CACHED_SETTINGS, null) ?: return null
+        return runCatching { SellerSettingsState.fromJson(JSONObject(raw)) }.getOrNull()
+    }
+
+    fun cachedOffersReply(): String? =
+        prefs.getString(KEY_CACHED_OFFERS_REPLY, null)?.takeIf { it.isNotBlank() }
+
+    private fun cacheSettings(settings: SellerSettingsState, offersReplyText: String?) {
+        prefs.edit()
+            .putString(KEY_CACHED_SETTINGS, settings.toJson().toString())
+            .putString(KEY_CACHED_OFFERS_REPLY, offersReplyText ?: "")
+            .apply()
+    }
+
+    /**
+     * Phase 49 — M-PESA inbox sync. Posts payment SMS from verified
+     * senders; the server re-checks the filter and dedupes, so reporting
+     * the same message twice (live + missed scan) is safe.
+     */
+    fun syncMpesaInbox(messages: List<InboxSms>): InboxSyncResult {
+        val array = org.json.JSONArray()
+        for (message in messages) {
+            array.put(
+                JSONObject()
+                    .put("sender", message.sender)
+                    .put("body", message.body)
+                    .put("receivedAt", message.receivedAtIso),
+            )
+        }
+        val payload = JSONObject().put("messages", array)
+        val request = Request.Builder()
+            .url("$baseUrl/api/device/mpesa-inbox")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (response.code == 401) throw DeviceApiAuthException(AUTH_REJECTED_MESSAGE)
+            if (!response.isSuccessful) throw DeviceApiException(errorMessage(body) ?: "M-PESA inbox sync failed with HTTP ${response.code}.")
+            val json = JSONObject(body)
+            return InboxSyncResult(
+                inserted = json.optInt("inserted"),
+                duplicates = json.optInt("duplicates"),
+                rejectedSender = json.optInt("rejectedSender"),
+            )
         }
     }
 
@@ -186,7 +241,9 @@ class DeviceApi(private val context: Context) {
                 val message = runCatching { JSONObject(response.body?.string().orEmpty()).optString("error") }.getOrNull().orEmpty()
                 throw DeviceApiException(message.ifBlank { "Settings could not be saved (HTTP ${response.code})." })
             }
-            return SellerSettingsState.fromJson(JSONObject(response.body?.string().orEmpty()))
+            val saved = SellerSettingsState.fromJson(JSONObject(response.body?.string().orEmpty()))
+            cacheSettings(saved, cachedOffersReply())
+            return saved
         }
     }
 
@@ -345,6 +402,8 @@ class DeviceApi(private val context: Context) {
         }
 
         private const val KEY_BASE_URL = "base_url"
+        private const val KEY_CACHED_SETTINGS = "cached_settings_json"
+        private const val KEY_CACHED_OFFERS_REPLY = "cached_offers_reply"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }
@@ -465,6 +524,8 @@ data class DeviceStatus(
     val settings: SellerSettingsState?,
     /** Phase 17 — true while the seller has paused automation from the website Profile page. */
     val automationPaused: Boolean,
+    /** Phase 49 — OFFERS auto-reply text from the server (published plans), null when off. */
+    val offersReplyText: String? = null,
 ) {
     companion object {
         fun fromJson(json: JSONObject): DeviceStatus {
@@ -497,6 +558,10 @@ data class DeviceStatus(
                 contactsLastSyncedAt = json.optString("contactsLastSyncedAt").takeIf { it.isNotBlank() && it != "null" },
                 settings = json.optJSONObject("settings")?.let(SellerSettingsState::fromJson),
                 automationPaused = json.optBoolean("automationPaused", false),
+                offersReplyText = json.optJSONObject("offersReply")
+                    ?.takeIf { it.optBoolean("enabled", false) }
+                    ?.optString("text")
+                    ?.takeIf { it.isNotBlank() && it != "null" },
             )
         }
     }
@@ -519,7 +584,47 @@ data class SellerSettingsState(
     val keepScreenOn: Boolean,
     val remoteControl: Boolean,
     val cloudSync: Boolean,
+    // Phase 49 — verified senders + inbox/OFFERS switches.
+    val senderFilter: String = "MPESA,SAFARICOM,BINGWA-PAY,334",
+    val mpesaInboxSync: Boolean = false,
+    val scanMissedSmsOnLaunch: Boolean = false,
+    val offersAutoReply: Boolean = false,
+    // Phase 49 — USSD settings.
+    val retryDelaySeconds: Int = 0,
+    val keyInputDelayMs: Int = 0,
+    val autoCloseDialogs: Boolean = true,
+    val notifyOnFailed: Boolean = false,
+    val notifyOnProcessing: Boolean = true,
+    val hapticFeedback: Boolean = false,
+    // Phase 49 — app settings.
+    val theme: String = "SYSTEM",
+    val autoDeleteDays: Int = 0,
+    val clientToContactsSync: Boolean = false,
+    val pushNotifications: Boolean = true,
 ) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("ussdSim", ussdSim)
+        .put("ussdTimeoutSeconds", ussdTimeoutSeconds)
+        .put("delayAfterPaymentSeconds", delayAfterPaymentSeconds)
+        .put("speedMode", speedMode)
+        .put("keepScreenOn", keepScreenOn)
+        .put("remoteControl", remoteControl)
+        .put("cloudSync", cloudSync)
+        .put("senderFilter", senderFilter)
+        .put("mpesaInboxSync", mpesaInboxSync)
+        .put("scanMissedSmsOnLaunch", scanMissedSmsOnLaunch)
+        .put("offersAutoReply", offersAutoReply)
+        .put("retryDelaySeconds", retryDelaySeconds)
+        .put("keyInputDelayMs", keyInputDelayMs)
+        .put("autoCloseDialogs", autoCloseDialogs)
+        .put("notifyOnFailed", notifyOnFailed)
+        .put("notifyOnProcessing", notifyOnProcessing)
+        .put("hapticFeedback", hapticFeedback)
+        .put("theme", theme)
+        .put("autoDeleteDays", autoDeleteDays)
+        .put("clientToContactsSync", clientToContactsSync)
+        .put("pushNotifications", pushNotifications)
+
     companion object {
         fun fromJson(json: JSONObject): SellerSettingsState = SellerSettingsState(
             ussdSim = json.optString("ussdSim").takeIf { it.isNotBlank() } ?: "AUTO",
@@ -529,6 +634,33 @@ data class SellerSettingsState(
             keepScreenOn = json.optBoolean("keepScreenOn", false),
             remoteControl = json.optBoolean("remoteControl", true),
             cloudSync = json.optBoolean("cloudSync", true),
+            senderFilter = json.optString("senderFilter").takeIf { it.isNotBlank() }
+                ?: "MPESA,SAFARICOM,BINGWA-PAY,334",
+            mpesaInboxSync = json.optBoolean("mpesaInboxSync", false),
+            scanMissedSmsOnLaunch = json.optBoolean("scanMissedSmsOnLaunch", false),
+            offersAutoReply = json.optBoolean("offersAutoReply", false),
+            retryDelaySeconds = json.optInt("retryDelaySeconds", 0).coerceIn(0, 120),
+            keyInputDelayMs = json.optInt("keyInputDelayMs", 0).coerceIn(0, 5000),
+            autoCloseDialogs = json.optBoolean("autoCloseDialogs", true),
+            notifyOnFailed = json.optBoolean("notifyOnFailed", false),
+            notifyOnProcessing = json.optBoolean("notifyOnProcessing", true),
+            hapticFeedback = json.optBoolean("hapticFeedback", false),
+            theme = json.optString("theme").takeIf { it == "LIGHT" || it == "DARK" } ?: "SYSTEM",
+            autoDeleteDays = json.optInt("autoDeleteDays", 0).coerceIn(0, 3650),
+            clientToContactsSync = json.optBoolean("clientToContactsSync", false),
+            pushNotifications = json.optBoolean("pushNotifications", true),
         )
     }
 }
+
+data class InboxSms(
+    val sender: String,
+    val body: String,
+    val receivedAtIso: String,
+)
+
+data class InboxSyncResult(
+    val inserted: Int,
+    val duplicates: Int,
+    val rejectedSender: Int,
+)

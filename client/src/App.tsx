@@ -24,6 +24,7 @@ const SellerSubscription = lazy(() => import("./pages/SellerSubscription"));
 const SellerCustomers = lazy(() => import("./pages/SellerCustomers"));
 const SellerScheduler = lazy(() => import("./pages/SellerScheduler"));
 const SellerBulkSms = lazy(() => import("./pages/SellerBulkSms"));
+const SellerMpesaInbox = lazy(() => import("./pages/SellerMpesaInbox"));
 const SellerPermissions = lazy(() => import("./pages/SellerPermissions"));
 const SellerAdvancedSetup = lazy(() => import("./pages/SellerAdvancedSetup"));
 const SellerSupport = lazy(() => import("./pages/SellerSupport"));
@@ -67,6 +68,7 @@ function Router() {
         <Route path={"/seller/customers"} component={SellerCustomers} />
         <Route path={"/seller/scheduler"} component={SellerScheduler} />
         <Route path={"/seller/bulk-sms"} component={SellerBulkSms} />
+        <Route path={"/seller/mpesa-messages"} component={SellerMpesaInbox} />
         <Route path={"/seller/permissions"} component={SellerPermissions} />
         <Route path={"/seller/advanced-setup"} component={SellerAdvancedSetup} />
         <Route path={"/seller/support"} component={SellerSupport} />

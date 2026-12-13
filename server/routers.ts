@@ -132,7 +132,7 @@ export const appRouter = router({
     // docs/phases/PHASE-15-TRANSACTIONS-DASHBOARD.md for what each
     // figure means. There is no airtime-balance source.
     dashboardOverview: sellerProcedure.input(z.object({
-      timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
+      timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_30_DAYS"]).optional(),
     }).optional()).query(({ ctx, input }) => db.getSellerDashboardOverview(ctx.user.id, input ?? {})),
     // Phase 22 — Executor download on the dashboard + update notice. The
     // latest published build (from the server env, same source as
@@ -162,6 +162,8 @@ export const appRouter = router({
         contactEmail: z.string().trim().email().max(320).optional().or(z.literal("")),
         tillNumber: z.string().trim().min(5).max(32).optional().or(z.literal("")),
         c2bShortcode: z.string().trim().min(5).max(16).optional().or(z.literal("")),
+        // Phase 49 — organisation name for the OFFERS reply header.
+        organization: z.string().trim().max(160).optional().or(z.literal("")),
         status: z.enum(["draft", "open", "paused"]),
       })).mutation(({ ctx, input }) => db.updateSellerStorefront(ctx.user.id, input)),
       devices: router({
@@ -199,7 +201,7 @@ export const appRouter = router({
       list: sellerProcedure.input(z.object({
         search: z.string().trim().max(120).optional(),
         status: z.enum(["ALL", "PROCESSING", "SUCCESSFUL", "FAILED"]).optional(),
-        timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS"]).optional(),
+        timeFilter: z.enum(["ALL_TIME", "TODAY", "YESTERDAY", "LAST_7_DAYS", "LAST_30_DAYS"]).optional(),
         page: z.number().int().min(1).max(1000).optional(),
         pageSize: z.number().int().min(1).max(50).optional(),
       }).optional()).query(({ ctx, input }) => db.listSellerTransactions(ctx.user.id, input ?? {})),
@@ -355,7 +357,43 @@ export const appRouter = router({
         alreadyRecommendedSmsText: z.string().max(500).optional(),
         autoScheduledSms: z.boolean().optional(),
         autoScheduledSmsText: z.string().max(500).optional(),
+        // Phase 49 — M-PESA inbox, USSD and app settings. Ranges/enums
+        // are checked again in shared/sellerSettings.ts.
+        mpesaInboxSync: z.boolean().optional(),
+        scanMissedSmsOnLaunch: z.boolean().optional(),
+        offersAutoReply: z.boolean().optional(),
+        retryDelaySeconds: z.number().int().min(0).max(120).optional(),
+        keyInputDelayMs: z.number().int().min(0).max(5000).optional(),
+        autoCloseDialogs: z.boolean().optional(),
+        notifyOnFailed: z.boolean().optional(),
+        notifyOnProcessing: z.boolean().optional(),
+        hapticFeedback: z.boolean().optional(),
+        theme: z.enum(["LIGHT", "DARK", "SYSTEM"]).optional(),
+        weekStart: z.enum(["MONDAY", "SUNDAY"]).optional(),
+        homeDataRange: z.enum(["TODAY", "LAST_7_DAYS", "LAST_30_DAYS", "ALL_TIME"]).optional(),
+        autoDeleteDays: z.number().int().min(0).max(3650).optional(),
+        newClientDays: z.number().int().min(1).max(90).optional(),
+        churnClientDays: z.number().int().min(1).max(365).optional(),
+        signatureLearningNumber: z.string().max(32).optional(),
+        clientToContactsSync: z.boolean().optional(),
+        pushNotifications: z.boolean().optional(),
+        // Write-only secret: stored server-side, only ever returned
+        // masked. Sending the masked value keeps the saved token.
+        eddyPayApiToken: z.string().max(255).optional(),
       }).strict()).mutation(({ ctx, input }) => db.updateSellerSettings(ctx.user.id, input)),
+    }),
+    // Phase 49 — M-PESA Messages. Payment SMS synced by the executor
+    // from verified senders. Rerun never marks an order paid from SMS
+    // text alone: it links to an already-verified payment by receipt
+    // code, or flags a matching waiting order for manual review.
+    inbox: router({
+      list: sellerProcedure.input(z.object({
+        search: z.string().trim().max(120).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      }).optional()).query(({ ctx, input }) => db.listMpesaInbox(ctx.user.id, input ?? {})),
+      rerun: sellerProcedure.input(z.object({
+        messageId: z.number().int().positive(),
+      }).strict()).mutation(({ ctx, input }) => db.rerunMpesaInboxMessage(ctx.user.id, input.messageId)),
     }),
     // Phase 48 — Encrypted Backup & Restore. Export returns plaintext
     // JSON for the seller's own shop only; the browser encrypts it with

@@ -354,6 +354,9 @@ export function validateBackupPayload(input: unknown): ValidatedBackup {
     const known = new Set(Object.keys(DEFAULT_SELLER_SETTINGS));
     const filtered: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(input.collections.settings)) {
+      // Phase 49 — the Eddy Pay token is a secret: a backup never
+      // carries it and a restore never sets it.
+      if (key === "eddyPayApiToken") continue;
       if (known.has(key)) filtered[key] = value;
     }
     const validated = validateSellerSettingsInput(filtered);

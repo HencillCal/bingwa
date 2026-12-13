@@ -187,6 +187,9 @@ export default function SellerCustomers() {
                   <div className="flex flex-col items-end gap-2">
                     <span className="flex items-center gap-1.5">
                       {customer.totalPurchases > 0 ? <span className="rounded-full bg-[#eaf6ef] px-2 py-0.5 text-[10px] font-bold text-[#15803d]">Purchased</span> : null}
+                      {/* Phase 49 — client-metrics bucket from Advanced Setup thresholds. */}
+                      {customer.insight === "NEW" ? <span className="rounded-full bg-[#eef3ff] px-2 py-0.5 text-[10px] font-bold text-[#3455a8]">New client</span> : null}
+                      {customer.insight === "CHURN_RISK" ? <span className="rounded-full bg-[#fff7df] px-2 py-0.5 text-[10px] font-bold text-[#80651f]">Churn risk</span> : null}
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${statusTone[customer.status]}`}>{statusLabels[customer.status]}</span>
                     </span>
                     <span className="flex items-center gap-2">

@@ -1532,8 +1532,8 @@ class MainActivity : Activity() {
             .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 val url = input.text.toString().trim().trimEnd('/')
-                if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                    profileMessage = "The platform address must start with http:// or https://."
+                if (!com.bingwa.executor.api.DeviceApi.isAllowedPlatformUrl(url)) {
+                    profileMessage = "Only Bingwa's own secure addresses are allowed (bingwa.hencill.com)."
                     profileMessageOk = false
                     Toast.makeText(this@MainActivity, profileMessage, Toast.LENGTH_LONG).show()
                     if (screen == "profile") renderProfile()
@@ -2325,7 +2325,15 @@ class MainActivity : Activity() {
                 domStorageEnabled = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                // Phase 46 — no mixed content, no file/content access,
+                // Safe Browsing on: the shop WebView can only ever be
+                // the HTTPS Bingwa site.
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                allowFileAccess = false
+                allowContentAccess = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
+                }
             }
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -2356,8 +2364,23 @@ class MainActivity : Activity() {
                     val host = url.host?.lowercase(Locale.ROOT).orEmpty()
                     val isExternalLink = scheme in EXTERNAL_LINK_SCHEMES ||
                         ((scheme == "http" || scheme == "https") && host == "wa.me")
-                    if (!isExternalLink) return false
-                    openExternalLink(url.toString())
+                    if (isExternalLink) {
+                        openExternalLink(url.toString())
+                        return true
+                    }
+                    // Phase 46 — only Bingwa's own hosts load inside the
+                    // app; any other web page opens in the browser, so a
+                    // stray link can never phish the seller's session
+                    // inside the trusted WebView.
+                    if (scheme == "https" &&
+                        host in com.bingwa.executor.api.DeviceApi.ALLOWED_HOSTS
+                    ) {
+                        return false
+                    }
+                    if (scheme == "http" || scheme == "https") {
+                        openUrl(url.toString())
+                        return true
+                    }
                     return true
                 }
 

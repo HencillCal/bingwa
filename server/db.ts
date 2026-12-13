@@ -11,6 +11,18 @@ import { BULK_SMS_BATCH_SIZE, MAX_BULK_SMS_RECIPIENTS, renderSmsTemplate, smsTem
 import { last7NairobiDays, matchesTransactionSearch, transactionStatusGroup, transactionTimeWindow, type TransactionStatusGroup, type TransactionTimeFilter } from "@shared/transactions";
 import { DEFAULT_SELLER_SETTINGS, validateDevicePermissions, validateSellerSettingsInput, type DevicePermissionState, type SellerSettings } from "@shared/sellerSettings";
 import { computeSetupGuide, type SetupGuide } from "@shared/setupGuide";
+import {
+  BACKUP_CAPS,
+  offerBackupKey,
+  planCustomerRestore,
+  planOfferRestore,
+  planScheduleRestore,
+  validateBackupPayload,
+  type BackupCollection,
+  type BackupOffer,
+  type BackupPayload,
+  type BackupRestoreResult,
+} from "@shared/backup";
 import { computeSubscriptionWindow, tokenDebitForDelivery, USSD_PLANS, ussdAccessReason, ussdPlanByCode, type UssdAccessReason, type UssdPlan, type UssdPlanCode } from "@shared/ussdPlans";
 import {
   exportOfferToExternal,
@@ -4196,6 +4208,350 @@ export async function updateSellerSettingsForDevice(storefrontId: number, input:
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
   return updateSellerSettingsWithDb(db, storefrontId, input);
+}
+
+// ---------------------------------------------------------------------------
+// Phase 48 — Encrypted Backup & Restore.
+//
+// The browser encrypts/decrypts the backup file with a seller-chosen
+// password (shared/backup.ts); the server only ever sees plaintext JSON
+// for the seller's own storefront, scoped by requireSellerStorefront
+// like every other seller function. Tokens, balances, subscriptions,
+// orders and payments are never exported and a restore payload that
+// mentions them is rejected in validateBackupPayload. Restore writes no
+// SMS: restoring schedules/customers must not message anyone.
+// ---------------------------------------------------------------------------
+
+export async function exportSellerBackupWithDb(
+  db: Database,
+  storefrontId: number,
+  collections: BackupCollection[],
+): Promise<BackupPayload> {
+  const wanted = new Set(collections);
+  const payload: BackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    collections: {},
+  };
+
+  if (wanted.has("offers") || wanted.has("schedules")) {
+    const rows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(
+        eq(sellerOffers.storefrontId, storefrontId),
+        eq(catalogueProducts.ownerStorefrontId, storefrontId),
+      ));
+    const byOfferId = new Map(rows.map(row => [row.offer.id, row]));
+    if (wanted.has("offers")) {
+      if (rows.length > BACKUP_CAPS.offers) {
+        throw new Error(`Your shop has more than ${BACKUP_CAPS.offers} plans, which is more than one backup can hold. Nothing was exported.`);
+      }
+      const windows = rows.length === 0 ? [] : await db.select().from(offerSchedules)
+        .where(inArray(offerSchedules.sellerOfferId, rows.map(row => row.offer.id)));
+      const windowsByOffer = new Map<number, { startTime: string; endTime: string }[]>();
+      for (const window of windows) {
+        const list = windowsByOffer.get(window.sellerOfferId) ?? [];
+        list.push({ startTime: window.startTime, endTime: window.endTime });
+        windowsByOffer.set(window.sellerOfferId, list);
+      }
+      payload.collections.offers = rows.map((row): BackupOffer => {
+        const alternative = row.offer.alternativeOfferId ? byOfferId.get(row.offer.alternativeOfferId) : undefined;
+        return {
+          name: row.product.name,
+          category: row.product.category,
+          value: row.product.value,
+          validity: row.product.validity,
+          description: row.product.description,
+          priceKes: Number(row.offer.priceKes),
+          available: row.offer.available,
+          ussdCode: row.offer.ussdCode,
+          referencePriceKes: row.offer.referencePriceKes === null ? null : Number(row.offer.referencePriceKes),
+          paymentMode: row.offer.paymentMode,
+          executeSim: row.offer.executeSim,
+          notificationSim: row.offer.notificationSim,
+          autoRetry: row.offer.autoRetry,
+          autoRetryMax: Number(row.offer.autoRetryMax),
+          pointsEnabled: row.offer.pointsEnabled,
+          isTunukiwa: row.offer.isTunukiwa,
+          confirmationSmsEnabled: row.offer.confirmationSmsEnabled,
+          confirmationSmsTemplate: row.offer.confirmationSmsTemplate,
+          confirmationSmsSimSlot: row.offer.confirmationSmsSimSlot,
+          schedules: windowsByOffer.get(row.offer.id) ?? [],
+          alternativeOffer: alternative
+            ? { name: alternative.product.name, category: alternative.product.category }
+            : null,
+        };
+      });
+    }
+    if (wanted.has("schedules")) {
+      // Only pending sales: executed/cancelled ones are order history.
+      const sales = await db.select().from(scheduledSales)
+        .where(and(eq(scheduledSales.storefrontId, storefrontId), eq(scheduledSales.status, "PENDING")));
+      const exportable = sales.filter(sale => byOfferId.has(sale.sellerOfferId));
+      if (exportable.length > BACKUP_CAPS.schedules) {
+        throw new Error(`Your shop has more than ${BACKUP_CAPS.schedules} pending schedules, which is more than one backup can hold. Nothing was exported.`);
+      }
+      payload.collections.schedules = exportable.map(sale => {
+        const row = byOfferId.get(sale.sellerOfferId)!;
+        return {
+          customerPhone: sale.customerPhone,
+          customerName: sale.customerName,
+          offerName: row.product.name,
+          offerCategory: row.product.category,
+          scheduledFor: new Date(sale.scheduledFor).toISOString(),
+          notes: sale.notes,
+        };
+      });
+    }
+  }
+
+  if (wanted.has("settings")) {
+    const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+    const { storefrontId: _ignored, ...rest } = settings;
+    payload.collections.settings = rest;
+  }
+
+  if (wanted.has("customers")) {
+    const rows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+    if (rows.length > BACKUP_CAPS.customers) {
+      throw new Error(`Your shop has more than ${BACKUP_CAPS.customers} customers, which is more than one backup can hold. Nothing was exported.`);
+    }
+    // Purchase totals are derived from orders and are never backed up.
+    payload.collections.customers = rows.map(row => ({
+      phone: row.phone,
+      name: row.name,
+      status: row.status,
+    }));
+  }
+
+  return payload;
+}
+
+export async function exportSellerBackup(userId: number, collections: BackupCollection[]): Promise<BackupPayload> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return exportSellerBackupWithDb(db, access.storefront.id, collections);
+}
+
+export async function restoreSellerBackupWithDb(
+  db: Database,
+  storefrontId: number,
+  input: unknown,
+  now = new Date(),
+): Promise<BackupRestoreResult> {
+  const validated = validateBackupPayload(input);
+  if (!validated.ok) throw new Error(validated.error);
+  const { collections } = validated.value;
+  const result: BackupRestoreResult = {
+    offersCreated: 0,
+    offersUpdated: 0,
+    customersCreated: 0,
+    customersUpdated: 0,
+    settingsApplied: false,
+    schedulesCreated: 0,
+    schedulesSkipped: 0,
+  };
+
+  // Plans first, so schedules from the same file can match them.
+  if (collections.offers) {
+    const existingRows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(
+        eq(sellerOffers.storefrontId, storefrontId),
+        eq(catalogueProducts.ownerStorefrontId, storefrontId),
+      ));
+    const existing = existingRows.map(row => ({
+      id: row.offer.id,
+      productId: row.product.id,
+      name: row.product.name,
+      category: row.product.category,
+    }));
+    const plan = planOfferRestore(existing, collections.offers);
+    // A shop cannot hold two plans with the same name (catalogue unique
+    // index): refuse up front, before any write, rather than failing
+    // half-way through the restore.
+    const existingNames = new Set(existing.map(row => row.name.trim().toLowerCase()));
+    for (const offer of plan.create) {
+      if (existingNames.has(offer.name.trim().toLowerCase())) {
+        throw new Error(`Your shop already has a plan named "${offer.name}" in a different type. Rename one of them, then restore again. Nothing was restored.`);
+      }
+    }
+    const offerValues = (offer: BackupOffer) => ({
+      priceKes: offer.priceKes,
+      available: offer.available,
+      ussdCode: offer.ussdCode,
+      referencePriceKes: offer.referencePriceKes,
+      paymentMode: offer.paymentMode,
+      executeSim: offer.executeSim,
+      notificationSim: offer.notificationSim,
+      autoRetry: offer.autoRetry,
+      autoRetryMax: offer.autoRetryMax,
+      pointsEnabled: offer.pointsEnabled,
+      isTunukiwa: offer.isTunukiwa,
+      confirmationSmsEnabled: offer.confirmationSmsEnabled,
+      confirmationSmsTemplate: offer.confirmationSmsTemplate,
+      confirmationSmsSimSlot: offer.confirmationSmsSimSlot,
+    });
+    const keyToOfferId = new Map(existing.map(row => [offerBackupKey(row.name, row.category), row.id]));
+    for (const { existing: match, incoming } of plan.update) {
+      await db.transaction(async tx => {
+        await tx.update(catalogueProducts).set({
+          category: incoming.category,
+          name: incoming.name,
+          value: incoming.value,
+          validity: incoming.validity,
+          description: incoming.description,
+          active: true,
+        }).where(eq(catalogueProducts.id, match.productId));
+        await tx.update(sellerOffers).set(offerValues(incoming))
+          .where(and(eq(sellerOffers.id, match.id), eq(sellerOffers.storefrontId, storefrontId)));
+        await tx.delete(offerSchedules).where(eq(offerSchedules.sellerOfferId, match.id));
+        if (incoming.schedules.length > 0) {
+          await tx.insert(offerSchedules).values(
+            incoming.schedules.map(window => ({ sellerOfferId: match.id, ...window })),
+          );
+        }
+      });
+      result.offersUpdated += 1;
+    }
+    for (const offer of plan.create) {
+      const offerId = await db.transaction(async tx => {
+        const productInsert = await tx.insert(catalogueProducts).values({
+          ownerStorefrontId: storefrontId,
+          category: offer.category,
+          name: offer.name,
+          value: offer.value,
+          validity: offer.validity,
+          description: offer.description,
+          active: true,
+        });
+        const productId = Number(productInsert[0].insertId);
+        const offerInsert = await tx.insert(sellerOffers).values({
+          storefrontId,
+          productId,
+          ...offerValues(offer),
+        });
+        const newOfferId = Number(offerInsert[0].insertId);
+        if (offer.schedules.length > 0) {
+          await tx.insert(offerSchedules).values(
+            offer.schedules.map(window => ({ sellerOfferId: newOfferId, ...window })),
+          );
+        }
+        return newOfferId;
+      });
+      keyToOfferId.set(offerBackupKey(offer.name, offer.category), offerId);
+      result.offersCreated += 1;
+    }
+    // Fallback links resolve by name + type once every plan exists; an
+    // unresolved or self link becomes no fallback, never a guess.
+    for (const offer of collections.offers) {
+      const offerId = keyToOfferId.get(offerBackupKey(offer.name, offer.category));
+      if (!offerId) continue;
+      const alternativeId = offer.alternativeOffer
+        ? keyToOfferId.get(offerBackupKey(offer.alternativeOffer.name, offer.alternativeOffer.category)) ?? null
+        : null;
+      await db.update(sellerOffers)
+        .set({ alternativeOfferId: alternativeId === offerId ? null : alternativeId })
+        .where(and(eq(sellerOffers.id, offerId), eq(sellerOffers.storefrontId, storefrontId)));
+    }
+  }
+
+  if (collections.settings && Object.keys(collections.settings).length > 0) {
+    await updateSellerSettingsWithDb(db, storefrontId, collections.settings);
+    result.settingsApplied = true;
+  }
+
+  if (collections.customers) {
+    const existingRows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+    const plan = planCustomerRestore(existingRows, collections.customers);
+    for (let i = 0; i < plan.create.length; i += 500) {
+      await db.insert(customers).values(plan.create.slice(i, i + 500).map(customer => ({
+        storefrontId,
+        phone: customer.phone,
+        name: customer.name,
+        status: customer.status,
+        // An imported list, not a purchase: totals stay 0 until a real
+        // order records one.
+        source: "contacts" as const,
+        totalPurchases: 0,
+        totalSpentKes: 0,
+        lastPurchaseAt: null,
+      })));
+    }
+    result.customersCreated = plan.create.length;
+    for (let i = 0; i < plan.update.length; i += 50) {
+      await Promise.all(plan.update.slice(i, i + 50).map(({ existing: match, incoming }) =>
+        db.update(customers).set({
+          // Never erase a name the shop already has with a blank from
+          // the backup; status (incl. blacklist) always restores.
+          ...(incoming.name ? { name: incoming.name } : {}),
+          status: incoming.status,
+        }).where(and(eq(customers.id, match.id), eq(customers.storefrontId, storefrontId))),
+      ));
+    }
+    result.customersUpdated = plan.update.length;
+  }
+
+  if (collections.schedules) {
+    const offerRows = await db.select({ offer: sellerOffers, product: catalogueProducts })
+      .from(sellerOffers)
+      .innerJoin(catalogueProducts, eq(sellerOffers.productId, catalogueProducts.id))
+      .where(and(
+        eq(sellerOffers.storefrontId, storefrontId),
+        eq(catalogueProducts.ownerStorefrontId, storefrontId),
+      ));
+    const offerIdByKey = new Map(offerRows.map(row => [offerBackupKey(row.product.name, row.product.category), row.offer.id]));
+    const pending = await db.select().from(scheduledSales)
+      .where(and(eq(scheduledSales.storefrontId, storefrontId), eq(scheduledSales.status, "PENDING")));
+    const offerKeyById = new Map(offerRows.map(row => [row.offer.id, offerBackupKey(row.product.name, row.product.category)]));
+    const pendingKeys = new Set(pending.flatMap(sale => {
+      const key = offerKeyById.get(sale.sellerOfferId);
+      return key ? [`${sale.customerPhone}\n${key}\n${new Date(sale.scheduledFor).toISOString()}`] : [];
+    }));
+    const customerRows = await db.select().from(customers).where(eq(customers.storefrontId, storefrontId));
+    const blacklistedPhones = new Set(customerRows.filter(row => row.status === "BLACKLISTED").map(row => row.phone));
+    const plan = planScheduleRestore(collections.schedules, {
+      offerKeys: new Set(offerIdByKey.keys()),
+      pendingKeys,
+      blacklistedPhones,
+      now,
+    });
+    for (const schedule of plan.insert) {
+      // Same as scheduling by hand, the customer joins the shop's list —
+      // but no auto-scheduled SMS is sent for a restore.
+      await ensureCustomerWithDb(db, storefrontId, schedule.customerPhone, schedule.customerName, "contacts");
+    }
+    for (let i = 0; i < plan.insert.length; i += 500) {
+      await db.insert(scheduledSales).values(plan.insert.slice(i, i + 500).map(schedule => ({
+        storefrontId,
+        customerPhone: schedule.customerPhone,
+        customerName: schedule.customerName,
+        sellerOfferId: offerIdByKey.get(offerBackupKey(schedule.offerName, schedule.offerCategory))!,
+        scheduledFor: new Date(schedule.scheduledFor),
+        notes: schedule.notes,
+        status: "PENDING" as const,
+        blockedReason: null,
+        failureReason: null,
+        executedOrderId: null,
+        executedAt: null,
+        lastCheckedAt: null,
+      })));
+    }
+    result.schedulesCreated = plan.insert.length;
+    result.schedulesSkipped = plan.skipped.length;
+  }
+
+  return result;
+}
+
+export async function restoreSellerBackup(userId: number, input: unknown): Promise<BackupRestoreResult> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return restoreSellerBackupWithDb(db, access.storefront.id, input);
 }
 
 /** Parse a stored permissionState JSON blob; a corrupt blob is Unknown, never an error. */

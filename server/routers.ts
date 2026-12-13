@@ -342,7 +342,34 @@ export const appRouter = router({
         welcomeSms: z.boolean().optional(),
         welcomeSmsText: z.string().max(500).optional(),
         globalAutoConfirmationSms: z.boolean().optional(),
+        // Phase 47 — customer outcome messages. These were missing from
+        // this strict input, so saving Advanced Setup with the message
+        // fields present was rejected; added with Phase 48.
+        failedSms: z.boolean().optional(),
+        failedSmsText: z.string().max(500).optional(),
+        unavailableSms: z.boolean().optional(),
+        unavailableSmsText: z.string().max(500).optional(),
+        disabledSms: z.boolean().optional(),
+        disabledSmsText: z.string().max(500).optional(),
+        alreadyRecommendedSms: z.boolean().optional(),
+        alreadyRecommendedSmsText: z.string().max(500).optional(),
+        autoScheduledSms: z.boolean().optional(),
+        autoScheduledSmsText: z.string().max(500).optional(),
       }).strict()).mutation(({ ctx, input }) => db.updateSellerSettings(ctx.user.id, input)),
+    }),
+    // Phase 48 — Encrypted Backup & Restore. Export returns plaintext
+    // JSON for the seller's own shop only; the browser encrypts it with
+    // a password the server never sees. Restore receives the decrypted
+    // JSON and validates it strictly in shared/backup.ts — tokens,
+    // balances, subscriptions, orders and payments are never part of a
+    // backup. See docs/phases/PHASE-48-ENCRYPTED-BACKUP-RESTORE.md.
+    backup: router({
+      export: sellerProcedure.input(z.object({
+        collections: z.array(z.enum(["offers", "settings", "customers", "schedules"])).min(1).max(4),
+      }).strict()).mutation(({ ctx, input }) => db.exportSellerBackup(ctx.user.id, input.collections)),
+      restore: sellerProcedure.input(z.object({
+        payload: z.unknown(),
+      }).strict()).mutation(({ ctx, input }) => db.restoreSellerBackup(ctx.user.id, input.payload)),
     }),
   }),
   admin: router({

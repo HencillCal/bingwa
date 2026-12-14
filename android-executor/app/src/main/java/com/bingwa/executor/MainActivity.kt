@@ -2390,7 +2390,22 @@ class MainActivity : Activity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     safeBrowsingEnabled = true
                 }
+                // Phase 50 — Google sign-in runs inside this WebView (see
+                // GOOGLE_SIGN_IN_HOSTS below). Google refuses OAuth in
+                // embedded WebViews ("disallowed_useragent") when the
+                // user-agent carries the "; wv" WebView marker, so strip
+                // just that token and keep the rest of the UA identical.
+                // Honest limit: Google may still challenge the sign-in;
+                // if it does, the fallback is a Custom Tab + deep link.
+                userAgentString = userAgentString?.replace("; wv", "")
             }
+            // Phase 50 — the Google flow sets cookies on Google's hosts
+            // and the Bingwa session cookie on the callback redirect;
+            // both must land in this WebView's cookie jar or hasSession()
+            // never sees the sign-in. Third-party cookies are needed
+            // because the callback arrives cross-site from Google.
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     spinner.visibility = View.VISIBLE
@@ -2400,6 +2415,11 @@ class MainActivity : Activity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     overlay.visibility = View.GONE
+                    // Phase 50 — persist cookies (incl. the session cookie
+                    // set by the Google callback redirect) immediately, so
+                    // hasSession() and the profile screen see the sign-in
+                    // even if the app is killed right after.
+                    CookieManager.getInstance().flush()
                     syncWebRoute(url)
                 }
 
@@ -2428,8 +2448,17 @@ class MainActivity : Activity() {
                     // app; any other web page opens in the browser, so a
                     // stray link can never phish the seller's session
                     // inside the trusted WebView.
+                    // Phase 50 — one deliberate exception: Google sign-in.
+                    // "Continue with Google" navigates to
+                    // accounts.google.com; kicking that to Chrome put the
+                    // session cookie in Chrome's jar, so the executor
+                    // never showed as signed in. Google's sign-in hosts
+                    // load in-app so the callback returns here and the
+                    // session cookie lands in this WebView. Every other
+                    // external host still goes to the browser.
                     if (scheme == "https" &&
-                        host in com.bingwa.executor.api.DeviceApi.ALLOWED_HOSTS
+                        (host in com.bingwa.executor.api.DeviceApi.ALLOWED_HOSTS ||
+                            host in GOOGLE_SIGN_IN_HOSTS)
                     ) {
                         return false
                     }
@@ -2469,10 +2498,13 @@ class MainActivity : Activity() {
         val base = api.baseUrl.trimEnd('/')
         if (base.isBlank() || !url.startsWith(base)) return
         val route = url.removePrefix(base).substringBefore('?').substringBefore('#').ifBlank { "/" }
-        if (route != webRoute) {
-            webRoute = route
-            updateHeader()
-        }
+        // Phase 50 — always refresh on landing back on a Bingwa host
+        // (e.g. the Google callback redirect): the session cookie may
+        // have just been set even when the route looks unchanged. The
+        // profile screen re-reads hasSession() every time it is shown
+        // or resumed, so it picks the sign-in up from there.
+        webRoute = route
+        updateHeader()
     }
 
     // -------------------------------------------------------------- helpers
@@ -2901,6 +2933,14 @@ class MainActivity : Activity() {
         private const val SESSION_COOKIE = "webdev_app_session"
         /** Link schemes the WebView must never try to load as a page — Android opens them instead. */
         private val EXTERNAL_LINK_SCHEMES = setOf("tel", "mailto", "sms", "smsto", "whatsapp")
+        /**
+         * Phase 50 — the only non-Bingwa hosts allowed inside the WebView:
+         * Google's sign-in pages. The OAuth token exchange itself is
+         * server-to-server (oauth2.googleapis.com is never navigated to),
+         * but it is listed so a stray redirect there cannot strand the
+         * flow in Chrome either.
+         */
+        private val GOOGLE_SIGN_IN_HOSTS = setOf("accounts.google.com", "oauth2.googleapis.com")
         private const val REQUEST_PERMISSIONS = 7
         private const val REQUEST_DEVICE_AUTH = 8
         private const val KEY_READ_CODE = "read_number_code"

@@ -348,3 +348,8 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Root cause: Phase 46 WebView allowlist kicked accounts.google.com to Chrome, so the session cookie landed in Chrome and hasSession() stayed false.
 - [x] Fix: Google sign-in hosts load in-app (all other external hosts still go to browser), "; wv" stripped from WebView UA (disallowed_useragent), CookieManager accept + third-party + flush on page finish, header refresh on return to Bingwa host. Executor 0.4.8 (code 25).
 - [ ] Osijo confirms real Google sign-in round-trip on his phone; if Google still refuses the WebView, next step is Custom Tab + deep link.
+
+## Phase 51 — Executor security audit + hardening (2026-12-15)
+- [x] Audited manifest/exported/permissions, token store, logs, WebView, SMS, network, accessibility, update path. Already-good list + honest limits in docs/phases/PHASE-51-EXECUTOR-SECURITY.md.
+- [x] Fixes: update download refuses redirects; APK signer+package verified before install; dataExtractionRules exclude all backup/transfer; BootReceiver permission; WebView file-URL access explicitly off + page downloads refused. Executor 0.4.9 (code 26).
+- [ ] Osijo confirms 0.4.9 installs over 0.4.8 and automation still runs on his phone.

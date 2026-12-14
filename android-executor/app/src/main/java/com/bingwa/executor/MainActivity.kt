@@ -2238,7 +2238,38 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Phase 51 — the downloaded update must be signed with the same key
+     * as the installed app and be this app's package, or it is refused
+     * before the installer ever sees it. (Android would refuse a
+     * mismatched update anyway; checking here gives a clear message
+     * and stops a tampered download reaching the install prompt.)
+     */
+    private fun updateSignatureMatches(file: java.io.File): Boolean {
+        return runCatching {
+            val pm = packageManager
+            val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            val installed = pm.getPackageInfo(packageName, flags)
+            val archive = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
+            if (archive.packageName != packageName) return false
+            fun digests(info: android.content.pm.PackageInfo): Set<String> =
+                info.signingInfo?.apkContentsSigners.orEmpty().map { signer ->
+                    java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(signer.toByteArray())
+                        .joinToString("") { "%02x".format(it) }
+                }.toSet()
+            val mine = digests(installed)
+            mine.isNotEmpty() && mine == digests(archive)
+        }.getOrDefault(false)
+    }
+
     private fun launchInstaller(file: java.io.File) {
+        if (!updateSignatureMatches(file)) {
+            updateMessage = "The downloaded update did not pass the signature check, so it was not installed. Try downloading again."
+            updateTone = Ui.DANGER
+            renderUpdates()
+            return
+        }
         try {
             val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
             startActivity(Intent(Intent.ACTION_VIEW).apply {
@@ -2387,6 +2418,12 @@ class MainActivity : Activity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 allowFileAccess = false
                 allowContentAccess = false
+                // Phase 51 — explicit, even though modern defaults are
+                // already false: no file-origin script access, ever.
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     safeBrowsingEnabled = true
                 }
@@ -2479,6 +2516,11 @@ class MainActivity : Activity() {
                     loadingLabel.text = "The website did not load. Tap here to try again."
                     overlay.visibility = View.VISIBLE
                 }
+            }
+            // Phase 51 — web pages cannot trigger file downloads in the
+            // app; updates come only through the checked update flow.
+            setDownloadListener { _, _, _, _, _ ->
+                Toast.makeText(this@MainActivity, "Downloads are not allowed inside the app.", Toast.LENGTH_LONG).show()
             }
             loadUrl(api.baseUrl.trimEnd('/') + webRoute)
         }

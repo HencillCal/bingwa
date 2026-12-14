@@ -343,3 +343,8 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Eddy Pay token field: stored server-side, masked everywhere, excluded from backups, honestly "not connected" (no endpoint invented). Week start + signature learning number stored-only and labelled. Organization field on Profile.
 - [x] Executor bumped to 0.4.7 (code 24) in build.gradle.kts.
 - [ ] NOT verified: Kotlin not compiled here (APK build on VPS), no real-device SMS/OFFERS/theme run, DB paths not run against MySQL, migration 0032 not applied. Deploy handled separately.
+
+## Phase 50 — Executor Google sign-in fix (2026-12-15)
+- [x] Root cause: Phase 46 WebView allowlist kicked accounts.google.com to Chrome, so the session cookie landed in Chrome and hasSession() stayed false.
+- [x] Fix: Google sign-in hosts load in-app (all other external hosts still go to browser), "; wv" stripped from WebView UA (disallowed_useragent), CookieManager accept + third-party + flush on page finish, header refresh on return to Bingwa host. Executor 0.4.8 (code 25).
+- [ ] Osijo confirms real Google sign-in round-trip on his phone; if Google still refuses the WebView, next step is Custom Tab + deep link.

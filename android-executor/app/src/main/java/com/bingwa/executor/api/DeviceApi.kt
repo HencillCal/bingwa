@@ -370,7 +370,15 @@ class DeviceApi(private val context: Context) {
             throw DeviceApiException("The update address is not a Bingwa address, so it was refused.")
         }
         val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
+        // Phase 51 — never follow redirects on the update download: a
+        // redirect could bounce the APK fetch to a host outside the
+        // allowlist even though the starting URL was checked.
+        val noRedirectClient = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+        noRedirectClient.newCall(request).execute().use { response ->
+            if (response.isRedirect) throw DeviceApiException("The update download tried to redirect, so it was refused.")
             if (!response.isSuccessful) throw DeviceApiException("Update download failed with HTTP ${response.code}.")
             val body = response.body ?: throw DeviceApiException("The update download was empty.")
             val total = body.contentLength().toInt().coerceAtLeast(0)

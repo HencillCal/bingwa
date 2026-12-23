@@ -24,6 +24,7 @@
  * tenant-scoped persistence.
  */
 import { validateUssdCode } from "./ussd";
+import { normalizePlanCategory } from "./plansLibrary";
 
 export type OfferType = "data" | "minutes" | "sms";
 export type OfferCategory = "Data" | "Minutes" | "SMS";
@@ -49,6 +50,8 @@ export interface ExternalOffer {
   id: string;
   name: string;
   type: OfferType;
+  /** Phase 52 — library grouping label (e.g. "Daily Data"); overrides the type-derived category. */
+  category?: string;
   priceKes: number;
   safPriceKes?: number;
   ussdCode: string;
@@ -85,7 +88,8 @@ export interface ExternalSignature {
 export interface ParsedOffer {
   externalKey: string;
   name: string;
-  category: OfferCategory;
+  /** Type-derived category, or the Phase 52 library category when supplied. */
+  category: string;
   value: string;
   validity: string;
   priceKes: number;
@@ -334,7 +338,11 @@ export function parseOfferImport(input: unknown): ParsedOfferImport {
     offers.push({
       externalKey,
       name,
-      category: OFFER_TYPE_TO_CATEGORY[type],
+      // Phase 52 — a supplied library category (e.g. "Daily Data") wins
+      // over the type-derived one; normalised so duplicates merge.
+      category: typeof raw.category === "string" && raw.category.trim()
+        ? normalizePlanCategory(raw.category.slice(0, 64))
+        : OFFER_TYPE_TO_CATEGORY[type],
       value: parsedValue.value,
       validity: parsedValue.validity,
       priceKes: raw.priceKes,
@@ -459,7 +467,8 @@ export function parseSignatureImport(input: unknown): ParsedSignatureImport {
 export interface ExportableOffer {
   externalKey: string;
   name: string;
-  category: OfferCategory;
+  /** Canonical category, or a Phase 52 library label like "Daily Data". */
+  category: string;
   priceKes: number;
   referencePriceKes: number | null;
   ussdCode: string;
@@ -473,14 +482,20 @@ export interface ExportableOffer {
 }
 
 export function exportOfferToExternal(offer: ExportableOffer): ExternalOffer {
+  const canonical = (["Data", "Minutes", "SMS"] as string[]).includes(offer.category)
+    ? (offer.category as OfferCategory)
+    : null;
   const external: ExternalOffer = {
     id: offer.externalKey,
     name: offer.name,
-    type: OFFER_CATEGORY_TO_TYPE[offer.category],
+    // Non-canonical library categories (Daily Data etc.) export as data
+    // type plus the category label, which import reads back exactly.
+    type: canonical ? OFFER_CATEGORY_TO_TYPE[canonical] : "data",
     priceKes: offer.priceKes,
     ussdCode: convertRepoUssdToApk(offer.ussdCode),
     isTunukiwa: offer.isTunukiwa,
   };
+  if (!canonical) external.category = offer.category;
   if (offer.referencePriceKes !== null) external.safPriceKes = offer.referencePriceKes;
   if (offer.alternativeExternalKey) external.alternativeOfferId = offer.alternativeExternalKey;
   if (offer.schedules.length > 0) external.schedules = offer.schedules;

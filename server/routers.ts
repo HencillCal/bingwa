@@ -154,6 +154,13 @@ export const appRouter = router({
       importSignatures: sellerProcedure.input(z.object({ signatures: z.array(z.unknown()) })).mutation(({ ctx, input }) => db.importSellerSignatures(ctx.user.id, input.signatures)),
       exportSignatures: sellerProcedure.mutation(({ ctx }) => db.exportSellerSignatures(ctx.user.id)),
       insertDefaultCatalog: sellerProcedure.mutation(({ ctx }) => db.insertDefaultCatalog(ctx.user.id)),
+      // Phase 52 — Browse plans library: ready-made plans from the admin
+      // catalog with real delivery stats; adding inserts them switched
+      // off and never changes existing plans.
+      library: sellerProcedure.query(({ ctx }) => db.listPlansLibrary(ctx.user.id)),
+      addFromLibrary: sellerProcedure.input(z.object({
+        externalKeys: z.array(z.string().trim().min(1).max(64)).min(1).max(200),
+      }).strict()).mutation(({ ctx, input }) => db.addPlansFromLibrary(ctx.user.id, input.externalKeys)),
     }),
     storefront: router({
       update: sellerProcedure.input(z.object({
@@ -380,6 +387,11 @@ export const appRouter = router({
         // Write-only secret: stored server-side, only ever returned
         // masked. Sending the masked value keeps the saved token.
         eddyPayApiToken: z.string().max(255).optional(),
+        // Phase 52 — "For all plans" overrides.
+        globalExecuteSim: z.enum(["PLAN", "SIM1", "SIM2"]).optional(),
+        globalMessageSim: z.enum(["PLAN", "SIM1", "SIM2"]).optional(),
+        globalAutoRetry: z.enum(["PLAN", "ON", "OFF"]).optional(),
+        globalPoints: z.enum(["PLAN", "ON", "OFF"]).optional(),
       }).strict()).mutation(({ ctx, input }) => db.updateSellerSettings(ctx.user.id, input)),
     }),
     // Phase 49 — M-PESA Messages. Payment SMS synced by the executor
@@ -437,6 +449,7 @@ export const appRouter = router({
         id: z.number().int().positive().optional(),
         name: z.string().trim().min(2).max(160),
         type: z.enum(["data", "minutes", "sms"]),
+        category: z.string().trim().max(64).nullable().optional(),
         priceKes: z.number().int().min(1).max(100000),
         safPriceKes: z.number().int().min(1).max(100000).nullable().optional(),
         ussdCode: z.string().trim().min(3).max(128),

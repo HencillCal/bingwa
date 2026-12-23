@@ -44,10 +44,20 @@ import {
   planAlternativeLinks,
   resolveActiveOffer,
   type ImportIssue,
-  type OfferCategory,
   type ParsedOffer,
   type SchedulableOffer,
 } from "@shared/offers";
+import {
+  aggregateDeliveryStats,
+  categoryForAdminOffer,
+  detectLibraryChanges,
+  planLibraryAddSelection,
+  resolveGlobalSim,
+  resolveGlobalSwitch,
+  resolveRetryCap,
+  type DeliveryStats,
+} from "@shared/plansLibrary";
+import { convertApkUssdToRepo } from "@shared/offers";
 import defaultOffers from "./data/default-offers.json";
 import defaultSignatures from "./data/default-signatures.json";
 import { classifyFulfillmentError, FulfillmentOutcome, FulfillmentProvider, MockFulfillmentProvider, UnsupportedFulfillmentCapabilityError } from "./fulfillment";
@@ -2311,8 +2321,9 @@ export async function importSellerOffers(userId: number, rawOffers: unknown[]): 
 export async function exportSellerOffers(userId: number) {
   const access = await requireSellerStorefront(userId);
   const rows = await listDetailedCatalogueForStorefront(access.storefront.id);
-  const isExportableCategory = (category: string): category is "Data" | "Minutes" | "SMS" =>
-    category === "Data" || category === "Minutes" || category === "SMS";
+  // Phase 52 — library categories (Daily Data etc.) round-trip via the
+  // exported category label, so they are exportable too.
+  const isExportableCategory = (_category: string): boolean => true;
   // Only offers that came from an import (externalKey) with a canonical
   // category and a USSD code round-trip exactly; manual plans without an
   // import key are counted, not silently dropped from the seller's view.
@@ -2321,7 +2332,7 @@ export async function exportSellerOffers(userId: number) {
     offers: exportable.map(row => exportOfferToExternal({
       externalKey: row.offer.externalKey!,
       name: row.product.name,
-      category: row.product.category as OfferCategory,
+      category: row.product.category,
       priceKes: row.offer.priceKes,
       referencePriceKes: row.offer.referencePriceKes,
       ussdCode: row.offer.ussdCode!,
@@ -2469,6 +2480,7 @@ export async function insertDefaultCatalog(userId: number) {
         id: offer.externalKey,
         name: offer.name,
         type: offer.type,
+        category: categoryForAdminOffer(offer),
         priceKes: offer.priceKes,
         safPriceKes: offer.safPriceKes ?? undefined,
         ussdCode: offer.ussdCode,
@@ -2478,6 +2490,197 @@ export async function insertDefaultCatalog(userId: number) {
   const offers = await importSellerOffersWithDb(db, access.storefront.id, source);
   const signatures = await importSellerSignaturesWithDb(db, access.storefront.id, defaultSignatures as unknown[]);
   return { offers, signatures, source: published.length > 0 ? "admin" as const : "bundled" as const };
+}
+
+
+// ---------------------------------------------------------------------------
+// Phase 52 — Browse plans library. The library is the admin-published
+// catalog (Phase 42; Osijo sets it — prices are never changed here).
+// Sellers browse it grouped by category, see real anonymised delivery
+// success from recorded fulfilment attempts across shops (never invented
+// numbers), and add selected plans SWITCHED OFF. Adding never changes
+// plans the seller already has; already-added plans are marked Added and
+// cannot be re-added. Check now compares the library with the seller's
+// copies and reports differences without touching their plans.
+// ---------------------------------------------------------------------------
+
+export type LibraryPlan = {
+  externalKey: string;
+  name: string;
+  category: string;
+  type: "data" | "minutes" | "sms";
+  priceKes: number;
+  safPriceKes: number | null;
+  /** USSD as shown to sellers (pppp = customer number). */
+  ussdCode: string;
+  isTunukiwa: boolean;
+  status: "new" | "added";
+  /** Real delivery stats, or null when nothing has been recorded yet. */
+  stats: DeliveryStats | null;
+  /** Differences vs the seller's copy (added plans only). */
+  changes: string[];
+};
+
+export type PlansLibrary = {
+  plans: LibraryPlan[];
+  total: number;
+  newCount: number;
+  checkedAt: Date;
+  source: "admin" | "bundled";
+};
+
+async function publishedLibraryOffersWithDb(db: Database) {
+  const published = await db.select().from(adminOffers)
+    .where(eq(adminOffers.published, true))
+    .orderBy(adminOffers.sortOrder, adminOffers.id);
+  if (published.length > 0) {
+    return {
+      source: "admin" as const,
+      offers: published.map(offer => ({
+        externalKey: offer.externalKey,
+        name: offer.name,
+        type: offer.type,
+        category: categoryForAdminOffer(offer),
+        priceKes: offer.priceKes,
+        safPriceKes: offer.safPriceKes ?? null,
+        ussdCode: offer.ussdCode,
+        isTunukiwa: offer.isTunukiwa,
+      })),
+    };
+  }
+  // Bundled fallback before the admin seeds any offers (same rule as
+  // Insert Default Catalog). Invalid entries (doubled asterisk) hidden.
+  const bundled = (defaultOffers as Array<Record<string, unknown>>)
+    .filter(offer => typeof offer.id === "string" && typeof offer.name === "string"
+      && typeof offer.priceKes === "number" && typeof offer.ussdCode === "string"
+      && !String(offer.ussdCode).includes("**"))
+    .map(offer => {
+      const type = (["data", "minutes", "sms"].includes(String(offer.type)) ? String(offer.type) : "data") as "data" | "minutes" | "sms";
+      return {
+        externalKey: String(offer.id),
+        name: String(offer.name),
+        type,
+        category: categoryForAdminOffer({ type, name: String(offer.name) }),
+        priceKes: Number(offer.priceKes),
+        safPriceKes: typeof offer.safPriceKes === "number" ? offer.safPriceKes : null,
+        ussdCode: String(offer.ussdCode),
+        isTunukiwa: Boolean(offer.isTunukiwa),
+      };
+    });
+  return { source: "bundled" as const, offers: bundled };
+}
+
+export async function listPlansLibraryWithDb(db: Database, storefrontId: number): Promise<PlansLibrary> {
+  const { source, offers } = await publishedLibraryOffersWithDb(db);
+  const sellerRows = await db.select({ offer: sellerOffers })
+    .from(sellerOffers)
+    .where(eq(sellerOffers.storefrontId, storefrontId));
+  const copies = new Map<string, { priceKes: number; referencePriceKes: number | null; ussdCode: string | null }>();
+  for (const row of sellerRows) {
+    if (row.offer.externalKey) {
+      copies.set(row.offer.externalKey, {
+        priceKes: row.offer.priceKes,
+        referencePriceKes: row.offer.referencePriceKes,
+        ussdCode: row.offer.ussdCode,
+      });
+    }
+  }
+  // Real delivery success across all shops, anonymised: attempts join
+  // their order's item to the catalog externalKey. Only terminal
+  // outcomes count (see aggregateDeliveryStats).
+  const attemptRows = await db.select({
+    externalKey: sellerOffers.externalKey,
+    status: fulfillmentAttempts.status,
+    deviceLinkId: fulfillmentAttempts.deviceLinkId,
+    storefrontId: fulfillmentAttempts.storefrontId,
+  })
+    .from(fulfillmentAttempts)
+    .innerJoin(orderItems, eq(orderItems.orderId, fulfillmentAttempts.orderId))
+    .innerJoin(sellerOffers, eq(sellerOffers.id, orderItems.offerId))
+    .where(inArray(fulfillmentAttempts.status, ["DELIVERED", "FAILED"]));
+  const stats = aggregateDeliveryStats(attemptRows);
+  const changes = new Map(
+    detectLibraryChanges(offers, copies, code => convertApkUssdToRepo(code)).map(change => [change.externalKey, change.changes]),
+  );
+  const plans: LibraryPlan[] = offers.map(offer => ({
+    ...offer,
+    status: copies.has(offer.externalKey) ? "added" as const : "new" as const,
+    stats: stats.get(offer.externalKey) ?? null,
+    changes: changes.get(offer.externalKey) ?? [],
+  }));
+  return {
+    plans,
+    total: plans.length,
+    newCount: plans.filter(plan => plan.status === "new").length,
+    checkedAt: new Date(),
+    source,
+  };
+}
+
+export async function listPlansLibrary(userId: number): Promise<PlansLibrary> {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return listPlansLibraryWithDb(db, access.storefront.id);
+}
+
+/**
+ * Add selected library plans to the seller's catalogue, switched OFF.
+ * Already-added plans are skipped untouched; unknown keys are reported.
+ * Verified signatures for the added plans are applied like Insert
+ * Default Catalog does.
+ */
+export async function addPlansFromLibraryWithDb(db: Database, storefrontId: number, requestedKeys: string[]) {
+  const { offers } = await publishedLibraryOffersWithDb(db);
+  const sellerRows = await db.select({ externalKey: sellerOffers.externalKey })
+    .from(sellerOffers)
+    .where(eq(sellerOffers.storefrontId, storefrontId));
+  const existingKeys = new Set(sellerRows.map(row => row.externalKey).filter((key): key is string => Boolean(key)));
+  const selection = planLibraryAddSelection(offers.map(offer => offer.externalKey), existingKeys, requestedKeys);
+  const byKey = new Map(offers.map(offer => [offer.externalKey, offer]));
+  const source = selection.toAdd.map(key => {
+    const offer = byKey.get(key)!;
+    return {
+      id: offer.externalKey,
+      name: offer.name,
+      type: offer.type,
+      category: offer.category,
+      priceKes: offer.priceKes,
+      safPriceKes: offer.safPriceKes ?? undefined,
+      ussdCode: offer.ussdCode,
+      isTunukiwa: offer.isTunukiwa,
+      // Added plans arrive switched off — the seller tests, then enables.
+      active: false,
+    };
+  });
+  const imported = source.length > 0
+    ? await importSellerOffersWithDb(db, storefrontId, source)
+    : { imported: 0, updated: 0, skipped: 0, errors: [], warnings: [] };
+  let signaturesImported = 0;
+  if (selection.toAdd.length > 0) {
+    const wanted = new Set(selection.toAdd);
+    const signatureSource = (defaultSignatures as Array<Record<string, unknown>>)
+      .filter(signature => typeof signature.offerId === "string" && wanted.has(signature.offerId));
+    if (signatureSource.length > 0) {
+      const signatures = await importSellerSignaturesWithDb(db, storefrontId, signatureSource);
+      signaturesImported = signatures.imported;
+    }
+  }
+  return {
+    added: imported.imported,
+    alreadyAdded: selection.alreadyAdded.length,
+    unknown: selection.unknown.length,
+    signaturesImported,
+    errors: imported.errors,
+    warnings: imported.warnings,
+  };
+}
+
+export async function addPlansFromLibrary(userId: number, externalKeys: string[]) {
+  const access = await requireSellerStorefront(userId);
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return addPlansFromLibraryWithDb(db, access.storefront.id, externalKeys);
 }
 
 // ---------------------------------------------------------------------------
@@ -3980,6 +4183,8 @@ export type DeviceJob = {
   notificationSim: "SIM1" | "SIM2";
   paymentMode: "TILL_SIM" | "ALL";
   retryNumber: number;
+  /** Phase 52 — effective points flag after the "For all plans" override. */
+  pointsEnabled: boolean;
 };
 
 export async function authenticateDeviceToken(token: string) {
@@ -4086,6 +4291,10 @@ export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: numbe
       ? (await tx.select().from(sellerOffers).where(eq(sellerOffers.id, activeOffer.id)).limit(1))[0] ?? row.offer
       : row.offer;
     const retryNumber = Math.max(0, (Number(candidate.attempt.attemptKey.split("-").pop()) || 1) - 1);
+    // Phase 52 — "For all plans" overrides: the executor dials/messages
+    // on the SIM the server puts in the job, so a global SIM wins over
+    // the plan's own SIM here; PLAN keeps the plan's setting.
+    const shopSettings = await getSellerSettingsForStorefrontWithDb(tx as unknown as Database, link.storefrontId);
     return {
       job: {
         attemptKey: candidate.attempt.attemptKey,
@@ -4096,10 +4305,11 @@ export async function claimNextDeviceJobWithDb(db: Database, deviceLinkId: numbe
         validity: row.item.validitySnapshot,
         receivingPhone: candidate.order.receivingPhone,
         ussdCode: renderUssdCode(fulfilmentOffer.ussdCode!, candidate.order.receivingPhone),
-        executeSim: fulfilmentOffer.executeSim,
-        notificationSim: fulfilmentOffer.notificationSim,
+        executeSim: resolveGlobalSim(shopSettings.globalExecuteSim, fulfilmentOffer.executeSim),
+        notificationSim: resolveGlobalSim(shopSettings.globalMessageSim, fulfilmentOffer.notificationSim),
         paymentMode: fulfilmentOffer.paymentMode,
         retryNumber,
+        pointsEnabled: resolveGlobalSwitch(shopSettings.globalPoints, fulfilmentOffer.pointsEnabled),
       },
       blockedReason: null,
       ussdAccess,
@@ -4207,6 +4417,10 @@ export function sellerSettingsFromRow(storefrontId: number, row: Record<string, 
     // Phase 49 — the Eddy Pay token is write-only: only its masked form
     // ever leaves the server (settings page, device status, backup).
     eddyPayApiToken: maskSecret(settingsString(row?.eddyPayApiToken, "")),
+    globalExecuteSim: row?.globalExecuteSim === "SIM1" || row?.globalExecuteSim === "SIM2" ? row.globalExecuteSim : d.globalExecuteSim,
+    globalMessageSim: row?.globalMessageSim === "SIM1" || row?.globalMessageSim === "SIM2" ? row.globalMessageSim : d.globalMessageSim,
+    globalAutoRetry: row?.globalAutoRetry === "ON" || row?.globalAutoRetry === "OFF" ? row.globalAutoRetry : d.globalAutoRetry,
+    globalPoints: row?.globalPoints === "ON" || row?.globalPoints === "OFF" ? row.globalPoints : d.globalPoints,
   };
 }
 
@@ -5203,6 +5417,9 @@ export async function queueAutoSmsWithDb(
   targetKey: string,
   phoneInput: string,
   message: string,
+  // Phase 52 — SIM customer messages are sent from ("For all plans"
+  // override resolved by callers; AUTO = executor's default line).
+  simSlot: BulkSmsSimSlot = "AUTO",
 ): Promise<{ queued: boolean; campaignId: number | null }> {
   const phone = normalizeKenyanPhoneInput(phoneInput);
   if (!phone) return { queued: false, campaignId: null };
@@ -5227,7 +5444,7 @@ export async function queueAutoSmsWithDb(
     recipientFilter: "MANUAL",
     recipientCount: 1,
     blacklistedExcluded: 0,
-    simSlot: "AUTO",
+    simSlot,
     status: "QUEUED",
     sentCount: 0,
     failedCount: 0,
@@ -5265,7 +5482,9 @@ export async function queueWelcomeSmsWithDb(
 ): Promise<{ queued: boolean; campaignId: number | null }> {
   const canonical = normalizeKenyanPhoneInput(phone);
   if (!canonical) return { queued: false, campaignId: null };
-  return queueAutoSmsWithDb(db, storefrontId, "WELCOME", canonical, canonical, text);
+  const settings = await getSellerSettingsForStorefrontWithDb(db, storefrontId);
+  const simSlot = settings.globalMessageSim === "PLAN" ? "AUTO" : settings.globalMessageSim;
+  return queueAutoSmsWithDb(db, storefrontId, "WELCOME", canonical, canonical, text, simSlot);
 }
 
 /**
@@ -5300,7 +5519,15 @@ export async function queueOrderConfirmationSmsWithDb(
     }
   }
   const message = renderSmsTemplate(template, { bundle: bundleName });
-  return queueAutoSmsWithDb(db, storefrontId, "CONFIRMATION", `order:${orderId}`, order.receivingPhone, message);
+  // Phase 52 — customer-messages SIM: global override wins, else the
+  // plan's confirmation SIM, else AUTO.
+  let planSim: "SIM1" | "SIM2" | null = null;
+  if (item?.offerId) {
+    const offerRows = await db.select().from(sellerOffers).where(eq(sellerOffers.id, item.offerId)).limit(1);
+    planSim = offerRows[0]?.confirmationSmsSimSlot ?? null;
+  }
+  const simSlot = settings.globalMessageSim !== "PLAN" ? settings.globalMessageSim : (planSim ?? "AUTO");
+  return queueAutoSmsWithDb(db, storefrontId, "CONFIRMATION", `order:${orderId}`, order.receivingPhone, message, simSlot);
 }
 
 /**
@@ -5324,7 +5551,8 @@ export async function queueOrderCheckingSmsWithDb(
   const itemRows = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId)).limit(1);
   const bundleName = itemRows[0]?.productNameSnapshot?.trim() || "your bundle";
   const message = renderSmsTemplate(ORDER_CHECKING_SMS_TEMPLATE, { bundle: bundleName });
-  return queueAutoSmsWithDb(db, storefrontId, "CHECKING", `order:${orderId}`, order.receivingPhone, message);
+  const simSlot = settings.globalMessageSim === "PLAN" ? "AUTO" : settings.globalMessageSim;
+  return queueAutoSmsWithDb(db, storefrontId, "CHECKING", `order:${orderId}`, order.receivingPhone, message, simSlot);
 }
 
 export type OutcomeSmsKind = "FAILED" | "UNAVAILABLE" | "DISABLED" | "ALREADY_RECOMMENDED" | "AUTO_SCHEDULED";
@@ -5360,7 +5588,8 @@ export async function queueOutcomeSmsWithDb(
     date: vars.date ?? null,
     shopName: shopRows[0]?.name ?? null,
   });
-  return queueAutoSmsWithDb(db, storefrontId, kind, targetKey, phone, message);
+  const simSlot = settings.globalMessageSim === "PLAN" ? "AUTO" : settings.globalMessageSim;
+  return queueAutoSmsWithDb(db, storefrontId, kind, targetKey, phone, message, simSlot);
 }
 
 // ---------------------------------------------------------------------------
@@ -5586,9 +5815,16 @@ export async function reportDeviceJobWithDb(db: Database, deviceLinkId: number, 
   // smaller of the two limits. Defaults (on, cap 5) preserve the old
   // behaviour exactly.
   const shopSettings = await getSellerSettingsForStorefrontWithDb(db, attempt.storefrontId);
-  const maxRetries = offer?.autoRetry && shopSettings.autoRetry
-    ? Math.max(0, Math.min(offer.autoRetryMax, shopSettings.autoRetryMax))
-    : 0;
+  // Phase 52 — "For all plans" auto-retry overrides the plan's switch
+  // (ON retries even if the plan is off, OFF never retries); the shop
+  // master switch/cap still applies on top. PLAN = previous behaviour.
+  const maxRetries = resolveRetryCap({
+    globalAutoRetry: shopSettings.globalAutoRetry,
+    planAutoRetry: offer?.autoRetry ?? false,
+    planAutoRetryMax: offer?.autoRetryMax ?? 0,
+    shopAutoRetry: shopSettings.autoRetry,
+    shopAutoRetryMax: shopSettings.autoRetryMax,
+  });
   const willRetry = attemptsSoFar <= maxRetries;
   await db.transaction(async tx => {
     await tx.update(fulfillmentAttempts).set({ status: "FAILED", errorMessage: report.message ?? "USSD execution failed." }).where(eq(fulfillmentAttempts.id, attempt.id));
@@ -6254,6 +6490,7 @@ export async function saveAdminOffer(input: {
   id?: number;
   name: string;
   type: "data" | "minutes" | "sms";
+  category?: string | null;
   priceKes: number;
   safPriceKes?: number | null;
   ussdCode: string;
@@ -6265,6 +6502,7 @@ export async function saveAdminOffer(input: {
   const values = {
     name: input.name.trim(),
     type: input.type,
+    category: input.category?.trim() ? input.category.trim().slice(0, 64) : null,
     priceKes: input.priceKes,
     safPriceKes: input.safPriceKes ?? null,
     ussdCode: input.ussdCode.trim(),
@@ -6308,6 +6546,10 @@ export async function seedAdminOffersFromDefault() {
       externalKey: String(offer.id),
       name: String(offer.name),
       type: (["data", "minutes", "sms"].includes(String(offer.type)) ? String(offer.type) : "data") as "data" | "minutes" | "sms",
+      category: categoryForAdminOffer({
+        type: (["data", "minutes", "sms"].includes(String(offer.type)) ? String(offer.type) : "data") as "data" | "minutes" | "sms",
+        name: String(offer.name),
+      }),
       priceKes: Number(offer.priceKes),
       safPriceKes: typeof offer.safPriceKes === "number" ? offer.safPriceKes : null,
       ussdCode: String(offer.ussdCode),

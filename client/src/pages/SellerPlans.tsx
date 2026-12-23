@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Check, Clock, Database, Download, Grid3x3, Landmark, MoreVertical, Pencil, Plus, RefreshCw, Share2, ShieldCheck, Smartphone, Tag, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, CircleAlert, Clock, Database, Download, Grid3x3, Landmark, LibraryBig, MoreVertical, Pencil, Plus, RefreshCw, Search, Settings2, Share2, ShieldCheck, Smartphone, Tag, Trash2, Upload, X } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SellerShell } from "@/components/SellerShell";
 import { SellerAccessShell } from "@/components/SellerAccessShell";
+import { formatProfit, groupPlansByCategory, normalizePlanCategory, planProfitKes } from "@shared/plansLibrary";
 
 const emptyPlan = {
   category: "Hourly Data",
@@ -63,6 +64,25 @@ export default function SellerPlans() {
     onSuccess: () => { catalogueQuery.refetch(); setSelectedIds([]); setConfirmDelete(null); setMenuFor(null); },
   });
   const openShopMutation = trpc.seller.storefront.update.useMutation({ onSuccess: () => dashboardQuery.refetch() });
+  // Phase 52 — Browse plans library + "For all plans" global settings.
+  const libraryQuery = trpc.seller.catalogue.library.useQuery(undefined, { enabled: isSeller });
+  const settingsQuery = trpc.seller.settings.get.useQuery(undefined, { enabled: isSeller });
+  const settingsMutation = trpc.seller.settings.update.useMutation({
+    onSuccess: () => { settingsQuery.refetch(); setGlobalOpen(false); showToast("For-all-plans settings saved."); },
+    onError: error => showToast(error.message),
+  });
+  const addFromLibraryMutation = trpc.seller.catalogue.addFromLibrary.useMutation({
+    onSuccess: result => {
+      catalogueQuery.refetch();
+      libraryQuery.refetch();
+      setBrowseSelection([]);
+      setBrowseOpen(false);
+      showToast(result.added > 0
+        ? `Added ${result.added} plan${result.added === 1 ? "" : "s"}, switched off. Test each, then switch it on.`
+        : "No new plans were added.");
+    },
+    onError: error => showToast(error.message),
+  });
 
   // Phase 11 — Import/Export Offers + Signatures (Bingwa Auto APK port).
   const [catalogueMenuOpen, setCatalogueMenuOpen] = useState(false);
@@ -130,6 +150,20 @@ export default function SellerPlans() {
   };
 
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [search, setSearch] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+  const [browseOpen, setBrowseOpen] = useState(false);
+  const [browseFilter, setBrowseFilter] = useState<"ALL" | "NEW">("ALL");
+  const [browseSelection, setBrowseSelection] = useState<string[]>([]);
+  const [globalOpen, setGlobalOpen] = useState(false);
+  const [globalDraft, setGlobalDraft] = useState<{ globalExecuteSim: string; globalMessageSim: string; globalAutoRetry: string; globalPoints: string } | null>(null);
+  const [checkedLabel, setCheckedLabel] = useState("Checked for plan changes just now");
+  // Optimistic on/off: productId -> available, rolled back on error.
+  const [availableOverrides, setAvailableOverrides] = useState<Record<number, boolean>>({});
+  const showToast = (message: string) => {
+    setToast(message);
+    window.setTimeout(() => setToast(current => (current === message ? null : current)), 5000);
+  };
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [editingProductId, setEditingProductId] = useState<number | null>(null);
   const [menuFor, setMenuFor] = useState<number | null>(null);
@@ -137,8 +171,29 @@ export default function SellerPlans() {
   const [confirmDelete, setConfirmDelete] = useState<{ ids: number[]; label: string } | null>(null);
 
   const catalogue = (catalogueQuery.data ?? []) as unknown as CatalogueRow[];
-  const categories = useMemo(() => ["All", ...Array.from(new Set(catalogue.map(row => row.product.category)))], [catalogue]);
-  const visible = categoryFilter === "All" ? catalogue : catalogue.filter(row => row.product.category === categoryFilter);
+  // Phase 52 — one chip/group per normalised category (case duplicates
+  // merge), with counts; search matches plan name or price.
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of catalogue) {
+      const category = normalizePlanCategory(row.product.category);
+      counts.set(category, (counts.get(category) ?? 0) + 1);
+    }
+    return counts;
+  }, [catalogue]);
+  const categories = useMemo(
+    () => ["All", ...groupPlansByCategory(catalogue, row => row.product.category).map(group => group.category)],
+    [catalogue],
+  );
+  const searchTerm = search.trim().toLowerCase();
+  const visible = catalogue.filter(row =>
+    (categoryFilter === "All" || normalizePlanCategory(row.product.category) === categoryFilter)
+    && (!searchTerm || row.product.name.toLowerCase().includes(searchTerm) || String(row.offer.priceKes).includes(searchTerm)));
+  const visibleGroups = groupPlansByCategory(visible, row => row.product.category);
+  const library = libraryQuery.data;
+  const settings = settingsQuery.data;
+  const effectiveSim = (planSim: "SIM1" | "SIM2") =>
+    settings && settings.globalExecuteSim !== "PLAN" ? settings.globalExecuteSim : planSim;
   const visibleIds = visible.map(row => row.product.id);
   const allVisibleSelected = visibleIds.length > 0 && visibleIds.every(id => selectedIds.includes(id));
   const toggleSelected = (id: number) => setSelectedIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
@@ -199,6 +254,11 @@ export default function SellerPlans() {
   };
 
   const togglePlan = (row: CatalogueRow, patch: { available?: boolean; pointsEnabled?: boolean }) => {
+    // Phase 52 — instant one-tap toggle: flip locally first, roll back
+    // if the server rejects it. No confirmation.
+    if (patch.available !== undefined) {
+      setAvailableOverrides(current => ({ ...current, [row.product.id]: patch.available! }));
+    }
     updateMutation.mutate({
       productId: row.product.id,
       category: row.product.category,
@@ -216,8 +276,56 @@ export default function SellerPlans() {
       autoRetryMax: row.offer.autoRetryMax,
       pointsEnabled: patch.pointsEnabled ?? row.offer.pointsEnabled,
       available: patch.available ?? row.offer.available,
+    }, {
+      onError: error => {
+        if (patch.available !== undefined) {
+          setAvailableOverrides(current => ({ ...current, [row.product.id]: row.offer.available }));
+        }
+        showToast(error.message);
+      },
+      onSuccess: () => {
+        if (patch.available !== undefined) {
+          setAvailableOverrides(current => {
+            const next = { ...current };
+            delete next[row.product.id];
+            return next;
+          });
+        }
+      },
     });
   };
+
+  const isAvailable = (row: CatalogueRow) => availableOverrides[row.product.id] ?? row.offer.available;
+
+  // Phase 52 — Check now re-fetches the library and reports honestly:
+  // new plans waiting, or changes to plans already added. It never
+  // changes the seller's plans by itself.
+  const checkLibraryNow = async () => {
+    const result = await libraryQuery.refetch();
+    const data = result.data;
+    setCheckedLabel("Checked for plan changes just now");
+    if (!data) { showToast("Could not check the library. Try again."); return; }
+    const changed = data.plans.filter(plan => plan.changes.length > 0);
+    if (changed.length > 0) {
+      showToast(`Checked: ${changed.length} plan${changed.length === 1 ? "" : "s"} changed in the library (${changed.map(plan => plan.name).join(", ")}). Your plans were not changed.`);
+    } else if (data.newCount > 0) {
+      showToast(`Checked: ${data.newCount} new plan${data.newCount === 1 ? "" : "s"} in the library. No changes to your plans.`);
+    } else {
+      showToast("Checked: no changes to your plans.");
+    }
+  };
+
+  const openGlobalSettings = () => {
+    setGlobalDraft({
+      globalExecuteSim: settings?.globalExecuteSim ?? "PLAN",
+      globalMessageSim: settings?.globalMessageSim ?? "PLAN",
+      globalAutoRetry: settings?.globalAutoRetry ?? "PLAN",
+      globalPoints: settings?.globalPoints ?? "PLAN",
+    });
+    setGlobalOpen(true);
+  };
+  const globalSimLabel = (value?: string) => value === "SIM1" ? "SIM 1" : value === "SIM2" ? "SIM 2" : "Each plan's SIM";
+  const globalSwitchLabel = (value?: string) => value === "ON" ? "On" : value === "OFF" ? "Off" : "Each plan's setting";
 
   const sharePlans = async () => {
     const text = visible.map(row => `${row.product.name} — KES ${row.offer.priceKes}`).join("\n");
@@ -293,9 +401,48 @@ export default function SellerPlans() {
       {openShopMutation.error && <p className="mt-2 text-xs font-semibold text-[#b14e38]">{openShopMutation.error.message}</p>}
     </section>}
 
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    {toast && <div role="status" className="fixed bottom-5 left-1/2 z-40 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-[#123528] px-4 py-3 text-center text-sm font-semibold text-white shadow-xl">{toast}</div>}
+
+    <div className="relative">
+      <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-[#8b9892]" />
+      <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search plans by name or price" aria-label="Search plans by name or price" className="h-12 w-full rounded-full border border-[#cfe0d6] bg-white pl-11 pr-4 text-sm outline-none focus:border-[#087e58] focus:ring-2 focus:ring-[#087e58]/30" />
+    </div>
+
+    <section className="mt-4 rounded-3xl border border-[#b9d6c4] bg-[#eef7f1] p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#087e58] text-white"><LibraryBig className="size-5" /></span>
+          <div>
+            <h2 className="font-bold">Browse plans</h2>
+            <p className="text-sm text-[#53635d]">Ready-made plans, checked by Bingwa{library ? ` · ${library.total} in the library${library.newCount > 0 ? ` · ${library.newCount} new for you` : ""}` : ""}</p>
+            <p className="mt-1 text-xs font-semibold text-[#0b7a52]">{checkedLabel}</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" disabled={libraryQuery.isFetching} className="rounded-full border-[#9fc7ae] bg-white text-[#0d6b5d]" onClick={() => void checkLibraryNow()}>
+            <RefreshCw className={`size-4 ${libraryQuery.isFetching ? "animate-spin" : ""}`} /> Check now
+          </Button>
+          <Button type="button" className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]" onClick={() => setBrowseOpen(true)}>Browse plans</Button>
+        </div>
+      </div>
+    </section>
+
+    <section className="mt-4 rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="inline-flex items-center gap-2 font-bold"><Settings2 className="size-4 text-[#0d6b5d]" /> For all plans</h2>
+        <Button type="button" variant="outline" className="rounded-full border-[#b9d6c4] text-[#0d6b5d]" onClick={openGlobalSettings}>Change</Button>
+      </div>
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-sm lg:grid-cols-4">
+        <Fact icon={<Smartphone className="size-4" />} label="Bundles sent from" value={globalSimLabel(settings?.globalExecuteSim)} />
+        <Fact icon={<Smartphone className="size-4" />} label="Customer messages from" value={globalSimLabel(settings?.globalMessageSim)} />
+        <Fact icon={<RefreshCw className="size-4" />} label="Auto retry" value={globalSwitchLabel(settings?.globalAutoRetry)} />
+        <Fact icon={<Tag className="size-4" />} label="Points" value={globalSwitchLabel(settings?.globalPoints)} />
+      </dl>
+    </section>
+
+    <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap gap-2">
-        {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#087e58] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category}</button>)}
+        {categories.map(category => <button key={category} type="button" onClick={() => setCategoryFilter(category)} className={`rounded-full px-4 py-2 text-sm font-semibold ${categoryFilter === category ? "bg-[#087e58] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>{category} <span className="opacity-75">{category === "All" ? catalogue.length : categoryCounts.get(category) ?? 0}</span></button>)}
       </div>
       <Link href="/seller/devices" className="inline-flex items-center gap-2 rounded-full border border-[#cfe0d4] bg-white px-4 py-2 text-sm font-semibold text-[#0d6b5d] hover:bg-[#eef7f1]"><Smartphone className="size-4" /> Executor phones</Link>
     </div>
@@ -314,54 +461,72 @@ export default function SellerPlans() {
       </>}
     </div>}
 
-      <section className="mt-5 grid gap-4">
-        {visible.length === 0 && <p className="rounded-3xl border border-dashed border-[#bfd4c8] bg-white p-10 text-center text-sm text-[#66736f]">No plans in this category yet. Add your first plan.</p>}
-        {visible.map(row => <article key={row.product.id} className="relative rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <input type="checkbox" aria-label={`Select ${row.product.name}`} checked={selectedIds.includes(row.product.id)} onChange={() => toggleSelected(row.product.id)} className="mt-1 size-4 shrink-0 accent-[#087e58]" />
-              <div>
-              <h2 className="text-lg font-bold">{row.product.name}</h2>
-              <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#0a7a52]">
-                {row.product.category}
-                {row.product.value && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.value}</span>}
-                {row.product.validity && <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 normal-case tracking-normal text-[#0d6b5d]">{row.product.validity}</span>}
-              </p>
-              {(row.offer.isTunukiwa || row.schedules.length > 0 || row.alternativeName || row.hasSignature || row.offer.confirmationSmsEnabled) && <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                {row.offer.isTunukiwa && <span className="rounded-full bg-[#fff3d6] px-2 py-0.5 font-bold text-[#8a6d1a]">Tunukiwa</span>}
-                {row.schedules.map(schedule => <span key={`${schedule.startTime}-${schedule.endTime}`} className="inline-flex items-center gap-1 rounded-full bg-[#e8f4ec] px-2 py-0.5 font-semibold text-[#0d6b5d]"><Clock className="size-3" /> {schedule.startTime}–{schedule.endTime}{schedule.startTime > schedule.endTime ? " · overnight" : ""}</span>)}
-                {row.alternativeName && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Falls back to: {row.alternativeName}</span>}
-                {row.hasSignature && <span className="rounded-full bg-[#e2f4e9] px-2 py-0.5 font-semibold text-[#0b7a52]">Signature verified</span>}
-                {row.offer.confirmationSmsEnabled && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Confirmation SMS{row.offer.confirmationSmsSimSlot ? ` · ${row.offer.confirmationSmsSimSlot.replace("SIM", "SIM ")}` : ""}</span>}
-              </p>}
+      <section className="mt-5 grid gap-6">
+        {visible.length === 0 && <p className="rounded-3xl border border-dashed border-[#bfd4c8] bg-white p-10 text-center text-sm text-[#66736f]">{searchTerm ? `No plans match "${search}".` : "No plans in this category yet. Add your first plan, or browse ready-made plans above."}</p>}
+        {visibleGroups.map(group => <div key={group.category}>
+          <h2 className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-[#53635d]">{group.category} <span className="text-[#8b9892]">· {group.items.length}</span></h2>
+          <div className="grid gap-4">
+          {group.items.map(row => {
+            const available = isAvailable(row);
+            const profit = planProfitKes(row.offer.priceKes, row.offer.referencePriceKes);
+            return <article key={row.product.id} className={`relative rounded-3xl border border-[#dfe9e2] bg-white p-5 shadow-sm transition-opacity ${available ? "" : "opacity-60"}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <input type="checkbox" aria-label={`Select ${row.product.name}`} checked={selectedIds.includes(row.product.id)} onChange={() => toggleSelected(row.product.id)} className="mt-1 size-4 shrink-0 accent-[#087e58]" />
+                <div>
+                <h3 className="text-lg font-bold">{row.product.name}{!available && <span className="font-semibold text-[#8b9892]"> · off</span>}</h3>
+                <p className="mt-1 text-sm font-semibold text-[#31524a]">
+                  KES {row.offer.priceKes}
+                  {row.offer.referencePriceKes !== null && <> · costs {row.offer.referencePriceKes}</>}
+                  {profit !== null && <> · <span className={profit > 0 ? "text-[#0b7a52]" : profit < 0 ? "text-[#b14e38]" : "text-[#8b9892]"}>{formatProfit(profit)}</span></>}
+                </p>
+                <p className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  {row.hasSignature
+                    ? <span className="rounded-full bg-[#e3ecfd] px-2 py-0.5 font-bold text-[#2456a6]">Signature</span>
+                    : <span className="inline-flex items-center gap-1 rounded-full bg-[#fdf0d5] px-2 py-0.5 font-bold text-[#8a6d1a]"><CircleAlert className="size-3" /> No signature</span>}
+                  <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 font-semibold text-[#0d6b5d]">{effectiveSim(row.offer.executeSim).replace("SIM", "SIM ")}</span>
+                  {row.offer.isTunukiwa && <span className="rounded-full bg-[#fff3d6] px-2 py-0.5 font-bold text-[#8a6d1a]">Tunukiwa</span>}
+                  {row.schedules.map(schedule => <span key={`${schedule.startTime}-${schedule.endTime}`} className="inline-flex items-center gap-1 rounded-full bg-[#e8f4ec] px-2 py-0.5 font-semibold text-[#0d6b5d]"><Clock className="size-3" /> {schedule.startTime}–{schedule.endTime}{schedule.startTime > schedule.endTime ? " · overnight" : ""}</span>)}
+                  {row.alternativeName && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Falls back to: {row.alternativeName}</span>}
+                  {row.offer.confirmationSmsEnabled && <span className="rounded-full bg-[#eef1f6] px-2 py-0.5 font-semibold text-[#53635d]">Confirmation SMS{row.offer.confirmationSmsSimSlot ? ` · ${row.offer.confirmationSmsSimSlot.replace("SIM", "SIM ")}` : ""}</span>}
+                </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button type="button" role="switch" aria-checked={available} aria-label={`${available ? "Switch off" : "Switch on"} ${row.product.name}`}
+                  onClick={() => togglePlan(row, { available: !available })}
+                  className={`relative h-7 w-12 rounded-full transition-colors ${available ? "bg-[#087e58]" : "bg-[#c9d2cd]"}`}>
+                  <span className={`absolute top-0.5 size-6 rounded-full bg-white shadow transition-all ${available ? "left-[22px]" : "left-0.5"}`} />
+                </button>
+                <div className="relative">
+                  <button type="button" aria-label="Plan actions" onClick={() => setMenuFor(menuFor === row.product.id ? null : row.product.id)} className="rounded-full p-2 hover:bg-[#eef4f0]"><MoreVertical className="size-4" /></button>
+                  {menuFor === row.product.id && <div className="absolute right-0 z-10 mt-1 w-44 rounded-2xl border border-[#dfe9e2] bg-white p-1 shadow-lg">
+                    <button type="button" onClick={() => openEdit(row)} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Pencil className="size-4" /> Edit plan</button>
+                    <button type="button" onClick={() => { setMenuFor(null); togglePlan(row, { available: !available }); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]">{available ? <X className="size-4" /> : <Check className="size-4" />}{available ? "Disable plan" : "Enable plan"}</button>
+                    <button type="button" onClick={() => { setMenuFor(null); setConfirmDelete({ ids: [row.product.id], label: row.product.name }); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#b14e38] hover:bg-[#fdf1ec]"><Trash2 className="size-4" /> Delete plan</button>
+                  </div>}
+                </div>
               </div>
             </div>
-            <div className="relative">
-              <button type="button" aria-label="Plan actions" onClick={() => setMenuFor(menuFor === row.product.id ? null : row.product.id)} className="rounded-full p-2 hover:bg-[#eef4f0]"><MoreVertical className="size-4" /></button>
-              {menuFor === row.product.id && <div className="absolute right-0 z-10 mt-1 w-44 rounded-2xl border border-[#dfe9e2] bg-white p-1 shadow-lg">
-                <button type="button" onClick={() => openEdit(row)} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]"><Pencil className="size-4" /> Edit plan</button>
-                <button type="button" onClick={() => togglePlan(row, { available: !row.offer.available })} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-[#eef4f0]">{row.offer.available ? <X className="size-4" /> : <Check className="size-4" />}{row.offer.available ? "Disable plan" : "Enable plan"}</button>
-                <button type="button" onClick={() => { setMenuFor(null); setConfirmDelete({ ids: [row.product.id], label: row.product.name }); }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-[#b14e38] hover:bg-[#fdf1ec]"><Trash2 className="size-4" /> Delete plan</button>
-              </div>}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <ToggleChip active={row.offer.pointsEnabled} onClick={() => togglePlan(row, { pointsEnabled: !row.offer.pointsEnabled })} activeLabel="Points: On" inactiveLabel="Points: Off" />
             </div>
+            <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+              <Fact icon={<Grid3x3 className="size-4" />} label="USSD" value={<span className="font-mono text-xs">{row.offer.ussdCode ?? "Not set"}</span>} />
+              <Fact icon={<Landmark className="size-4" />} label="Payment Mode" value={row.offer.paymentMode === "TILL_SIM" ? "Till SIM" : "All"} />
+              <Fact icon={<Tag className="size-4" />} label="Selling Price" value={`KES ${row.offer.priceKes}`} />
+              <Fact icon={<Tag className="size-4" />} label="Safaricom Price" value={row.offer.referencePriceKes ? `KES ${row.offer.referencePriceKes}` : "—"} />
+              <Fact icon={<Smartphone className="size-4" />} label="Execute SIM" value={effectiveSim(row.offer.executeSim).replace("SIM", "SIM ")} />
+              <Fact icon={<Smartphone className="size-4" />} label="Notification SIM" value={row.offer.notificationSim.replace("SIM", "SIM ")} />
+              <Fact icon={<RefreshCw className="size-4" />} label="Auto Retry" value={row.offer.autoRetry ? `On · ${row.offer.autoRetryMax}× · Pending/Failed` : "Off"} />
+              <Fact icon={<ShieldCheck className="size-4" />} label="Type" value="Simple" />
+            </dl>
+            <p className="mt-4 text-xs text-[#5f7168]">Last updated: {new Date(row.offer.updatedAt).toLocaleString()}</p>
+          </article>;
+          })}
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <ToggleChip active={row.offer.available} onClick={() => togglePlan(row, { available: !row.offer.available })} activeLabel="Enabled" inactiveLabel="Disabled" />
-            <ToggleChip active={row.offer.pointsEnabled} onClick={() => togglePlan(row, { pointsEnabled: !row.offer.pointsEnabled })} activeLabel="Points: On" inactiveLabel="Points: Off" />
-          </div>
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-            <Fact icon={<Grid3x3 className="size-4" />} label="USSD" value={<span className="font-mono text-xs">{row.offer.ussdCode ?? "Not set"}</span>} />
-            <Fact icon={<Landmark className="size-4" />} label="Payment Mode" value={row.offer.paymentMode === "TILL_SIM" ? "Till SIM" : "All"} />
-            <Fact icon={<Tag className="size-4" />} label="Selling Price" value={`KES ${row.offer.priceKes}`} />
-            <Fact icon={<Tag className="size-4" />} label="Safaricom Price" value={row.offer.referencePriceKes ? `KES ${row.offer.referencePriceKes}` : "—"} />
-            <Fact icon={<Smartphone className="size-4" />} label="Execute SIM" value={row.offer.executeSim.replace("SIM", "SIM ")} />
-            <Fact icon={<Smartphone className="size-4" />} label="Notification SIM" value={row.offer.notificationSim.replace("SIM", "SIM ")} />
-            <Fact icon={<RefreshCw className="size-4" />} label="Auto Retry" value={row.offer.autoRetry ? `On · ${row.offer.autoRetryMax}× · Pending/Failed` : "Off"} />
-            <Fact icon={<ShieldCheck className="size-4" />} label="Type" value="Simple" />
-          </dl>
-          <p className="mt-4 text-xs text-[#5f7168]">Last updated: {new Date(row.offer.updatedAt).toLocaleString()}</p>
-        </article>)}
-    </section>
+        </div>)}
+      </section>
 
     {confirmDelete && <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={() => setConfirmDelete(null)}>
       <div onClick={event => event.stopPropagation()} className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
@@ -436,6 +601,103 @@ export default function SellerPlans() {
         {formError && <p className="mt-3 text-xs text-[#b14e38]">{formError}</p>}
         <Button type="submit" disabled={createMutation.isPending || updateMutation.isPending} className="mt-5 w-full rounded-full bg-[#087e58] text-white hover:bg-[#065f43] sm:w-fit">{editingProductId ? "Save plan" : "Add plan"}</Button>
       </form>
+    </div>}
+
+    {browseOpen && <div className="fixed inset-0 z-30 flex flex-col bg-[#f6f9f7]">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-4 pt-4 sm:px-6">
+        <div className="flex items-center gap-3">
+          <button type="button" aria-label="Back to data plans" onClick={() => setBrowseOpen(false)} className="grid size-10 shrink-0 place-items-center rounded-full border border-[#cfe0d6] bg-white text-[#0d6b5d]"><ArrowLeft className="size-5" /></button>
+          <div>
+            <h2 className="text-xl font-bold">Browse plans</h2>
+            <p className="text-sm text-[#66736f]">{library ? `${library.total} plans in the library · ${library.newCount} new` : "Loading the library…"}</p>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setBrowseFilter("ALL")} className={`rounded-full px-4 py-2 text-sm font-semibold ${browseFilter === "ALL" ? "bg-[#087e58] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>All {library?.total ?? 0}</button>
+          <button type="button" onClick={() => setBrowseFilter("NEW")} className={`rounded-full px-4 py-2 text-sm font-semibold ${browseFilter === "NEW" ? "bg-[#087e58] text-white" : "border border-[#cfe0d4] bg-white text-[#31524a]"}`}>New {library?.newCount ?? 0}</button>
+          {browseSelection.length > 0 && <button type="button" onClick={() => setBrowseSelection([])} className="rounded-full px-3 py-2 text-sm font-semibold text-[#b14e38]">Clear selection</button>}
+        </div>
+        <div className="mt-4 flex-1 overflow-y-auto pb-2">
+          {libraryQuery.isLoading && <p className="rounded-3xl border border-dashed border-[#bfd4c8] bg-white p-10 text-center text-sm text-[#66736f]">Loading ready-made plans…</p>}
+          {library && groupPlansByCategory(
+            library.plans.filter(plan => browseFilter === "ALL" || plan.status === "new"),
+            plan => plan.category,
+          ).map(group => <div key={group.category} className="mb-6">
+            <h3 className="mb-3 text-xs font-bold uppercase tracking-[0.14em] text-[#53635d]">{group.category} <span className="text-[#8b9892]">· {group.items.length}</span></h3>
+            <div className="grid gap-3">
+              {group.items.map(plan => {
+                const added = plan.status === "added";
+                const selected = browseSelection.includes(plan.externalKey);
+                return <label key={plan.externalKey} className={`flex items-start gap-3 rounded-3xl border bg-white p-4 shadow-sm ${added ? "border-[#e3eae5] opacity-70" : selected ? "border-[#087e58] ring-1 ring-[#087e58]/40" : "border-[#dfe9e2] cursor-pointer"}`}>
+                  <input type="checkbox" disabled={added} checked={added || selected} aria-label={`Add ${plan.name}`}
+                    onChange={() => setBrowseSelection(current => selected ? current.filter(key => key !== plan.externalKey) : [...current, plan.externalKey])}
+                    className="mt-1 size-5 shrink-0 accent-[#087e58]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold">{plan.name}</span>
+                      {added
+                        ? <span className="rounded-full bg-[#e8f4ec] px-2 py-0.5 text-[11px] font-bold text-[#0b7a52]">Added</span>
+                        : <span className="rounded-full bg-[#087e58] px-2 py-0.5 text-[11px] font-bold text-white">New</span>}
+                      {plan.isTunukiwa && <span className="rounded-full bg-[#fff3d6] px-2 py-0.5 text-[11px] font-bold text-[#8a6d1a]">Tunukiwa</span>}
+                    </span>
+                    <span className="mt-1 block text-sm text-[#53635d]">KES {plan.priceKes} · <span className="font-mono text-xs">{plan.ussdCode}</span></span>
+                    <span className="mt-1 block text-xs font-semibold text-[#66736f]">
+                      {plan.stats && plan.stats.successPercent !== null
+                        ? `${plan.stats.successPercent}% delivery success · ${plan.stats.phones > 0 ? `${plan.stats.phones} phone${plan.stats.phones === 1 ? "" : "s"} · ` : ""}${plan.stats.attempts} recorded sale${plan.stats.attempts === 1 ? "" : "s"}`
+                        : "No sales data yet"}
+                    </span>
+                    {plan.changes.length > 0 && <span className="mt-1 block text-xs font-semibold text-[#8a6d1a]">Changed in library: {plan.changes.join("; ")}. Your plan was not changed.</span>}
+                  </span>
+                </label>;
+              })}
+            </div>
+          </div>)}
+          {library && library.total === 0 && <p className="rounded-3xl border border-dashed border-[#bfd4c8] bg-white p-10 text-center text-sm text-[#66736f]">No plans in the library yet.</p>}
+        </div>
+        <div className="border-t border-[#dfe9e2] pt-3">
+          <p className="text-center text-xs text-[#66736f]">Added plans arrive switched off. Adding plans doesn't change the plans you already have.</p>
+          <Button type="button" disabled={browseSelection.length === 0 || addFromLibraryMutation.isPending}
+            className="mt-3 h-12 w-full rounded-full bg-[#087e58] text-base font-bold text-white hover:bg-[#065f43] disabled:opacity-50"
+            onClick={() => addFromLibraryMutation.mutate({ externalKeys: browseSelection })}>
+            {addFromLibraryMutation.isPending ? "Adding…" : `Add ${browseSelection.length}`}
+          </Button>
+        </div>
+      </div>
+    </div>}
+
+    {globalOpen && globalDraft && <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-6" onClick={() => setGlobalOpen(false)}>
+      <div onClick={event => event.stopPropagation()} className="w-full max-w-lg rounded-t-3xl bg-white p-6 shadow-xl sm:rounded-3xl">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-bold">For all plans</h2>
+          <button type="button" aria-label="Close" onClick={() => setGlobalOpen(false)} className="rounded-full p-2 hover:bg-[#eef4f0]"><X className="size-4" /></button>
+        </div>
+        <p className="mt-2 text-sm text-[#53635d]">These apply to every plan. Choose "Each plan's setting" to keep a plan's own choice.</p>
+        <div className="mt-5 grid gap-4">
+          {([
+            ["globalExecuteSim", "Bundles sent from", [["PLAN", "Each plan's SIM"], ["SIM1", "SIM 1"], ["SIM2", "SIM 2"]]],
+            ["globalMessageSim", "Customer messages from", [["PLAN", "Each plan's SIM"], ["SIM1", "SIM 1"], ["SIM2", "SIM 2"]]],
+            ["globalAutoRetry", "Auto retry", [["PLAN", "Each plan's setting"], ["ON", "On"], ["OFF", "Off"]]],
+            ["globalPoints", "Points", [["PLAN", "Each plan's points"], ["ON", "On"], ["OFF", "Off"]]],
+          ] as const).map(([key, label, options]) => <label key={key} className="grid gap-2 text-sm font-semibold text-[#31524a]">{label}
+            <Select value={globalDraft[key]} onValueChange={value => setGlobalDraft({ ...globalDraft, [key]: value })}>
+              <SelectTrigger className="h-11 w-full rounded-xl border-[#d7e3dc] bg-white px-3 font-normal hover:border-[#9fb9ac] focus:border-[#087e58] focus:ring-[#087e58]/20 data-[state=open]:border-[#087e58]"><SelectValue /></SelectTrigger>
+              <SelectContent position="popper" className="rounded-xl border-[#d7e3dc] p-1 shadow-xl shadow-black/10">
+                {options.map(([value, text]) => <SelectItem key={value} value={value} className="rounded-lg py-2.5 data-[highlighted]:bg-[#eef4f0] data-[highlighted]:text-[#0b7a52]">{text}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </label>)}
+        </div>
+        <div className="mt-6 flex gap-2">
+          <Button type="button" disabled={settingsMutation.isPending} className="rounded-full bg-[#087e58] text-white hover:bg-[#065f43]"
+            onClick={() => settingsMutation.mutate({
+              globalExecuteSim: globalDraft.globalExecuteSim as "PLAN" | "SIM1" | "SIM2",
+              globalMessageSim: globalDraft.globalMessageSim as "PLAN" | "SIM1" | "SIM2",
+              globalAutoRetry: globalDraft.globalAutoRetry as "PLAN" | "ON" | "OFF",
+              globalPoints: globalDraft.globalPoints as "PLAN" | "ON" | "OFF",
+            })}>{settingsMutation.isPending ? "Saving…" : "Save for all plans"}</Button>
+          <Button type="button" variant="outline" className="rounded-full" onClick={() => setGlobalOpen(false)}>Cancel</Button>
+        </div>
+      </div>
     </div>}
   </SellerShell>;
 }

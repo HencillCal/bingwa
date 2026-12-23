@@ -232,6 +232,13 @@
       "when": 1797166547813,
       "tag": "0032_mpesa-inbox-executor-settings",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "5",
+      "when": 1798059858024,
+      "tag": "0033_browse-plans-library",
+      "breakpoints": true
     }
   ]
 }

@@ -156,7 +156,7 @@ function SupportInbox() {
 
 
 type AdminOfferRow = {
-  id: number; externalKey: string; name: string; type: "data" | "minutes" | "sms";
+  id: number; externalKey: string; name: string; type: "data" | "minutes" | "sms"; category: string | null;
   priceKes: number; safPriceKes: number | null; ussdCode: string;
   isTunukiwa: boolean; published: boolean; sortOrder: number;
 };
@@ -165,7 +165,7 @@ function AdminOffersManager() {
   const offersQuery = trpc.admin.offers.list.useQuery();
   const [editing, setEditing] = useState<AdminOfferRow | null>(null);
   const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", type: "data" as "data" | "minutes" | "sms", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
+  const [form, setForm] = useState({ name: "", type: "data" as "data" | "minutes" | "sms", category: "", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
   const [notice, setNotice] = useState("");
   const refresh = () => offersQuery.refetch();
   const saveMutation = trpc.admin.offers.save.useMutation({
@@ -183,12 +183,12 @@ function AdminOffersManager() {
   const publishedCount = offers.filter(offer => offer.published).length;
   const startAdd = () => {
     setEditing(null); setAdding(true); setNotice("");
-    setForm({ name: "", type: "data", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
+    setForm({ name: "", type: "data", category: "", priceKes: "", safPriceKes: "", ussdCode: "", isTunukiwa: false, published: true });
   };
   const startEdit = (offer: AdminOfferRow) => {
     setAdding(false); setEditing(offer); setNotice("");
     setForm({
-      name: offer.name, type: offer.type, priceKes: String(offer.priceKes),
+      name: offer.name, type: offer.type, category: offer.category ?? "", priceKes: String(offer.priceKes),
       safPriceKes: offer.safPriceKes ? String(offer.safPriceKes) : "",
       ussdCode: offer.ussdCode, isTunukiwa: offer.isTunukiwa, published: offer.published,
     });
@@ -198,6 +198,7 @@ function AdminOffersManager() {
       id: editing?.id,
       name: form.name.trim(),
       type: form.type,
+      category: form.category.trim() || null,
       priceKes: Number(form.priceKes),
       safPriceKes: form.safPriceKes ? Number(form.safPriceKes) : null,
       ussdCode: form.ussdCode.trim(),
@@ -218,7 +219,7 @@ function AdminOffersManager() {
         <Button type="button" onClick={startAdd} className="rounded-full bg-[#0d6b5d] text-white hover:bg-[#095448]"><Plus className="size-4" /> Add offer</Button>
       </div>
     </div>
-    <p className="mt-2 max-w-3xl text-sm leading-6 text-[#66736f]">Set the offers here and publish them — sellers receive the published ones when they insert the default catalog on their Data plans page. Unpublished offers stay hidden. Editing a published offer updates it for sellers the next time they insert.</p>
+    <p className="mt-2 max-w-3xl text-sm leading-6 text-[#66736f]">Set the offers here and publish them — sellers browse the published ones in the plans library on their Data plans page and add the ones they want (switched off), or insert the whole default catalog. Unpublished offers stay hidden. Editing a published offer updates it for sellers the next time they insert.</p>
     {notice && <p className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-[#eaf6ee] px-4 py-2.5 text-sm font-semibold text-[#0b7a52]"><Check className="size-4" /> {notice}</p>}
     {(adding || editing) && <div className="mt-4 rounded-3xl border border-[#dfe7e2] bg-white p-6 shadow-sm">
       <h3 className="font-bold">{editing ? `Edit offer — ${editing.name}` : "New offer"}</h3>
@@ -228,6 +229,16 @@ function AdminOffersManager() {
         <label className="grid gap-1.5 text-sm"><span className="font-semibold">Type</span>
           <Select value={form.type} onChange={value => setForm({ ...form, type: value as "data" | "minutes" | "sms" })}
             options={[{ value: "data", label: "Data" }, { value: "minutes", label: "Minutes" }, { value: "sms", label: "SMS" }]} /></label>
+        <label className="grid gap-1.5 text-sm"><span className="font-semibold">Library category</span>
+          <Select value={form.category} onChange={value => setForm({ ...form, category: value })}
+            options={[
+              { value: "", label: "Auto (from type & name)" },
+              { value: "Daily Data", label: "Daily Data" },
+              { value: "Hourly Data", label: "Hourly Data" },
+              { value: "Data", label: "Data" },
+              { value: "Minutes", label: "Minutes" },
+              { value: "SMS", label: "SMS" },
+            ]} /></label>
         <label className="grid gap-1.5 text-sm"><span className="font-semibold">Price (KES)</span>
           <input value={form.priceKes} onChange={event => setForm({ ...form, priceKes: event.target.value.replace(/[^0-9]/g, "") })} inputMode="numeric" placeholder="e.g. 55" className={inputClass} /></label>
         <label className="grid gap-1.5 text-sm"><span className="font-semibold">Safaricom price (KES, optional)</span>

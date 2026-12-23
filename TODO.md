@@ -353,3 +353,11 @@ Advance only after the current phase is completed and the user explicitly says `
 - [x] Audited manifest/exported/permissions, token store, logs, WebView, SMS, network, accessibility, update path. Already-good list + honest limits in docs/phases/PHASE-51-EXECUTOR-SECURITY.md.
 - [x] Fixes: update download refuses redirects; APK signer+package verified before install; dataExtractionRules exclude all backup/transfer; BootReceiver permission; WebView file-URL access explicitly off + page downloads refused. Executor 0.4.9 (code 26).
 - [ ] Osijo confirms 0.4.9 installs over 0.4.8 and automation still runs on his phone.
+
+## Phase 52 — Browse plans library (2026-12-24)
+- [x] Data plans: search (name/price), Browse plans card + Check now (honest change/new/no-change toast, never mutates seller plans), category chips with counts, one merged group per normalised category (+ Uncategorized).
+- [x] Browse screen: N in library · M new, All/New chips, Clear selection, grouped checkbox cards (New/Added, KES · USSD pppp), real delivery-success stats from recorded attempts only ("No sales data yet" otherwise), footer note + Add N (disabled at 0); adds switched OFF, dedupes, signatures applied.
+- [x] Plan cards: KES · costs · +Y/-Y profit colours, blue Signature / amber No-signature badge, SIM badge, instant optimistic toggle with rollback, off plans dimmed + "· off".
+- [x] "For all plans" globals (bundles SIM, messages SIM, auto retry, points; defaults PLAN) in sellerSettings migration 0033, validated, two-way sync, honoured in job claim/retry/message-SIM/effective points. adminOffers.category + admin dropdown + seed mapping.
+- [x] Tests: shared/plansLibrary 12/12; focused 73/73; tsc + vite build clean. Executor unchanged 0.4.9 (WebView + server-side SIM).
+- [ ] Osijo phone check: browse/add/toggle feel in executor, Check now toast, global SIM actually dials chosen SIM.

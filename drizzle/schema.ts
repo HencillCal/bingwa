@@ -376,6 +376,9 @@ export const adminOffers = mysqlTable("adminOffers", {
   externalKey: varchar("externalKey", { length: 64 }).notNull().unique(),
   name: varchar("name", { length: 160 }).notNull(),
   type: mysqlEnum("type", ["data", "minutes", "sms"]).default("data").notNull(),
+  // Phase 52 — library grouping ("Daily Data", "Data", "Minutes", "SMS",
+  // or admin-defined). Null derives from type/name (shared/plansLibrary).
+  category: varchar("category", { length: 64 }),
   priceKes: int("priceKes").notNull(),
   safPriceKes: int("safPriceKes"),
   ussdCode: varchar("ussdCode", { length: 128 }).notNull(),
@@ -703,6 +706,12 @@ export const sellerSettings = mysqlTable("sellerSettings", {
   clientToContactsSync: boolean("clientToContactsSync").default(false).notNull(),
   pushNotifications: boolean("pushNotifications").default(true).notNull(),
   eddyPayApiToken: varchar("eddyPayApiToken", { length: 255 }).default("").notNull(),
+  // Phase 52 — "For all plans" overrides. PLAN = each plan's own setting
+  // (today's behaviour); SIM1/SIM2 or ON/OFF override every plan.
+  globalExecuteSim: mysqlEnum("globalExecuteSim", ["PLAN", "SIM1", "SIM2"]).default("PLAN").notNull(),
+  globalMessageSim: mysqlEnum("globalMessageSim", ["PLAN", "SIM1", "SIM2"]).default("PLAN").notNull(),
+  globalAutoRetry: mysqlEnum("globalAutoRetry", ["PLAN", "ON", "OFF"]).default("PLAN").notNull(),
+  globalPoints: mysqlEnum("globalPoints", ["PLAN", "ON", "OFF"]).default("PLAN").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });

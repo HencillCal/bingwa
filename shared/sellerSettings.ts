@@ -16,6 +16,12 @@ export type SpeedMode = "SLOW" | "NORMAL" | "FAST" | "ULTRA";
 export type ThemeSetting = "LIGHT" | "DARK" | "SYSTEM";
 export type WeekStartSetting = "MONDAY" | "SUNDAY";
 export type HomeDataRange = "TODAY" | "LAST_7_DAYS" | "LAST_30_DAYS" | "ALL_TIME";
+// Phase 52 — "For all plans" global plan settings (Data plans page).
+// PLAN keeps each plan's own setting; SIM1/SIM2 or ON/OFF override every
+// plan. Honoured server-side in job claim (execute/notification SIM),
+// retry resolution, customer-message SIM and the effective points flag.
+export type { GlobalSimSetting, GlobalSwitchSetting } from "./plansLibrary";
+import type { GlobalSimSetting, GlobalSwitchSetting } from "./plansLibrary";
 
 export interface SellerSettings {
   storefrontId: number;
@@ -101,6 +107,16 @@ export interface SellerSettings {
    * "keep the saved token"; sending "" clears it.
    */
   eddyPayApiToken: string;
+  // Phase 52 — "For all plans" overrides (all default PLAN = today's
+  // per-plan behaviour, so nothing changes until the seller sets one).
+  /** SIM bundles are sent from, for every plan. */
+  globalExecuteSim: GlobalSimSetting;
+  /** SIM customer messages are sent from, for every plan. */
+  globalMessageSim: GlobalSimSetting;
+  /** Auto-retry for every plan. */
+  globalAutoRetry: GlobalSwitchSetting;
+  /** Points for every plan. */
+  globalPoints: GlobalSwitchSetting;
 }
 
 export type SellerSettingsInput = Partial<Omit<SellerSettings, "storefrontId">>;
@@ -168,6 +184,10 @@ export const DEFAULT_SELLER_SETTINGS: Omit<SellerSettings, "storefrontId"> = {
   clientToContactsSync: false,
   pushNotifications: true,
   eddyPayApiToken: "",
+  globalExecuteSim: "PLAN",
+  globalMessageSim: "PLAN",
+  globalAutoRetry: "PLAN",
+  globalPoints: "PLAN",
 };
 
 /** Executor poll interval per speed mode. NORMAL (15s) is the previous hard-coded interval. */
@@ -345,6 +365,20 @@ export function validateSellerSettingsInput(input: unknown): ValidatedSettingsIn
         value.eddyPayApiToken = raw.trim();
         break;
       }
+      case "globalExecuteSim":
+      case "globalMessageSim":
+        if (raw !== "PLAN" && raw !== "SIM1" && raw !== "SIM2") {
+          return { ok: false, error: "For-all-plans SIM must be Each plan's SIM, SIM 1 or SIM 2." };
+        }
+        (value as Record<string, string>)[key] = raw;
+        break;
+      case "globalAutoRetry":
+      case "globalPoints":
+        if (raw !== "PLAN" && raw !== "ON" && raw !== "OFF") {
+          return { ok: false, error: "For-all-plans switch must be Each plan's setting, On or Off." };
+        }
+        (value as Record<string, string>)[key] = raw;
+        break;
       default:
         return { ok: false, error: `Unknown setting: ${key}.` };
     }
